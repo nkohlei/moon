@@ -169,18 +169,20 @@ export function createSunSystem(scene) {
   sunGroup.position.copy(sunPosition);
   scene.add(sunGroup);
 
-  // 3. True Vacuum Solar Lighting (crisp day hemisphere + realistic dark night hemisphere)
-  const sunLight = new THREE.DirectionalLight(0xfffdf9, 3.85);
+  // 3. True Vacuum Solar Lighting
+  // Calibrated for NASA LRO WAC 303ppd low-reflectance regolith albedo:
+  // bright realistic sunlit lunar hemisphere + authentic pitch-black night hemisphere
+  const sunLight = new THREE.DirectionalLight(0xfffdf8, 8.2);
   sunLight.position.copy(sunPosition);
   scene.add(sunLight);
 
   // Subtle realistic Earthshine from Earth (+Z direction)
-  const earthshineLight = new THREE.DirectionalLight(0x98aec9, 0.032);
+  const earthshineLight = new THREE.DirectionalLight(0x9cb2cc, 0.045);
   earthshineLight.position.set(0, 600, 12000);
   scene.add(earthshineLight);
 
-  // Virtually zero ambient light in deep-space vacuum
-  const ambientLight = new THREE.AmbientLight(0xffffff, 0.006);
+  // Near-zero ambient in vacuum so unlit lunar night stays genuinely dark
+  const ambientLight = new THREE.AmbientLight(0xffffff, 0.01);
   scene.add(ambientLight);
 
   function getSunWorldPosition(target = new THREE.Vector3()) {

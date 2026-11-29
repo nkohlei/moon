@@ -93,7 +93,8 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
 
   function createTileRecord(z, y, x, bounds) {
     const key = `${z}/${y}/${x}`;
-    const r = moonRadius + (z - 3) * 0.00045;
+    // Tight precision radius stacking works cleanly with logarithmicDepthBuffer down to 700m altitude!
+    const r = moonRadius + (z - 3) * 0.00008;
     const segs = z >= 6 ? 6 : 8;
     const geo = new THREE.SphereGeometry(
       r,

@@ -337,18 +337,15 @@ function flyToSite(site, mode = 'orbital') {
   const isApolloNac = site.category === 'apollo';
 
   if (mode === 'closeup') {
+    // Ultra-close nadir pass: drops right down into the 0.5 m/px Apollo NAC map (~3 km) or 100 m/px WAC (~22 km)!
     camController.flyToSurfacePoint(surfacePt, {
-      altitude: isApolloNac ? 0.085 : 0.22,
-      obliqueAngle: 0.05,
-      duration: 1650,
-      lookAtSurface: true,
+      altitude: isApolloNac ? 0.009 : 0.065,
+      duration: 1550,
     });
   } else {
     camController.flyToSurfacePoint(surfacePt, {
-      altitude: 0.72,
-      obliqueAngle: 0.09,
-      duration: 1650,
-      lookAtSurface: true,
+      altitude: 0.65,
+      duration: 1550,
     });
   }
 }
@@ -739,19 +736,20 @@ function init() {
   try {
     scene = new THREE.Scene();
 
-    camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.0015, 42000);
+    camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.0002, 42000);
     camera.position.set(1.8, 0.9, 14.5);
 
     renderer = new THREE.WebGLRenderer({
       canvas: document.getElementById('lunar-canvas'),
       antialias: true,
+      logarithmicDepthBuffer: true,
       powerPreference: 'high-performance',
     });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.18;
 
     labelRenderer = new CSS2DRenderer();
     labelRenderer.setSize(window.innerWidth, window.innerHeight);
@@ -768,7 +766,7 @@ function init() {
     controls.enablePan = false;
     controls.autoRotate = false;
 
-    camController = createCameraController(camera, controls, MOON_RADIUS);
+    camController = createCameraController(camera, controls, renderer.domElement, MOON_RADIUS);
     sunSystem = createSunSystem(scene);
     lensFlare = createLensFlareSystem(document.getElementById('lens-flare-canvas'), MOON_RADIUS);
     spaceEnv = createSpaceEnvironment(scene);

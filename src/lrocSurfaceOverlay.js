@@ -82,7 +82,7 @@ export function createUltraZoomMapSystem(moonMesh, moonRadius = 5, renderer) {
       sitesWithPositions.forEach(({ site, worldPos }) => {
         const m = manifest[site.id];
         if (!m || !m.nac) return;
-        const geo = createBboxSphereGeometry(m.nac.bbox, moonRadius + 0.0036, 16);
+        const geo = createBboxSphereGeometry(m.nac.bbox, moonRadius + 0.00065, 16);
         const shadedMat = new THREE.MeshStandardMaterial({
           color: 0xffffff,
           alphaMap,
@@ -157,7 +157,7 @@ export function createUltraZoomMapSystem(moonMesh, moonRadius = 5, renderer) {
       }
 
       const targetOp = layer.loaded
-        ? THREE.MathUtils.clamp((0.38 - d) / (0.38 - 0.11), 0, 1)
+        ? THREE.MathUtils.clamp((0.42 - d) / (0.42 - 0.06), 0, 1)
         : 0;
       const mat = layer.mesh.material;
       mat.opacity += (targetOp - mat.opacity) * 0.16;
