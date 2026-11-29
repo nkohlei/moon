@@ -2,40 +2,39 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer';
 import { lunarSites } from './lunarSites.js';
+import { translations } from './i18n.js';
 import { createSunSystem } from './sunSystem.js';
 import { createLensFlareSystem } from './lensFlare.js';
 import { createSpaceEnvironment } from './spaceEnvironment.js';
-import { createLrocSurfaceSystem } from './lrocSurfaceOverlay.js';
+import { createGeodeticMarkerSystem } from './lrocSurfaceOverlay.js';
 import { createCameraController } from './cameraController.js';
 import './style.css';
 
 // --- CONFIGURATION ---
-const MOON_ALBEDO_URL = '/moon_8k_lroc.webp';        // 8K NASA LROC WAC equirectangular albedo
-const MOON_NORMAL_URL = '/moon_normal_4k.webp';      // 4K multi-scale selenographic normal relief
-const MOON_ROUGHNESS_URL = '/moon_roughness_4k.webp'; // 4K regolith matte roughness map
+const MOON_ALBEDO_URL = '/moon_8k_lroc.webp'; // 8K NASA LROC equirectangular map
 const MOON_RADIUS = 5;
 const TILE_ROWS = 27;
 const TILE_COLS = 54;
 
 // --- ENGINE STATE ---
 let scene, camera, renderer, labelRenderer, controls, moon;
-let sunSystem, lensFlare, spaceEnv, lrocSurface, camController;
+let sunSystem, lensFlare, spaceEnv, markerSystem, camController;
 let shadedMaterial, atlasMaterial;
 let atlasMode = false;
 let hudVisible = true;
 let markersVisible = true;
 let activeFilter = 'all';
 let searchQuery = '';
+let currentLang = 'tr'; // Default Turkish, toggleable TR / EN
 
 // --- SITES & 27K TILING ---
-const siteEntries = []; // { site, group, labelObj, labelDiv, worldPos, normal }
+const siteEntries = []; // { site, group, labelObj, labelDiv, labelInner, worldPos, normal }
 let activeSite = null;
 const tiles = [];
 let activeTileLoads = 0;
 const MAX_CONCURRENT_TILES = 6;
 const tileLoader = new THREE.TextureLoader();
 
-const clock = new THREE.Clock();
 const _sunPos = new THREE.Vector3();
 const _camDir = new THREE.Vector3();
 const _raycaster = new THREE.Raycaster();
@@ -43,6 +42,9 @@ const _mouse = new THREE.Vector2();
 
 // --- LIGHTBOX PAN/ZOOM STATE ---
 const lbState = { scale: 1, x: 0, y: 0, dragging: false, startX: 0, startY: 0 };
+
+const t = () => translations[currentLang];
+const pickLang = (val) => (val && typeof val === 'object' ? val[currentLang] || val.en : val);
 
 // --- LOADING FAILSAFE ---
 const hideLoading = () => {
@@ -58,7 +60,6 @@ window.onerror = () => hideLoading();
 setTimeout(hideLoading, 4500);
 
 // --- SELENOGRAPHIC PROJECTION (IAU Mean Earth / Polar Axis) ---
-// Calibrated to Moon SphereGeometry rotated by y = -PI/2 (0° Lon -> +Z, +East -> +X, +North -> +Y)
 function getVector3FromLatLng(lat, lng, radius) {
   const phi = (90 - lat) * (Math.PI / 180);
   const theta = (90 - lng) * (Math.PI / 180);
@@ -69,33 +70,27 @@ function getVector3FromLatLng(lat, lng, radius) {
   );
 }
 
-// --- LOAD 4K/8K MOON + 27K LROC TILE MOSAIC ---
+// --- LOAD 8K MOON + IDENTICALLY-SHADED 27K LROC TILE MOSAIC ---
+// Both global 8K map and close-up 27K tiles use identical matte PBR parameters
+// so the Moon looks visually identical near and far with zero tonal shift or fake bump noise.
 function loadMoon() {
   const loader = new THREE.TextureLoader();
   loader.setCrossOrigin('anonymous');
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
-
-  const normalMap = loader.load(MOON_NORMAL_URL);
-  normalMap.anisotropy = maxAniso;
-
-  const roughnessMap = loader.load(MOON_ROUGHNESS_URL);
-  roughnessMap.anisotropy = maxAniso;
 
   loader.load(
     MOON_ALBEDO_URL,
     (albedoTex) => {
       albedoTex.colorSpace = THREE.SRGBColorSpace;
       albedoTex.anisotropy = maxAniso;
+      albedoTex.generateMipmaps = true;
+      albedoTex.minFilter = THREE.LinearMipmapLinearFilter;
 
       const geometry = new THREE.SphereGeometry(MOON_RADIUS, 256, 256);
 
-      // Realistic ultra-matte lunar regolith (low albedo, high roughness, crisp 4K crater relief)
       shadedMaterial = new THREE.MeshStandardMaterial({
         map: albedoTex,
-        normalMap,
-        normalScale: new THREE.Vector2(1.05, 1.05),
-        roughnessMap,
-        roughness: 0.97,
+        roughness: 0.96,
         metalness: 0.0,
       });
 
@@ -117,7 +112,7 @@ function loadMoon() {
   );
 }
 
-// --- 27K LROC DYNAMIC TILE STREAMING ---
+// --- 27K LROC DYNAMIC TILE STREAMING (SEAMLESS WITH 8K BASE) ---
 function createHighResTiles() {
   const detailGroup = new THREE.Group();
   detailGroup.name = 'LROC_27K_Tiles';
@@ -147,7 +142,7 @@ function createHighResTiles() {
       const worldNormal = localNormal.clone().applyQuaternion(moonRotQuat).normalize();
 
       const geometry = new THREE.SphereGeometry(
-        MOON_RADIUS + 0.0035,
+        MOON_RADIUS + 0.003,
         8,
         8,
         phiStart,
@@ -156,9 +151,10 @@ function createHighResTiles() {
         thetaLen
       );
 
+      // EXACT same PBR response as the base 8K Moon sphere -> zero near/far visual seam!
       const shadedTileMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.97,
+        roughness: 0.96,
         metalness: 0.0,
         transparent: true,
         opacity: 0,
@@ -201,8 +197,6 @@ function loadTileTexture(tile) {
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       tile.userData.shadedTileMat.map = texture;
-      tile.userData.shadedTileMat.bumpMap = texture;
-      tile.userData.shadedTileMat.bumpScale = 0.014;
       tile.userData.shadedTileMat.needsUpdate = true;
 
       tile.userData.atlasTileMat.map = texture;
@@ -225,7 +219,7 @@ function updateHighResTiles() {
   const surfaceAlt = camera.position.length() - MOON_RADIUS;
   _camDir.copy(camera.position).normalize();
 
-  const wantTiles = surfaceAlt < 4.8;
+  const wantTiles = surfaceAlt < 4.5;
   const minDot = surfaceAlt < 1.2 ? 0.92 : surfaceAlt < 2.5 ? 0.82 : 0.72;
   let visibleLoadedTiles = 0;
 
@@ -251,7 +245,7 @@ function updateHighResTiles() {
   return visibleLoadedTiles;
 }
 
-// --- GEODETIC SITE MARKERS + REAL LROC NAC SURFACE OVERLAYS ---
+// --- GEODETIC SITE MARKERS + PROPORTIONALLY SCALED LABELS WITH WHEEL/DRAG PASSTHROUGH ---
 function createLandingSiteMarkers() {
   const container = new THREE.Group();
   container.name = 'GeodeticSites';
@@ -264,31 +258,65 @@ function createLandingSiteMarkers() {
     siteGroup.position.copy(worldPos);
     siteGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
 
-    // Register hairline geodetic marker + real NASA LROC NAC orbital photograph surface plate
-    lrocSurface.registerSite(site, siteGroup, worldPos);
+    markerSystem.createMarker(site, siteGroup, worldPos);
 
     const labelDiv = document.createElement('div');
     labelDiv.className = 'lunar-label';
-    labelDiv.innerHTML = `<div class="label-text">${site.mission}</div><div class="label-tick"></div>`;
+    const labelInner = document.createElement('div');
+    labelInner.className = 'lunar-label-inner';
+    labelInner.innerHTML = `<div class="label-text">${site.mission}</div><div class="label-tick"></div>`;
+    labelDiv.appendChild(labelInner);
+
+    // 1. Seamless scroll-wheel zoom directly over labels -> forward to WebGL canvas!
+    labelDiv.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        renderer.domElement.dispatchEvent(
+          new WheelEvent('wheel', {
+            deltaX: e.deltaX,
+            deltaY: e.deltaY,
+            deltaZ: e.deltaZ,
+            deltaMode: e.deltaMode,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            ctrlKey: e.ctrlKey,
+            shiftKey: e.shiftKey,
+            altKey: e.altKey,
+            metaKey: e.metaKey,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      },
+      { passive: false }
+    );
+
+    // 2. Click on label toggles site focus on/off (second click releases focus & returns normal Moon orbit!)
     labelDiv.addEventListener('click', (e) => {
       e.stopPropagation();
-      selectSite(site, true);
+      toggleOrSelectSite(site);
     });
 
     const labelObj = new CSS2DObject(labelDiv);
-    labelObj.position.set(0, 0.14, 0);
+    labelObj.position.set(0, 0.08, 0);
     siteGroup.add(labelObj);
 
     container.add(siteGroup);
-    siteEntries.push({ site, group: siteGroup, labelObj, labelDiv, worldPos, normal });
+    siteEntries.push({ site, group: siteGroup, labelObj, labelDiv, labelInner, worldPos, normal });
   });
 
   scene.add(container);
 }
 
+// Scale every site label directly in proportion to the Moon's apparent screen size!
 function updateSiteLabels() {
   const camPos = camera.position;
+  const camDistFromCenter = camPos.length();
   const camDir = camPos.clone().normalize();
+
+  // Apparent Moon angular radius scales inversely with distance from Moon center (reference dist = 14.5)
+  const proportionalScale = THREE.MathUtils.clamp(14.5 / camDistFromCenter, 0.36, 1.75);
 
   for (let i = 0; i < siteEntries.length; i++) {
     const entry = siteEntries[i];
@@ -297,17 +325,130 @@ function updateSiteLabels() {
 
     entry.labelDiv.style.display = visible ? 'flex' : 'none';
     if (visible) {
-      const dist = camPos.distanceTo(entry.worldPos);
-      const isSelected = activeSite && activeSite.id === entry.site.id;
-      const limbAlpha = THREE.MathUtils.smoothstep(facingDot, 0.06, 0.25);
-      const closeAlpha = isSelected
-        ? THREE.MathUtils.clamp((dist - 0.18) / 0.28, 0.15, 1)
-        : THREE.MathUtils.clamp((dist - 0.34) / 0.5, 0, 1);
-
-      entry.labelDiv.style.opacity = String(limbAlpha * closeAlpha);
-      entry.labelObj.position.y = Math.max(0.025, Math.min(0.2, dist * 0.016));
+      const limbAlpha = THREE.MathUtils.smoothstep(facingDot, 0.06, 0.24);
+      entry.labelDiv.style.opacity = String(limbAlpha);
+      entry.labelInner.style.transform = `scale(${proportionalScale.toFixed(3)})`;
+      entry.labelObj.position.y = Math.max(0.03, Math.min(0.14, 0.075));
     }
   }
+}
+
+// --- SITE TOGGLE / SELECTION / DESELECTION ---
+// Clicking an already-selected site DESELECTS it and releases camera focus back to Moon center!
+function toggleOrSelectSite(site) {
+  if (activeSite && activeSite.id === site.id) {
+    deselectSite();
+  } else {
+    selectSite(site, true);
+  }
+}
+
+function selectSite(site, fly = true) {
+  activeSite = site;
+  populateDossier(site);
+
+  document.getElementById('info-panel').classList.add('active');
+  document.querySelectorAll('.catalog-row').forEach((el) => {
+    el.classList.toggle('active', el.dataset.siteId === site.id);
+  });
+  siteEntries.forEach((e) => {
+    e.labelDiv.classList.toggle('active', e.site.id === site.id);
+  });
+
+  if (fly) {
+    flyToSite(site, 'orbital');
+  }
+}
+
+function deselectSite() {
+  document.getElementById('info-panel').classList.remove('active');
+  activeSite = null;
+  document.querySelectorAll('.catalog-row').forEach((el) => el.classList.remove('active'));
+  siteEntries.forEach((e) => e.labelDiv.classList.remove('active'));
+  // Smoothly return orbit pivot to Moon center (0,0,0) so user can rotate the Moon normally!
+  camController.releaseTargetToCenter();
+}
+
+function formatCoords(lat, lng) {
+  const ns = currentLang === 'tr' ? (lat >= 0 ? 'K' : 'G') : (lat >= 0 ? 'N' : 'S');
+  const ew = currentLang === 'tr' ? (lng >= 0 ? 'D' : 'B') : (lng >= 0 ? 'E' : 'W');
+  return `${Math.abs(lat).toFixed(4)}°${ns}, ${Math.abs(lng).toFixed(4)}°${ew}`;
+}
+
+function populateDossier(site) {
+  document.getElementById('info-title').textContent = site.mission;
+  document.getElementById('info-region').textContent = site.region;
+  document.getElementById('info-lroc-frame').textContent = site.lrocFrame;
+  document.getElementById('info-lroc-res').textContent = site.lrocResolution;
+  document.getElementById('info-verification').textContent = `${t().lrocStatusPrefix}${pickLang(site.verification)}`;
+  document.getElementById('info-coords').textContent = formatCoords(site.coordinates.lat, site.coordinates.lng);
+  document.getElementById('info-elevation').textContent = `${site.elevationM >= 0 ? '+' : ''}${site.elevationM.toLocaleString()} m`;
+  document.getElementById('info-date').textContent = site.dateUtc;
+  document.getElementById('info-vehicle').textContent = site.vehicle;
+  document.getElementById('info-operator').textContent = `${site.operator} (${site.country})`;
+  document.getElementById('info-stay').textContent = pickLang(site.stayDuration);
+  document.getElementById('info-samples').textContent = site.sampleMassKg;
+  document.getElementById('info-traverse').textContent = pickLang(site.traverseDist);
+  document.getElementById('info-geology').textContent = pickLang(site.geology);
+  document.getElementById('info-description').textContent = pickLang(site.description);
+  document.getElementById('info-instruments').textContent = pickLang(site.instruments);
+  document.getElementById('info-details').textContent = pickLang(site.details);
+  document.getElementById('source-link').href = site.source;
+  document.getElementById('quickmap-link').href = site.quickmapUrl;
+
+  const imgEl = document.getElementById('info-image');
+  imgEl.src = site.lrocImage;
+  imgEl.alt = `${site.mission} — ${site.lrocFrame}`;
+}
+
+function flyToSite(site, mode = 'orbital') {
+  const surfacePt = getVector3FromLatLng(site.coordinates.lat, site.coordinates.lng, MOON_RADIUS);
+  if (mode === 'closeup') {
+    camController.flyToSurfacePoint(surfacePt, {
+      altitude: 0.45,
+      obliqueAngle: 0.16,
+      duration: 1650,
+      lookAtSurface: true,
+    });
+  } else {
+    camController.flyToSurfacePoint(surfacePt, {
+      altitude: 1.35,
+      obliqueAngle: 0.2,
+      duration: 1750,
+      lookAtSurface: true,
+    });
+  }
+}
+
+// --- BILINGUAL LANGUAGE APPLICATION (TR / EN) ---
+function applyLanguage() {
+  const dict = t();
+  document.documentElement.lang = currentLang;
+  document.title = currentLang === 'tr'
+    ? 'Ay Arşivi — Selenografik Atlas & LROC Uydu Veritabanı'
+    : 'Lunar Archive — Selenographic Atlas & LROC Satellite Repository';
+
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    const key = el.dataset.i18n;
+    if (typeof dict[key] === 'string') {
+      el.textContent = dict[key];
+    }
+  });
+
+  document.getElementById('site-search').placeholder = dict.searchPlaceholder;
+  document.getElementById('lang-toggle').textContent = currentLang === 'tr' ? 'TR · EN' : 'EN · TR';
+
+  // Update real-time astronomical lunar phase text
+  if (sunSystem && sunSystem.phaseInfo) {
+    const p = sunSystem.phaseInfo;
+    const pct = Math.round(p.illumination * 100);
+    const name = dict.phases[p.phaseKey] || '';
+    document.getElementById('phase-display').textContent =
+      currentLang === 'tr' ? `${name} · %${pct}` : `${name} · ${pct}%`;
+  }
+
+  renderCatalog();
+  if (activeSite) populateDossier(activeSite);
 }
 
 // --- CATALOG RENDERING & SEARCH ---
@@ -324,7 +465,7 @@ function renderCatalog() {
       s.mission.toLowerCase().includes(q) ||
       s.region.toLowerCase().includes(q) ||
       s.operator.toLowerCase().includes(q) ||
-      s.geology.toLowerCase().includes(q) ||
+      pickLang(s.geology).toLowerCase().includes(q) ||
       String(s.year).includes(q)
     );
   });
@@ -345,88 +486,13 @@ function renderCatalog() {
       </div>
     `;
     row.addEventListener('click', () => {
-      selectSite(site, true);
+      toggleOrSelectSite(site);
       if (window.innerWidth <= 768) {
         document.getElementById('catalog-drawer').classList.remove('open');
       }
     });
     list.appendChild(row);
   });
-}
-
-// --- SITE SELECTION & SCIENTIFIC DOSSIER ---
-function formatCoords(lat, lng) {
-  const latStr = `${Math.abs(lat).toFixed(4)}°${lat >= 0 ? 'N' : 'S'}`;
-  const lngStr = `${Math.abs(lng).toFixed(4)}°${lng >= 0 ? 'E' : 'W'}`;
-  return `${latStr}, ${lngStr}`;
-}
-
-function selectSite(site, fly = true) {
-  activeSite = site;
-
-  document.getElementById('info-title').textContent = site.mission;
-  document.getElementById('info-region').textContent = site.region;
-  document.getElementById('info-lroc-frame').textContent = site.lrocFrame;
-  document.getElementById('info-lroc-res').textContent = site.lrocResolution;
-  document.getElementById('info-verification').textContent = `LROC Status · ${site.verification}`;
-  document.getElementById('info-coords').textContent = formatCoords(site.coordinates.lat, site.coordinates.lng);
-  document.getElementById('info-elevation').textContent = `${site.elevationM >= 0 ? '+' : ''}${site.elevationM.toLocaleString()} m`;
-  document.getElementById('info-date').textContent = site.dateUtc;
-  document.getElementById('info-vehicle').textContent = site.vehicle;
-  document.getElementById('info-operator').textContent = `${site.operator} (${site.country})`;
-  document.getElementById('info-stay').textContent = site.stayDuration;
-  document.getElementById('info-samples').textContent = site.sampleMassKg;
-  document.getElementById('info-traverse').textContent = site.traverseDist;
-  document.getElementById('info-geology').textContent = site.geology;
-  document.getElementById('info-description').textContent = site.description;
-  document.getElementById('info-instruments').textContent = site.instruments;
-  document.getElementById('info-details').textContent = site.details;
-  document.getElementById('source-link').href = site.source;
-  document.getElementById('quickmap-link').href = site.quickmapUrl;
-
-  const imgEl = document.getElementById('info-image');
-  imgEl.src = site.lrocImage;
-  imgEl.alt = `${site.mission} — ${site.lrocFrame} orbital satellite photograph`;
-
-  document.getElementById('info-panel').classList.add('active');
-
-  document.querySelectorAll('.catalog-row').forEach((el) => {
-    el.classList.toggle('active', el.dataset.siteId === site.id);
-  });
-  siteEntries.forEach((e) => {
-    e.labelDiv.classList.toggle('active', e.site.id === site.id);
-  });
-
-  if (fly) {
-    flyToSite(site, 'orbital');
-  }
-}
-
-function flyToSite(site, mode = 'orbital') {
-  const surfacePt = getVector3FromLatLng(site.coordinates.lat, site.coordinates.lng, MOON_RADIUS);
-  if (mode === 'closeup') {
-    // Low nadir-like orbital recon pass directly over the real NASA LROC satellite plate
-    camController.flyToSurfacePoint(surfacePt, {
-      altitude: 0.36,
-      obliqueAngle: 0.14,
-      duration: 1850,
-      lookAtSurface: true,
-    });
-  } else {
-    camController.flyToSurfacePoint(surfacePt, {
-      altitude: 1.05,
-      obliqueAngle: 0.22,
-      duration: 1950,
-      lookAtSurface: true,
-    });
-  }
-}
-
-function closeInfo() {
-  document.getElementById('info-panel').classList.remove('active');
-  activeSite = null;
-  document.querySelectorAll('.catalog-row').forEach((el) => el.classList.remove('active'));
-  siteEntries.forEach((e) => e.labelDiv.classList.remove('active'));
 }
 
 // --- INTERACTIVE ZOOMABLE LROC SATELLITE LIGHTBOX ---
@@ -476,13 +542,17 @@ function setupLightbox() {
   });
 
   const stage = document.getElementById('lb-stage');
-  stage.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.16 : 1 / 1.16;
-    lbState.scale = THREE.MathUtils.clamp(lbState.scale * factor, 1, 5);
-    if (lbState.scale === 1) { lbState.x = 0; lbState.y = 0; }
-    applyLightboxTransform();
-  }, { passive: false });
+  stage.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.16 : 1 / 1.16;
+      lbState.scale = THREE.MathUtils.clamp(lbState.scale * factor, 1, 5);
+      if (lbState.scale === 1) { lbState.x = 0; lbState.y = 0; }
+      applyLightboxTransform();
+    },
+    { passive: false }
+  );
 
   stage.addEventListener('pointerdown', (e) => {
     lbState.dragging = true;
@@ -502,7 +572,6 @@ function setupLightbox() {
 
 // --- UI EVENTS ---
 function setupUI() {
-  renderCatalog();
   setupLightbox();
 
   const catalogBtn = document.getElementById('catalog-toggle');
@@ -525,24 +594,13 @@ function setupUI() {
     renderCatalog();
   });
 
-  // Solar phase slider
-  const solarSlider = document.getElementById('solar-angle-slider');
-  const solarVal = document.getElementById('solar-angle-val');
-  solarSlider.addEventListener('input', (e) => {
-    const deg = Number(e.target.value);
-    solarVal.textContent = `${deg}°`;
-    sunSystem.setSolarAngle(deg);
+  // Language toggle (TR / EN)
+  document.getElementById('lang-toggle').addEventListener('click', () => {
+    currentLang = currentLang === 'tr' ? 'en' : 'tr';
+    applyLanguage();
   });
 
-  // Toggle surface LROC plates
-  const lrocBtn = document.getElementById('lroc-overlay-toggle');
-  lrocBtn.addEventListener('click', () => {
-    const next = !lrocSurface.isOverlaysEnabled();
-    lrocSurface.setOverlaysEnabled(next);
-    lrocBtn.classList.toggle('active', next);
-  });
-
-  // Toggle Atlas (unshaded albedo)
+  // Atlas (unshaded albedo) toggle
   const atlasBtn = document.getElementById('atlas-toggle');
   atlasBtn.addEventListener('click', () => {
     atlasMode = !atlasMode;
@@ -550,12 +608,11 @@ function setupUI() {
     if (moon && shadedMaterial && atlasMaterial) {
       moon.material = atlasMode ? atlasMaterial : shadedMaterial;
     }
-    tiles.forEach((t) => {
-      const op = t.material.opacity;
-      t.material = atlasMode ? t.userData.atlasTileMat : t.userData.shadedTileMat;
-      t.material.opacity = op;
+    tiles.forEach((tile) => {
+      const op = tile.material.opacity;
+      tile.material = atlasMode ? tile.userData.atlasTileMat : tile.userData.shadedTileMat;
+      tile.material.opacity = op;
     });
-    lrocSurface.setAtlasMode(atlasMode);
   });
 
   document.getElementById('markers-toggle').addEventListener('click', toggleMarkers);
@@ -563,11 +620,15 @@ function setupUI() {
   document.getElementById('hud-restore-btn').addEventListener('click', toggleHUD);
 
   document.getElementById('orbit-reset-btn').addEventListener('click', () => {
-    closeInfo();
+    document.getElementById('info-panel').classList.remove('active');
+    activeSite = null;
+    document.querySelectorAll('.catalog-row').forEach((el) => el.classList.remove('active'));
+    siteEntries.forEach((e) => e.labelDiv.classList.remove('active'));
     camController.resetToGlobalOrbit();
   });
 
-  document.getElementById('close-info').addEventListener('click', closeInfo);
+  document.getElementById('close-info').addEventListener('click', deselectSite);
+  document.getElementById('release-focus-btn').addEventListener('click', deselectSite);
   document.getElementById('closeup-btn').addEventListener('click', () => {
     if (activeSite) flyToSite(activeSite, 'closeup');
   });
@@ -577,17 +638,15 @@ function setupUI() {
     const k = e.key.toLowerCase();
     if (e.key === 'Escape') {
       if (document.getElementById('lroc-lightbox').classList.contains('open')) closeLightbox();
-      else closeInfo();
+      else if (activeSite) deselectSite();
     } else if (k === 'h') toggleHUD();
     else if (k === 'm') toggleMarkers();
-    else if (k === 'l') lrocBtn.click();
     else if (k === 'a') atlasBtn.click();
     else if (k === 'c') catalogBtn.click();
-    else if (k === 'r') {
-      closeInfo();
-      camController.resetToGlobalOrbit();
-    }
+    else if (k === 'r') document.getElementById('orbit-reset-btn').click();
   });
+
+  applyLanguage();
 }
 
 function toggleHUD() {
@@ -601,7 +660,7 @@ function toggleMarkers() {
   document.body.classList.toggle('labels-hidden', !markersVisible);
 }
 
-// --- POINTER TELEMETRY & CLICKING ---
+// --- POINTER TELEMETRY & 3D MARKER CLICKING ---
 let downPos = { x: 0, y: 0 };
 
 function onPointerDown(e) {
@@ -620,7 +679,7 @@ function onPointerUp(e) {
   if (hits.length > 0) {
     let obj = hits[0].object;
     while (obj && !obj.userData.site) obj = obj.parent;
-    if (obj && obj.userData.site) selectSite(obj.userData.site, true);
+    if (obj && obj.userData.site) toggleOrSelectSite(obj.userData.site);
   }
 }
 
@@ -639,28 +698,25 @@ function onMouseMove(e) {
     if (normLng < 0) normLng += 360;
     normLng -= 180;
 
-    document.getElementById('lat-display').textContent = `${Math.abs(lat).toFixed(3)}°${lat >= 0 ? 'N' : 'S'}`;
-    document.getElementById('lng-display').textContent = `${Math.abs(normLng).toFixed(3)}°${normLng >= 0 ? 'E' : 'W'}`;
+    const ns = currentLang === 'tr' ? (lat >= 0 ? 'K' : 'G') : (lat >= 0 ? 'N' : 'S');
+    const ew = currentLang === 'tr' ? (normLng >= 0 ? 'D' : 'B') : (normLng >= 0 ? 'E' : 'W');
+    document.getElementById('lat-display').textContent = `${Math.abs(lat).toFixed(3)}°${ns}`;
+    document.getElementById('lng-display').textContent = `${Math.abs(normLng).toFixed(3)}°${ew}`;
   }
 }
 
-function updateReadouts(visibleTiles, overlayStatus, altitudeKm) {
+function updateReadouts(visibleTiles, altitudeKm) {
   const altEl = document.getElementById('alt-display');
   if (altEl) {
-    altEl.textContent = altitudeKm >= 100
-      ? `${Math.round(altitudeKm).toLocaleString()} km`
-      : `${altitudeKm.toFixed(1)} km`;
+    altEl.textContent =
+      altitudeKm >= 100
+        ? `${Math.round(altitudeKm).toLocaleString()} km`
+        : `${altitudeKm.toFixed(1)} km`;
   }
 
   const tierEl = document.getElementById('res-tier-text');
   if (!tierEl) return;
-  if (overlayStatus && overlayStatus.maxPlateOpacity > 0.25) {
-    tierEl.textContent = `${overlayStatus.closestSite.lrocFrame} · ${overlayStatus.closestSite.lrocResolution}`;
-  } else if (visibleTiles > 0) {
-    tierEl.textContent = `LROC 27K Mosaic (${visibleTiles} tiles)`;
-  } else {
-    tierEl.textContent = 'LROC 8K Global';
-  }
+  tierEl.textContent = visibleTiles > 0 ? t().tierMosaic(visibleTiles) : t().tierGlobal;
 }
 
 function onWindowResize() {
@@ -675,22 +731,16 @@ function onWindowResize() {
 function animate() {
   requestAnimationFrame(animate);
 
-  const elapsed = clock.getElapsedTime();
   const camState = camController.update(performance.now());
 
-  sunSystem.update(elapsed, camera);
   sunSystem.getSunWorldPosition(_sunPos);
-  spaceEnv.update(elapsed, _sunPos);
+  spaceEnv.update();
 
   const visibleTiles = updateHighResTiles();
-  const overlayStatus = lrocSurface.update(
-    camera.position,
-    activeSite ? activeSite.id : null,
-    markersVisible && hudVisible
-  );
+  markerSystem.update(camera.position, activeSite ? activeSite.id : null, markersVisible && hudVisible);
 
   updateSiteLabels();
-  updateReadouts(visibleTiles, overlayStatus, camState.altitudeKm);
+  updateReadouts(visibleTiles, camState.altitudeKm);
 
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera);
@@ -702,8 +752,8 @@ function init() {
   try {
     scene = new THREE.Scene();
 
-    camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.015, 38000);
-    camera.position.set(1.8, 0.9, 14.2);
+    camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.015, 42000);
+    camera.position.set(1.8, 0.9, 14.5);
 
     renderer = new THREE.WebGLRenderer({
       canvas: document.getElementById('lunar-canvas'),
@@ -714,7 +764,7 @@ function init() {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.96;
+    renderer.toneMappingExposure = 1.02;
 
     labelRenderer = new CSS2DRenderer();
     labelRenderer.setSize(window.innerWidth, window.innerHeight);
@@ -729,13 +779,13 @@ function init() {
     controls.dampingFactor = 0.055;
     controls.enablePan = false;
     controls.autoRotate = true;
-    controls.autoRotateSpeed = 0.06;
+    controls.autoRotateSpeed = 0.05;
 
     camController = createCameraController(camera, controls, MOON_RADIUS);
     sunSystem = createSunSystem(scene);
     lensFlare = createLensFlareSystem(document.getElementById('lens-flare-canvas'), MOON_RADIUS);
-    spaceEnv = createSpaceEnvironment(scene);
-    lrocSurface = createLrocSurfaceSystem(MOON_RADIUS);
+    spaceEnv = createSpaceEnvironment(scene, renderer);
+    markerSystem = createGeodeticMarkerSystem();
 
     setupUI();
     loadMoon();

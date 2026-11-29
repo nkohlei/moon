@@ -3,7 +3,7 @@
   --surface: rgba(12, 13, 15, 0.84);
   --surface-solid: #0d0e10;
   --surface-hover: rgba(255, 255, 255, 0.055);
-  --surface-active: rgba(255, 255, 255, 0.10);
+  --surface-active: rgba(255, 255, 255, 0.11);
   --hairline: rgba(255, 255, 255, 0.10);
   --hairline-strong: rgba(255, 255, 255, 0.22);
   --text-primary: #e7e9ec;
@@ -68,7 +68,7 @@ canvas#lens-flare-canvas {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
   background: var(--surface);
   backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--hairline);
@@ -81,7 +81,7 @@ canvas#lens-flare-canvas {
 .bar-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .title-block {
@@ -103,7 +103,7 @@ canvas#lens-flare-canvas {
 
 .tier-text {
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.67rem;
   color: var(--text-secondary);
 }
 
@@ -118,6 +118,7 @@ canvas#lens-flare-canvas {
   padding: 5px 9px;
   border-radius: 3px;
   cursor: pointer;
+  white-space: nowrap;
   transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
 }
 
@@ -127,6 +128,13 @@ canvas#lens-flare-canvas {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.lang-btn {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  border-color: var(--hairline);
+  color: var(--text-primary);
 }
 
 .count-badge {
@@ -150,7 +158,7 @@ canvas#lens-flare-canvas {
 
 /* Center Telemetry Readouts */
 .bar-center {
-  gap: 18px;
+  gap: 16px;
 }
 
 .readout {
@@ -158,12 +166,12 @@ canvas#lens-flare-canvas {
   align-items: center;
   gap: 6px;
   font-family: var(--font-mono);
-  font-size: 0.69rem;
+  font-size: 0.68rem;
 }
 
 .r-label {
   color: var(--text-tertiary);
-  font-size: 0.62rem;
+  font-size: 0.6rem;
   letter-spacing: 0.08em;
 }
 
@@ -172,28 +180,10 @@ canvas#lens-flare-canvas {
   min-width: 64px;
 }
 
-.r-val.short {
-  min-width: 30px;
-}
-
-.solar-control input[type="range"] {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 76px;
-  height: 2px;
-  background: rgba(255, 255, 255, 0.22);
-  outline: none;
-  cursor: pointer;
-}
-
-.solar-control input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--text-primary);
-  cursor: ew-resize;
+.phase-val {
+  min-width: auto;
+  color: var(--accent-stone);
+  white-space: nowrap;
 }
 
 /* Restore UI Trigger */
@@ -378,7 +368,7 @@ canvas#lens-flare-canvas {
   top: 46px;
   right: 0;
   bottom: 0;
-  width: 392px;
+  width: 396px;
   background: var(--surface);
   backdrop-filter: blur(18px);
   border-left: 1px solid var(--hairline);
@@ -474,7 +464,7 @@ canvas#lens-flare-canvas {
   bottom: 8px;
   right: 8px;
   padding: 4px 9px;
-  background: rgba(10, 11, 13, 0.82);
+  background: rgba(10, 11, 13, 0.84);
   border: 1px solid var(--hairline-strong);
   border-radius: 2px;
   color: var(--text-primary);
@@ -494,7 +484,7 @@ canvas#lens-flare-canvas {
 
 .verification-note {
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: 0.65rem;
   color: var(--accent-stone);
   padding: 7px 10px;
   background: rgba(255, 255, 255, 0.035);
@@ -511,7 +501,7 @@ canvas#lens-flare-canvas {
 
 .dt-row {
   display: grid;
-  grid-template-columns: 112px 1fr;
+  grid-template-columns: 116px 1fr;
   gap: 10px;
   padding: 7px 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
@@ -556,15 +546,20 @@ canvas#lens-flare-canvas {
   border-top: 1px solid var(--hairline);
 }
 
+.action-links {
+  display: flex;
+  gap: 8px;
+}
+
 .action-primary {
-  width: 100%;
-  padding: 9px 12px;
+  flex: 1;
+  padding: 8px 10px;
   background: var(--text-primary);
   border: 1px solid var(--text-primary);
   border-radius: 3px;
   color: #0b0c0e;
   font-family: var(--font-sans);
-  font-size: 0.76rem;
+  font-size: 0.73rem;
   font-weight: 500;
   cursor: pointer;
   transition: opacity 0.15s ease;
@@ -574,11 +569,6 @@ canvas#lens-flare-canvas {
   opacity: 0.88;
 }
 
-.action-links {
-  display: flex;
-  gap: 8px;
-}
-
 .action-secondary {
   flex: 1;
   padding: 8px 10px;
@@ -586,9 +576,11 @@ canvas#lens-flare-canvas {
   border: 1px solid var(--hairline-strong);
   border-radius: 3px;
   color: var(--text-primary);
+  font-family: var(--font-sans);
   font-size: 0.72rem;
   text-align: center;
   text-decoration: none;
+  cursor: pointer;
   transition: background 0.15s ease;
 }
 
@@ -685,32 +677,37 @@ canvas#lens-flare-canvas {
 }
 
 /* ============================================================
-   CLEAN CARTOGRAPHIC 3D GLOBE LABELS (CSS2D)
+   PROPORTIONALLY-SCALED CARTOGRAPHIC LABELS (CSS2D)
    ============================================================ */
 .lunar-label {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   pointer-events: auto !important;
   cursor: pointer;
   user-select: none;
 }
 
+.lunar-label-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform-origin: bottom center;
+  will-change: transform;
+}
+
 .label-text {
   padding: 2px 6px;
-  background: rgba(10, 11, 13, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(10, 11, 13, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 2px;
   color: #e4e6ea;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 400;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   white-space: nowrap;
 }
 
 .lunar-label.active .label-text {
-  background: rgba(235, 237, 240, 0.94);
+  background: rgba(236, 238, 241, 0.95);
   border-color: #ffffff;
   color: #0b0c0e;
   font-weight: 500;
@@ -719,7 +716,7 @@ canvas#lens-flare-canvas {
 .label-tick {
   width: 1px;
   height: 10px;
-  background: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.38);
 }
 
 /* ============================================================
@@ -794,7 +791,7 @@ canvas#lens-flare-canvas {
 /* ============================================================
    RESPONSIVE COMPACT LAYOUT
    ============================================================ */
-@media (max-width: 1080px) {
+@media (max-width: 1180px) {
   .bar-center .readout:nth-child(1),
   .bar-center .readout:nth-child(2) {
     display: none;
