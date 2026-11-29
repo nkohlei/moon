@@ -265,14 +265,17 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     controls.minDistance = moonRadius + MIN_ALT;
     controls.maxDistance = moonRadius + MAX_ALT;
 
-    // True Google Earth altitude-proportional drag speed:
-    // Smooth wide spin from space, razor-fine sub-millimeter control at 700m altitude!
-    const altNorm = THREE.MathUtils.clamp(surfaceAltitude / 10.0, 0, 1);
-    controls.rotateSpeed = THREE.MathUtils.clamp(
-      0.00055 + Math.pow(altNorm, 1.32) * 0.54,
-      0.00055,
-      0.55
-    );
+    // Physically exact 1:1 screen-space angular pan calibration (weighted heavier at close zoom!):
+    // Full-screen OrbitControls drag rotates by 2*PI*rotateSpeed rad;
+    // visible lunar surface angle at altitude h is ~(2 * h * tan(fov/2)) / R ≈ 0.1616 * h.
+    // Weight factor scales from 0.42 (heavy, surgical micro-pan at 700m) up to 0.95 in high orbit.
+    const closeBlend = THREE.MathUtils.clamp(surfaceAltitude / 1.5, 0, 1);
+    const weightFactor = THREE.MathUtils.lerp(0.42, 0.95, closeBlend);
+    const exact1to1Speed = (0.1616 / (Math.PI * 2)) * surfaceAltitude;
+    controls.rotateSpeed = THREE.MathUtils.clamp(exact1to1Speed * weightFactor, 0.000018, 0.48);
+
+    // Slightly heavier damping inertia at ultra-close zoom for calm, controlled gliding
+    controls.dampingFactor = THREE.MathUtils.lerp(0.045, 0.065, closeBlend);
 
     controls.update();
 
