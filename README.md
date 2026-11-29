@@ -2,7 +2,7 @@
 
 Interactive 3D Moon explorer and 27K high-fidelity tiled lunar surface atlas built with Three.js and Vite.
 
-Live: https://moon-woad-two.vercel.app
+Live: https://oxypacemoon.vercel.app
 
 ## Features
 
