@@ -3,191 +3,209 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LUNAR RECON // 4K LROC Tactical Surface Atlas</title>
+    <title>Lunar Archive — Selenographic Atlas &amp; LROC Satellite Repository</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
 </head>
 <body>
     <div id="app">
-        <!-- Main WebGL 3D Canvas -->
+        <!-- Main 3D WebGL Simulation Canvas -->
         <canvas id="lunar-canvas"></canvas>
 
-        <!-- Cinema-Grade Optical Lens Flare Overlay Canvas -->
+        <!-- Physically Restrained Optical Lens Scatter Overlay -->
         <canvas id="lens-flare-canvas"></canvas>
 
-        <!-- Subtle Peripheral Tactical Viewfinder Brackets -->
-        <div class="viewfinder-corners" aria-hidden="true">
-            <span class="vf-tl"></span>
-            <span class="vf-tr"></span>
-            <span class="vf-bl"></span>
-            <span class="vf-br"></span>
-        </div>
-
-        <!-- TOP COMMAND HEADER BAR (New Aggressive Layout) -->
-        <header id="top-command-bar" class="command-bar">
-            <div class="brand-cluster">
-                <div class="brand-mark">
-                    <span class="brand-slash"></span>
-                    <div class="brand-titles">
-                        <h1>LUNAR<span>//</span>RECON</h1>
-                        <div class="brand-sub">LROC GEODETIC SURFACE ENGINE</div>
-                    </div>
-                </div>
-                <div id="res-tier-badge" class="tier-badge tier-4k">
-                    <span class="tier-dot"></span>
-                    <span id="res-tier-text">4K LROC GLOBAL</span>
+        <!-- Minimal Top Instrument Bar -->
+        <header id="top-bar" class="top-bar">
+            <div class="bar-left">
+                <button id="catalog-toggle" class="icon-toggle active" title="Toggle Mission Catalog (C)">
+                    Catalog <span class="count-badge">22</span>
+                </button>
+                <div class="title-block">
+                    <span class="app-title">LUNAR ARCHIVE</span>
+                    <span class="divider">/</span>
+                    <span id="res-tier-text" class="tier-text">LROC 8K Global</span>
                 </div>
             </div>
 
-            <!-- Live Selenographic & Solar Telemetry Strip -->
-            <div class="telemetry-strip">
-                <div class="tele-cell">
-                    <span class="tele-label">LAT</span>
-                    <span class="tele-value" id="lat-display">00.000°</span>
+            <div class="bar-center">
+                <div class="readout">
+                    <span class="r-label">LAT</span>
+                    <span class="r-val" id="lat-display">—</span>
                 </div>
-                <div class="tele-cell">
-                    <span class="tele-label">LNG</span>
-                    <span class="tele-value" id="lng-display">00.000°</span>
+                <div class="readout">
+                    <span class="r-label">LON</span>
+                    <span class="r-val" id="lng-display">—</span>
                 </div>
-                <div class="tele-cell">
-                    <span class="tele-label">ALT</span>
-                    <span class="tele-value" id="alt-display">3,474 KM</span>
+                <div class="readout">
+                    <span class="r-label">ALT</span>
+                    <span class="r-val" id="alt-display">3,100 km</span>
                 </div>
-                <div class="tele-cell solar-cell" title="Sweep Solar Lighting Angle">
-                    <span class="tele-label">SUN AZ</span>
-                    <input type="range" id="solar-angle-slider" min="-180" max="180" value="34" step="1" aria-label="Solar azimuth angle">
-                    <span class="tele-value accent" id="solar-angle-val">34°</span>
+                <div class="readout solar-control" title="Adjust Solar Phase Longitude">
+                    <span class="r-label">SOLAR</span>
+                    <input type="range" id="solar-angle-slider" min="-180" max="180" value="48" step="1" aria-label="Solar longitude">
+                    <span class="r-val short" id="solar-angle-val">48°</span>
                 </div>
             </div>
 
-            <!-- Aggressive Tactical Action Bank -->
-            <div class="tactical-actions">
-                <button id="markers-toggle" class="tac-btn active" title="Toggle Spacecraft Beacons (M)">
-                    <span class="tac-led"></span>BEACONS
-                </button>
-                <button id="flare-toggle" class="tac-btn active" title="Toggle Optical Lens Flare (F)">
-                    <span class="tac-led"></span>FLARE
-                </button>
-                <button id="atlas-toggle" class="tac-btn" title="Toggle Unshaded Atlas Mode (A)">
-                    <span class="tac-led"></span>ATLAS: <span id="atlas-status">OFF</span>
-                </button>
-                <button id="sun-view-btn" class="tac-btn tac-btn-ghost" title="Frame Solar Horizon & Lens Flare (S)">
-                    ☀ SUN
-                </button>
-                <button id="orbit-reset-btn" class="tac-btn tac-btn-ghost" title="Reset Global Orbit (R)">
-                    ORBIT
-                </button>
-                <button id="hud-toggle" class="tac-btn tac-btn-accent" title="Toggle Stealth HUD (H)">
-                    HUD
-                </button>
+            <div class="bar-right">
+                <button id="markers-toggle" class="bar-btn active" title="Toggle Site Markers (M)">Markers</button>
+                <button id="lroc-overlay-toggle" class="bar-btn active" title="Toggle Surface LROC Plates (L)">LROC Plates</button>
+                <button id="atlas-toggle" class="bar-btn" title="Toggle Unshaded Albedo Atlas (A)">Atlas</button>
+                <button id="orbit-reset-btn" class="bar-btn" title="Reset Global View (R)">Reset</button>
+                <button id="hud-toggle" class="bar-btn" title="Hide Interface (H)">Hide UI</button>
             </div>
         </header>
 
-        <!-- Stealth HUD Restore Trigger (only shown when HUD is hidden) -->
-        <button id="hud-restore-btn" class="hud-restore-btn" title="Restore Tactical HUD (H)">
-            RESTORE HUD [H]
-        </button>
+        <!-- Quiet Restore Button when UI is hidden -->
+        <button id="hud-restore-btn" class="hud-restore-btn" title="Show Interface (H)">Show UI</button>
 
-        <!-- RIGHT-SIDE TACTICAL MISSION DOSSIER DRAWER -->
+        <!-- Left Collapsible Mission & Data Catalog -->
+        <aside id="catalog-drawer" class="catalog-drawer open">
+            <div class="catalog-search-wrap">
+                <input
+                    type="search"
+                    id="site-search"
+                    class="catalog-search"
+                    placeholder="Search mission, region, geology..."
+                    autocomplete="off"
+                >
+            </div>
+            <div class="catalog-filters" id="filter-tabs">
+                <button class="filter-chip active" data-filter="all">All</button>
+                <button class="filter-chip" data-filter="apollo">Apollo</button>
+                <button class="filter-chip" data-filter="surveyor">Surveyor</button>
+                <button class="filter-chip" data-filter="soviet">Luna</button>
+                <button class="filter-chip" data-filter="modern">Modern</button>
+            </div>
+            <div id="sites-list" class="catalog-list">
+                <!-- Populated from lunarSites.js -->
+            </div>
+            <div class="catalog-footer">
+                <span>Ref: IAU Mean Earth / Polar Axis</span>
+                <span>NASA LRO · LROC NAC</span>
+            </div>
+        </aside>
+
+        <!-- Right Scientific Dossier & LROC Satellite Imagery Drawer -->
         <aside id="info-panel" class="dossier-drawer">
-            <div class="dossier-topbar">
-                <div class="dossier-tag">
-                    <span class="status-pulse"></span>
-                    <span id="info-callsign">TARGET LOCKED</span>
+            <div class="dossier-head">
+                <div>
+                    <h2 id="info-title">Mission Name</h2>
+                    <div class="dossier-sub" id="info-region">Selenographic Region</div>
                 </div>
-                <button id="close-info" class="dossier-close" title="Close Dossier (ESC)">✕</button>
+                <button id="close-info" class="close-btn" title="Close (ESC)" aria-label="Close">×</button>
             </div>
 
-            <div class="dossier-scroll">
-                <div class="info-image-container">
-                    <img id="info-image" src="" alt="Lunar landing site">
-                    <div class="image-scanline"></div>
-                    <div class="verified-chip" id="info-verified-badge">✓ LROC VERIFIED</div>
-                    <div class="site-coords-pill" id="info-coords">0.00°N | 0.00°E</div>
+            <div class="dossier-body">
+                <!-- Real NASA LROC NAC Orbital Satellite Plate -->
+                <figure class="satellite-figure">
+                    <div class="satellite-img-wrap" id="open-lightbox-trigger" title="Click to inspect full-resolution NASA LROC satellite image">
+                        <img id="info-image" src="" alt="NASA LROC orbital satellite photograph">
+                        <button type="button" class="expand-plate-btn" id="expand-plate-btn">Inspect Plate ⤢</button>
+                    </div>
+                    <figcaption class="satellite-caption">
+                        <span id="info-lroc-frame">LROC NAC Frame</span>
+                        <span id="info-lroc-res">0.25 m/px</span>
+                    </figcaption>
+                </figure>
+
+                <p class="verification-note" id="info-verification">Hardware confirmed by LRO</p>
+
+                <!-- Comprehensive Scientific Data Table -->
+                <dl class="data-table">
+                    <div class="dt-row">
+                        <dt>Coordinates</dt>
+                        <dd id="info-coords" class="mono">—</dd>
+                    </div>
+                    <div class="dt-row">
+                        <dt>LOLA Elevation</dt>
+                        <dd id="info-elevation" class="mono">—</dd>
+                    </div>
+                    <div class="dt-row">
+                        <dt>Landing (UTC)</dt>
+                        <dd id="info-date" class="mono">—</dd>
+                    </div>
+                    <div class="dt-row">
+                        <dt>Vehicle</dt>
+                        <dd id="info-vehicle">—</dd>
+                    </div>
+                    <div class="dt-row">
+                        <dt>Agency / Origin</dt>
+                        <dd id="info-operator">—</dd>
+                    </div>
+                    <div class="dt-row">
+                        <dt>Surface Stay</dt>
+                        <dd id="info-stay">—</dd>
+                    </div>
+                    <div class="dt-row">
+                        <dt>Sample Return</dt>
+                        <dd id="info-samples" class="mono">—</dd>
+                    </div>
+                    <div class="dt-row">
+                        <dt>Traverse</dt>
+                        <dd id="info-traverse">—</dd>
+                    </div>
+                    <div class="dt-row">
+                        <dt>Geology / Age</dt>
+                        <dd id="info-geology">—</dd>
+                    </div>
+                </dl>
+
+                <div class="dossier-section">
+                    <h3>Overview</h3>
+                    <p id="info-description">—</p>
                 </div>
 
-                <div class="dossier-header">
-                    <h2 id="info-title">MISSION NAME</h2>
-                    <div class="dossier-region" id="info-region">MARE TRANQUILLITATIS</div>
+                <div class="dossier-section">
+                    <h3>Scientific Payload</h3>
+                    <p id="info-instruments">—</p>
                 </div>
 
-                <div class="telemetry-grid">
-                    <div class="grid-box">
-                        <span class="grid-label">LANDING DATE</span>
-                        <span class="grid-val" id="info-year">1969-07-20</span>
-                    </div>
-                    <div class="grid-box">
-                        <span class="grid-label">AGENCY</span>
-                        <span class="grid-val" id="info-operator">NASA</span>
-                    </div>
-                    <div class="grid-box">
-                        <span class="grid-label">CLASS</span>
-                        <span class="grid-val" id="info-type">CREWED</span>
-                    </div>
-                    <div class="grid-box">
-                        <span class="grid-label">GEODETIC REF</span>
-                        <span class="grid-val cyan" id="info-verified-by">LROC NAC</span>
-                    </div>
+                <div class="dossier-section">
+                    <h3>Key Findings</h3>
+                    <p id="info-details">—</p>
                 </div>
 
-                <div class="tracks-callout">
-                    <div class="callout-title">SURFACE TRACKS &amp; RECON SIGNATURE</div>
-                    <p id="info-traverse">Rover tracks and disturbed regolith signature...</p>
-                </div>
-
-                <div class="info-body">
-                    <p id="info-description">Description goes here...</p>
-                    <div class="details-box">
-                        <h4>VERIFIED HARDWARE &amp; OBJECTIVES</h4>
-                        <p id="info-details">More details...</p>
-                    </div>
-                </div>
-
-                <div class="info-actions">
-                    <button id="closeup-btn" class="tac-cta-primary">
-                        <span>⚡</span> SURFACE CLOSE-UP &amp; TRACKS
-                    </button>
-                    <div class="info-actions-row">
-                        <button id="fly-to-btn" class="tac-cta-secondary">ORBITAL PASS</button>
-                        <a id="source-link" href="#" target="_blank" rel="noopener noreferrer" class="tac-cta-outline">NASA / ARCHIVE ↗</a>
+                <div class="dossier-actions">
+                    <button id="closeup-btn" class="action-primary">Zoom to LROC Site</button>
+                    <div class="action-links">
+                        <a id="quickmap-link" href="#" target="_blank" rel="noopener noreferrer" class="action-secondary">LROC QuickMap ↗</a>
+                        <a id="source-link" href="#" target="_blank" rel="noopener noreferrer" class="action-secondary">Mission Archive ↗</a>
                     </div>
                 </div>
             </div>
         </aside>
 
-        <!-- BOTTOM TACTICAL MISSION DECK (Horizontal Dock Layout) -->
-        <section id="mission-dock" class="mission-dock">
-            <div class="dock-header">
-                <div class="dock-left">
-                    <span class="dock-title">VERIFIED LANDING SITES</span>
-                    <div class="filter-tabs" id="filter-tabs">
-                        <button class="filter-tab active" data-filter="all">ALL [13]</button>
-                        <button class="filter-tab" data-filter="apollo">APOLLO [6]</button>
-                        <button class="filter-tab" data-filter="soviet">SOVIET [3]</button>
-                        <button class="filter-tab" data-filter="modern">MODERN [4]</button>
-                    </div>
+        <!-- Fullscreen Zoomable NASA LROC NAC Satellite Lightbox -->
+        <div id="lroc-lightbox" class="lightbox" aria-hidden="true">
+            <div class="lightbox-bar">
+                <div class="lightbox-meta">
+                    <strong id="lb-title">Apollo 17</strong>
+                    <span id="lb-frame" class="mono">LROC NAC M168000580LR</span>
+                    <span id="lb-coords" class="mono">20.1911°N, 30.7723°E</span>
                 </div>
-                <div class="dock-right">
-                    <span class="dock-hint">CLICK SITE FOR 3D SPACECRAFT &amp; TRACK RECON</span>
-                    <button id="dock-collapse-btn" class="dock-toggle-btn" title="Minimize/Expand Mission Deck">
-                        ▼ DECK
-                    </button>
+                <div class="lightbox-controls">
+                    <button id="lb-zoom-out" class="bar-btn">−</button>
+                    <span id="lb-zoom-val" class="mono lb-zoom-readout">100%</span>
+                    <button id="lb-zoom-in" class="bar-btn">+</button>
+                    <button id="lb-zoom-reset" class="bar-btn">Reset</button>
+                    <button id="lb-close" class="bar-btn">Close</button>
                 </div>
             </div>
-            <div id="sites-list" class="sites-rail">
-                <!-- Populated dynamically from lunarSites.js -->
+            <div id="lb-stage" class="lightbox-stage">
+                <img id="lb-image" src="" alt="Full-resolution NASA LROC satellite image" draggable="false">
             </div>
-        </section>
+            <div class="lightbox-foot">
+                <span>Scroll to zoom (100%–500%) · Drag to pan · Source: NASA / GSFC / Arizona State University (LROC)</span>
+            </div>
+        </div>
 
-        <!-- Tactical Loading Screen -->
+        <!-- Minimal Loading Curtain -->
         <div class="loading-overlay" id="loading-overlay">
-            <div class="loader-frame">
-                <div class="loader-ring"></div>
-                <div class="loader-core"></div>
-            </div>
-            <p class="loader-title">INITIALIZING LROC 4K + 27K TILE ENGINE</p>
-            <p class="loader-sub">SYNCHRONIZING SELENOGRAPHIC COORDINATES &amp; SOLAR OPTICS...</p>
+            <div class="loader-line"></div>
+            <p>Loading LROC Selenographic Data</p>
         </div>
     </div>
     <script type="module" src="/src/main.js"></script>

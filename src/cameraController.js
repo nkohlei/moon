@@ -6,7 +6,7 @@ import * as THREE from 'three';
  * smooth altitude bell curves, subtle FOV speed-breathing, and altitude-adaptive OrbitControls damping.
  */
 export function createCameraController(camera, controls, moonRadius = 5) {
-  const BASE_FOV = 46;
+  const BASE_FOV = 44;
   let activeFlight = null;
 
   // Cancel automatic flight immediately if the user manually grabs the camera
