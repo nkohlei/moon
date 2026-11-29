@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 
 /**
- * Precision Spherical Orbital Camera Controller.
- * - Great-circle SLERP orbital transits (never clips through the Moon).
- * - Supports ultra-close low-altitude recon down to ~3 km over 0.5 m/px LROC NAC maps.
- * - Cleanly releases controls.target back to Moon center (0,0,0) on site deselect.
+ * Google Earth-Precision Spherical Orbital Camera Controller.
+ * - Auto-rotation is OFF permanently (Moon stays rock-steady unless moved by the user).
+ * - Non-linear altitude-proportional rotate & zoom sensitivity: ultra-fine micro-control
+ *   when zoomed close to craters, effortless sweeping when in high orbit.
+ * - Great-circle SLERP orbital flights (never clips through the Moon).
  */
 export function createCameraController(camera, controls, moonRadius = 5) {
   const BASE_FOV = 44;
   let activeFlight = null;
+
+  controls.autoRotate = false;
 
   controls.addEventListener('start', () => {
     if (activeFlight) {
@@ -28,9 +31,9 @@ export function createCameraController(camera, controls, moonRadius = 5) {
 
   function flyToSurfacePoint(surfacePoint, options = {}) {
     const {
-      altitude = 0.68,
+      altitude = 0.65,
       obliqueAngle = 0.08,
-      duration = 1650,
+      duration = 1600,
       lookAtSurface = true,
     } = options;
 
@@ -74,7 +77,7 @@ export function createCameraController(camera, controls, moonRadius = 5) {
     activeFlight = {
       type: 'orbit',
       startTime: performance.now(),
-      duration: Math.max(950, duration + angularDist * 350),
+      duration: Math.max(950, duration + angularDist * 340),
       startDir,
       rotAxis,
       angularDist,
@@ -93,13 +96,13 @@ export function createCameraController(camera, controls, moonRadius = 5) {
     const startPos = camera.position.clone();
     const dir = startPos.clone().normalize();
     const currentR = startPos.length();
-    const endR = Math.max(currentR, moonRadius + 2.4);
+    const endR = Math.max(currentR, moonRadius + 2.2);
     const endPos = dir.multiplyScalar(endR);
 
     activeFlight = {
       type: 'release',
       startTime: performance.now(),
-      duration: 600,
+      duration: 580,
       startPos,
       endPos,
       startTarget,
@@ -120,7 +123,7 @@ export function createCameraController(camera, controls, moonRadius = 5) {
     activeFlight = {
       type: 'orbit',
       startTime: performance.now(),
-      duration: 1450,
+      duration: 1400,
       startDir: curDir,
       rotAxis,
       angularDist,
@@ -129,7 +132,6 @@ export function createCameraController(camera, controls, moonRadius = 5) {
       midApexRadius: Math.max(camera.position.length(), 15.0),
       startTarget: controls.target.clone(),
       endTarget: new THREE.Vector3(0, 0, 0),
-      resumeAutoRotate: true,
     };
   }
 
@@ -161,7 +163,6 @@ export function createCameraController(camera, controls, moonRadius = 5) {
         if (rawT >= 1) {
           camera.fov = BASE_FOV;
           camera.updateProjectionMatrix();
-          if (f.resumeAutoRotate) controls.autoRotate = true;
           activeFlight = null;
         }
       }
@@ -171,18 +172,18 @@ export function createCameraController(camera, controls, moonRadius = 5) {
     const surfaceAltitude = Math.max(0.01, camDistFromCenter - moonRadius);
     const isTargetingSurface = controls.target.length() > 0.5;
 
-    // Allow ultra-close inspection of 0.5 m/px LROC NAC orthomosaics!
-    controls.minDistance = isTargetingSurface ? 0.022 : moonRadius + 0.06;
+    controls.minDistance = isTargetingSurface ? 0.02 : moonRadius + 0.045;
     controls.maxDistance = 42;
 
-    const normAlt = THREE.MathUtils.clamp((surfaceAltitude - 0.02) / 14.0, 0, 1);
-    controls.rotateSpeed = 0.06 + normAlt * 0.52;
-    controls.zoomSpeed = 0.65 + normAlt * 0.55;
+    // Fine altitude-proportional precision curve (ultra-calm micro movement when zoomed close!)
+    const altNorm = THREE.MathUtils.clamp(surfaceAltitude / 10.0, 0, 1);
+    controls.rotateSpeed = THREE.MathUtils.clamp(0.004 + Math.pow(altNorm, 1.45) * 0.54, 0.004, 0.55);
+    controls.zoomSpeed = THREE.MathUtils.clamp(0.28 + Math.pow(altNorm, 0.72) * 0.68, 0.28, 0.96);
 
     controls.update();
 
     const afterLen = camera.position.length();
-    const minFloor = moonRadius + 0.016;
+    const minFloor = moonRadius + 0.015;
     if (afterLen < minFloor) {
       camera.position.multiplyScalar(minFloor / afterLen);
     }

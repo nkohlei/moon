@@ -1,14 +1,12 @@
 import * as THREE from 'three';
 
 /**
- * Georeferenced Ultra-Zoom NASA LROC Surface Map System.
- * - NO chunky circle/crosshair icons blocking the lunar surface.
- * - Mounts exact spherical-BBOX 1024x1024 NASA LROC WAC (100 m/px) and Apollo LROC NAC (0.5 m/px)
- *   georeferenced surface map layers directly onto the Moon mesh, with smooth radial edge feathering
- *   and identical PBR lighting so they blend seamlessly as the camera zooms in.
+ * Sub-Meter Apollo LROC NAC (0.5 m/px) Ultra-Zoom Orthomosaic Layer.
+ * Sits cleanly at r = moonRadius + 0.0036 RIGHT ON TOP of the global 131K (100 m/px, z=8)
+ * NASA Moon Trek quadtree, providing 200x sharper sub-meter detail when descending into Apollo sites.
  */
 
-function createSoftSquareFeatherMask() {
+function createFeatherMask() {
   const size = 256;
   const c = document.createElement('canvas');
   c.width = size;
@@ -17,7 +15,6 @@ function createSoftSquareFeatherMask() {
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, size, size);
 
-  // Smooth rounded-square / elliptical alpha feather so tile edges vanish completely on the Moon
   const mid = size / 2;
   const g = ctx.createRadialGradient(mid, mid, size * 0.28, mid, mid, size * 0.495);
   g.addColorStop(0.0, '#ffffff');
@@ -41,54 +38,16 @@ function createBboxSphereGeometry(bbox, radius, segments = 16) {
 
 export function createUltraZoomMapSystem(moonMesh, moonRadius = 5, renderer) {
   const mapGroup = new THREE.Group();
-  mapGroup.name = 'GeoreferencedUltraZoomMaps';
+  mapGroup.name = 'Apollo_LROC_NAC_SubMeter_Overlays';
   moonMesh.add(mapGroup);
 
   const textureLoader = new THREE.TextureLoader();
-  const alphaMap = createSoftSquareFeatherMask();
+  const alphaMap = createFeatherMask();
   const maxAniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 8;
 
-  const siteLayers = new Map(); // siteId -> { site, worldPos, wac, nac }
+  const nacLayers = new Map();
   let atlasMode = false;
   let enabled = true;
-
-  function makeLayerMesh(info, radiusOffset, renderOrder) {
-    const geo = createBboxSphereGeometry(info.bbox, moonRadius + radiusOffset, 18);
-    const shadedMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      alphaMap,
-      roughness: 0.96,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -renderOrder,
-    });
-    const atlasMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      alphaMap,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -renderOrder,
-    });
-
-    const mesh = new THREE.Mesh(geo, atlasMode ? atlasMat : shadedMat);
-    mesh.visible = false;
-    mesh.renderOrder = renderOrder;
-    mapGroup.add(mesh);
-
-    return {
-      url: info.url,
-      mesh,
-      shadedMat,
-      atlasMat,
-      loaded: false,
-      loading: false,
-    };
-  }
 
   function loadLayer(layer) {
     if (!layer || layer.loaded || layer.loading) return;
@@ -114,7 +73,6 @@ export function createUltraZoomMapSystem(moonMesh, moonRadius = 5, renderer) {
     );
   }
 
-  // Load manifest.json containing exact georeferenced bboxes for all 22 sites
   async function init(sitesWithPositions) {
     try {
       const res = await fetch('/site_maps/manifest.json');
@@ -123,93 +81,94 @@ export function createUltraZoomMapSystem(moonMesh, moonRadius = 5, renderer) {
 
       sitesWithPositions.forEach(({ site, worldPos }) => {
         const m = manifest[site.id];
-        if (!m) return;
-        const wac = m.wac ? makeLayerMesh(m.wac, 0.005, 2) : null;
-        const nac = m.nac ? makeLayerMesh(m.nac, 0.0075, 3) : null;
-        siteLayers.set(site.id, {
+        if (!m || !m.nac) return;
+        const geo = createBboxSphereGeometry(m.nac.bbox, moonRadius + 0.0036, 16);
+        const shadedMat = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          alphaMap,
+          roughness: 0.96,
+          metalness: 0.0,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -10,
+        });
+        const atlasMat = new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          alphaMap,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -10,
+        });
+
+        const mesh = new THREE.Mesh(geo, atlasMode ? atlasMat : shadedMat);
+        mesh.visible = false;
+        mesh.renderOrder = 10;
+        mapGroup.add(mesh);
+
+        nacLayers.set(site.id, {
           site,
           worldPos: worldPos.clone(),
-          wac,
-          nac,
+          url: m.nac.url,
+          mesh,
+          shadedMat,
+          atlasMat,
+          loaded: false,
+          loading: false,
         });
       });
     } catch (e) {
-      console.error('Ultra-zoom manifest load error:', e);
+      console.error('NAC manifest error:', e);
     }
   }
 
   function setAtlasMode(isAtlas) {
     atlasMode = Boolean(isAtlas);
-    siteLayers.forEach((entry) => {
-      [entry.wac, entry.nac].forEach((layer) => {
-        if (!layer) return;
-        const op = layer.mesh.material.opacity;
-        layer.mesh.material = atlasMode ? layer.atlasMat : layer.shadedMat;
-        layer.mesh.material.opacity = op;
-      });
+    nacLayers.forEach((layer) => {
+      const op = layer.mesh.material.opacity;
+      layer.mesh.material = atlasMode ? layer.atlasMat : layer.shadedMat;
+      layer.mesh.material.opacity = op;
     });
   }
 
   function setEnabled(val) {
     enabled = Boolean(val);
     if (!enabled) {
-      siteLayers.forEach((entry) => {
-        [entry.wac, entry.nac].forEach((layer) => {
-          if (!layer) return;
-          layer.mesh.visible = false;
-          layer.mesh.material.opacity = 0;
-        });
+      nacLayers.forEach((layer) => {
+        layer.mesh.visible = false;
+        layer.mesh.material.opacity = 0;
       });
     }
   }
 
-  // Progressively load & fade in georeferenced WAC (dist < 2.2) and ultra-zoom NAC (dist < 0.35)!
   function update(cameraPosition, activeSiteId) {
-    if (!enabled) return { activeTier: null, activeSite: null };
+    if (!enabled) return { activeSite: null };
 
-    let bestTier = null;
-    let bestSite = null;
+    let activeNacSite = null;
+    nacLayers.forEach((layer) => {
+      const d = cameraPosition.distanceTo(layer.worldPos);
+      const isSelected = activeSiteId === layer.site.id;
 
-    siteLayers.forEach((entry) => {
-      const d = cameraPosition.distanceTo(entry.worldPos);
-      const isSelected = activeSiteId === entry.site.id;
-
-      // Tier 1: Georeferenced 100 m/px LRO WAC Ultra-Zoom Map
-      if (entry.wac) {
-        if ((d < 2.4 || isSelected) && !entry.wac.loaded) {
-          loadLayer(entry.wac);
-        }
-        const targetWac = entry.wac.loaded
-          ? THREE.MathUtils.clamp((2.1 - d) / (2.1 - 0.85), 0, 1)
-          : 0;
-        const mat = entry.wac.mesh.material;
-        mat.opacity += (targetWac - mat.opacity) * 0.14;
-        entry.wac.mesh.visible = mat.opacity > 0.01;
-        if (mat.opacity > 0.35 && bestTier !== 'nac') {
-          bestTier = 'wac';
-          bestSite = entry.site;
-        }
+      if ((d < 0.7 || isSelected) && !layer.loaded) {
+        loadLayer(layer);
       }
 
-      // Tier 2: Georeferenced 0.5 m/px LROC NAC Ultra-Zoom Orthomosaic (Apollo sites)
-      if (entry.nac) {
-        if ((d < 0.65 || isSelected) && !entry.nac.loaded) {
-          loadLayer(entry.nac);
-        }
-        const targetNac = entry.nac.loaded
-          ? THREE.MathUtils.clamp((0.38 - d) / (0.38 - 0.12), 0, 1)
-          : 0;
-        const mat = entry.nac.mesh.material;
-        mat.opacity += (targetNac - mat.opacity) * 0.16;
-        entry.nac.mesh.visible = mat.opacity > 0.01;
-        if (mat.opacity > 0.25) {
-          bestTier = 'nac';
-          bestSite = entry.site;
-        }
+      const targetOp = layer.loaded
+        ? THREE.MathUtils.clamp((0.38 - d) / (0.38 - 0.11), 0, 1)
+        : 0;
+      const mat = layer.mesh.material;
+      mat.opacity += (targetOp - mat.opacity) * 0.16;
+      layer.mesh.visible = mat.opacity > 0.01;
+
+      if (mat.opacity > 0.25) {
+        activeNacSite = layer.site;
       }
     });
 
-    return { activeTier: bestTier, activeSite: bestSite };
+    return { activeSite: activeNacSite };
   }
 
   return {

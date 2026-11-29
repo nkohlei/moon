@@ -125,7 +125,7 @@
             </div>
 
             <div class="dossier-body">
-                <!-- Real NASA LROC NAC Orbital Satellite Plate -->
+                <!-- Multi-Photo Mission Gallery & NASA LROC Satellite Plate -->
                 <figure class="satellite-figure">
                     <div class="satellite-img-wrap" id="open-lightbox-trigger">
                         <img id="info-image" src="" alt="NASA LROC orbital satellite photograph">
@@ -135,6 +135,8 @@
                         </div>
                         <button type="button" class="expand-plate-btn" id="expand-plate-btn" data-i18n="inspectPlate">Tam Ekran LROC Plakası (%500) ⤢</button>
                     </div>
+                    <div class="gallery-caption" id="gallery-caption">—</div>
+                    <div class="gallery-thumbs" id="gallery-thumbs"></div>
                 </figure>
 
                 <div class="verification-strip mono" id="info-verification">—</div>
@@ -219,6 +221,9 @@
                     <span id="lb-coords" class="mono">—</span>
                 </div>
                 <div class="lightbox-controls">
+                    <button id="lb-prev" class="tool-btn" title="Önceki Görsel (←)">‹</button>
+                    <span id="lb-counter" class="mono lb-zoom-readout">1/1</span>
+                    <button id="lb-next" class="tool-btn" title="Sonraki Görsel (→)">›</button>
                     <button id="lb-zoom-out" class="tool-btn">−</button>
                     <span id="lb-zoom-val" class="mono lb-zoom-readout">100%</span>
                     <button id="lb-zoom-in" class="tool-btn">+</button>

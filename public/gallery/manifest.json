@@ -1,0 +1,167 @@
+{
+  "apollo-11": [
+    {
+      "url": "/gallery/a11_aldrin.webp",
+      "tr": "Buzz Aldrin, Mare Tranquillitatis yüzeyinde (AS11-40-5874)",
+      "en": "Buzz Aldrin on Mare Tranquillitatis (AS11-40-5874)"
+    },
+    {
+      "url": "/gallery/a11_eagle.webp",
+      "tr": "Buzz Aldrin'in vizöründe LM Eagle ve Neil Armstrong",
+      "en": "LM Eagle and Neil Armstrong reflected in Aldrin's visor"
+    },
+    {
+      "url": "/gallery/a11_boot.webp",
+      "tr": "Ay regolitindeki ünlü astronot bot izi (AS11-40-5877)",
+      "en": "Iconic astronaut bootprint in lunar regolith (AS11-40-5877)"
+    }
+  ],
+  "apollo-12": [
+    {
+      "url": "/gallery/a12_bean.webp",
+      "tr": "Alan Bean, Oceanus Procellarum yüzeyinde örnek toplarken",
+      "en": "Alan Bean collecting lunar samples on Oceanus Procellarum"
+    }
+  ],
+  "apollo-14": [
+    {
+      "url": "/gallery/a14_met.webp",
+      "tr": "Fra Mauro yaylalarında LM Antares ve MET taşıyıcı izleri",
+      "en": "LM Antares and MET cart tracks at Fra Mauro Highlands"
+    }
+  ],
+  "apollo-15": [
+    {
+      "url": "/gallery/a15_lrv.webp",
+      "tr": "Jim Irwin, LRV-1 Ay aracı ve Mons Hadley Delta",
+      "en": "Jim Irwin with LRV-1 Lunar Rover and Mons Hadley Delta"
+    },
+    {
+      "url": "/gallery/a15_rille.webp",
+      "tr": "Hadley Rille volkanik kanyonu ve Apennine dağları",
+      "en": "Hadley Rille sinuous volcanic canyon and Apennine mountains"
+    }
+  ],
+  "apollo-16": [
+    {
+      "url": "/gallery/a16_young.webp",
+      "tr": "John Young, Descartes yaylalarında LM Orion ve LRV-2 ile",
+      "en": "John Young at Descartes Highlands with LM Orion and LRV-2"
+    },
+    {
+      "url": "/gallery/a16_boulder.webp",
+      "tr": "North Ray Krateri'nde dev 'House Rock' kayası",
+      "en": "Giant 'House Rock' boulder at North Ray Crater"
+    }
+  ],
+  "apollo-17": [
+    {
+      "url": "/gallery/a17_schmitt.webp",
+      "tr": "Jeolog Harrison Schmitt, Taurus-Littrow vadisinde",
+      "en": "Geologist Harrison Schmitt in Taurus-Littrow Valley"
+    },
+    {
+      "url": "/gallery/a17_boulder.webp",
+      "tr": "Taurus-Littrow'da parçalanmış dev 'Tracy's Rock' ve LRV-3",
+      "en": "Split boulder 'Tracy's Rock' and parked LRV-3"
+    },
+    {
+      "url": "/gallery/a17_orange.webp",
+      "tr": "Shorty Krateri kenarında keşfedilen volkanik turuncu cam toprağı",
+      "en": "Volcanic pyroclastic orange glass soil at Shorty Crater"
+    }
+  ],
+  "surveyor-5": [
+    {
+      "url": "/gallery/s5_surface.webp",
+      "tr": "Surveyor 5 TV kamerasından Mare Tranquillitatis yüzeyi",
+      "en": "Mare Tranquillitatis surface captured by Surveyor 5 TV camera"
+    }
+  ],
+  "surveyor-6": [
+    {
+      "url": "/gallery/s6_model.webp",
+      "tr": "Surveyor iniş aracı mühendislik konfigürasyonu",
+      "en": "Surveyor lunar lander engineering configuration"
+    }
+  ],
+  "luna-2": [],
+  "luna-9": [
+    {
+      "url": "/gallery/l9_probe.webp",
+      "tr": "Luna 9 dört yapraklı yumuşak iniş kapsülü",
+      "en": "Luna 9 four-petal soft-landing capsule"
+    }
+  ],
+  "luna-16": [
+    {
+      "url": "/gallery/l16_model.webp",
+      "tr": "Luna 16 robotik örnek getirme aracı",
+      "en": "Luna 16 robotic sample-return spacecraft"
+    }
+  ],
+  "luna-17": [],
+  "luna-21": [
+    {
+      "url": "/gallery/l21_rover.webp",
+      "tr": "Lunokhod 2 gezgini (39 km rekor rota)",
+      "en": "Lunokhod 2 rover (39 km record traverse)"
+    }
+  ],
+  "luna-24": [
+    {
+      "url": "/gallery/l24_model.webp",
+      "tr": "Luna 24 derin karot sondajlı örnek dönüş aracı",
+      "en": "Luna 24 deep-core sample-return lander"
+    }
+  ],
+  "change-3": [
+    {
+      "url": "/gallery/ce3_yutu.webp",
+      "tr": "Chang'e 3 iniş aracından görüntülenen Yutu gezgini",
+      "en": "Yutu rover photographed by Chang'e 3 lander"
+    },
+    {
+      "url": "/gallery/ce3_lander.webp",
+      "tr": "Yutu gezgininden görüntülenen Chang'e 3 iniş aracı",
+      "en": "Chang'e 3 lander photographed by Yutu rover"
+    }
+  ],
+  "change-4": [
+    {
+      "url": "/gallery/ce4_lander.webp",
+      "tr": "Yutu-2 tarafından görüntülenen Chang'e 4 iniş aracı",
+      "en": "Chang'e 4 lander photographed by Yutu-2"
+    }
+  ],
+  "change-5": [],
+  "chandrayaan-3": [],
+  "slim": [
+    {
+      "url": "/gallery/slim_lev2.webp",
+      "tr": "LEV-2 (SORA-Q) mini gezgini tarafından çekilen SLIM fotoğrafı",
+      "en": "SLIM photographed on the lunar surface by LEV-2 (SORA-Q)"
+    }
+  ],
+  "odysseus": [
+    {
+      "url": "/gallery/ody_surf.webp",
+      "tr": "Odysseus (IM-1) güney kutbu iniş sonrası yüzey görüntüsü",
+      "en": "Odysseus (IM-1) surface view near lunar south pole"
+    }
+  ],
+  "change-6": [
+    {
+      "url": "/gallery/ce6_selfie.webp",
+      "tr": "Jinchan mini gezgini tarafından çekilen Chang'e 6 fotoğrafı",
+      "en": "Chang'e 6 lander photographed by Jinchan mini-rover"
+    }
+  ],
+  "blue-ghost": [
+    {
+      "url": "/gallery/bg_shadow.webp",
+      "tr": "Blue Ghost M1'in Mare Crisium yüzeyinden görünümü",
+      "en": "Blue Ghost M1 on Mare Crisium surface"
+    }
+  ]
+}
