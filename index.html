@@ -3,75 +3,98 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Ay Arşivi — Selenografik Atlas &amp; LROC Uydu Veritabanı</title>
+    <title>SELENO · LROC — Ay Yüzey Telemetri &amp; Uydu Harita İstasyonu</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 </head>
 <body>
     <div id="app">
-        <!-- Main 3D WebGL Simulation Canvas -->
+        <!-- WebGL 3D Lunar Simulation Canvas -->
         <canvas id="lunar-canvas"></canvas>
 
-        <!-- Physically Restrained Optical Lens Scatter Overlay -->
+        <!-- Real Orbital Camera Optical Lens Flare Overlay -->
         <canvas id="lens-flare-canvas"></canvas>
 
-        <!-- Minimal Top Instrument Bar -->
+        <!-- TOP ENGINEERING WORKSTATION BAR -->
         <header id="top-bar" class="top-bar">
             <div class="bar-left">
-                <button id="catalog-toggle" class="icon-toggle active">
-                    <span data-i18n="catalogBtn">Katalog</span>
-                    <span class="count-badge">22</span>
+                <button id="catalog-toggle" class="tool-btn active">
+                    <span class="btn-dot"></span>
+                    <span data-i18n="catalogBtn">Görev İndeksi</span>
+                    <span class="mono-pill">22</span>
                 </button>
-                <div class="title-block">
-                    <span class="app-title" data-i18n="appTitle">AY ARŞİVİ</span>
-                    <span class="divider">/</span>
-                    <span id="res-tier-text" class="tier-text">LROC 8K Küresel</span>
+                <div class="station-id">
+                    <span class="station-name" data-i18n="appTitle">SELENO · LROC</span>
+                    <span class="station-sub" data-i18n="appSub">AY YÜZEY TELEMETRİ &amp; UYDU HARİTA İSTASYONU</span>
                 </div>
             </div>
 
-            <div class="bar-center">
-                <div class="readout">
-                    <span class="r-label" data-i18n="lat">ENLEM</span>
-                    <span class="r-val" id="lat-display">—</span>
+            <!-- Live Multi-Channel Selenographic Telemetry Matrix -->
+            <div class="telemetry-bar">
+                <div class="t-cell">
+                    <span class="t-k" data-i18n="lat">ENLEM</span>
+                    <span class="t-v mono" id="lat-display">—</span>
                 </div>
-                <div class="readout">
-                    <span class="r-label" data-i18n="lon">BOYLAM</span>
-                    <span class="r-val" id="lng-display">—</span>
+                <div class="t-cell">
+                    <span class="t-k" data-i18n="lon">BOYLAM</span>
+                    <span class="t-v mono" id="lng-display">—</span>
                 </div>
-                <div class="readout">
-                    <span class="r-label" data-i18n="alt">İRTİFA</span>
-                    <span class="r-val" id="alt-display">3,100 km</span>
+                <div class="t-cell">
+                    <span class="t-k" data-i18n="alt">İRTİFA</span>
+                    <span class="t-v mono" id="alt-display">3,280 km</span>
                 </div>
-                <div class="readout phase-readout">
-                    <span class="r-label" data-i18n="phaseLabel">EVRE</span>
-                    <span class="r-val phase-val" id="phase-display">—</span>
+                <div class="t-cell">
+                    <span class="t-k" data-i18n="phaseLabel">AY EVRESİ</span>
+                    <span class="t-v mono stone" id="phase-display">—</span>
+                </div>
+                <div class="t-cell tier-cell">
+                    <span class="t-k">OPTİK KATMAN</span>
+                    <span class="t-v mono" id="res-tier-text">LROC 8K Küresel</span>
                 </div>
             </div>
 
             <div class="bar-right">
-                <button id="markers-toggle" class="bar-btn active" data-i18n="markers">İşaretçiler</button>
-                <button id="atlas-toggle" class="bar-btn" data-i18n="atlas">Atlas</button>
-                <button id="orbit-reset-btn" class="bar-btn" data-i18n="reset">Sıfırla</button>
-                <button id="lang-toggle" class="bar-btn lang-btn" title="Türkçe / English">TR / EN</button>
-                <button id="hud-toggle" class="bar-btn" data-i18n="hideUi">Arayüzü Gizle</button>
+                <button id="markers-toggle" class="tool-btn active" data-i18n="labelsBtn">Etiketler</button>
+                <button id="ultramap-toggle" class="tool-btn active" data-i18n="ultraMapBtn">Ultra Harita</button>
+                <button id="atlas-toggle" class="tool-btn" data-i18n="atlasBtn">Atlas</button>
+                <button id="orbit-reset-btn" class="tool-btn" data-i18n="resetBtn">Sıfırla</button>
+                <button id="lang-toggle" class="tool-btn mono">TR · EN</button>
+                <button id="hud-toggle" class="tool-btn" data-i18n="hideUi">Gizle</button>
             </div>
         </header>
 
-        <!-- Quiet Restore Button when UI is hidden -->
-        <button id="hud-restore-btn" class="hud-restore-btn" data-i18n="showUi">Arayüzü Göster</button>
+        <!-- Minimal Restore Trigger -->
+        <button id="hud-restore-btn" class="hud-restore-btn" data-i18n="showUi">Arayüzü Aç</button>
 
-        <!-- Left Collapsible Mission & Data Catalog -->
+        <!-- LEFT TECHNICAL MISSION INDEX CONSOLE -->
         <aside id="catalog-drawer" class="catalog-drawer open">
+            <!-- Aggregate Lunar Exploration Telemetry Strip -->
+            <div class="archive-stats">
+                <div class="stat-box">
+                    <span class="stat-num mono">22</span>
+                    <span class="stat-lbl" data-i18n="statMissions">GÖREV</span>
+                </div>
+                <div class="stat-box">
+                    <span class="stat-num mono">385.6 kg</span>
+                    <span class="stat-lbl" data-i18n="statSamples">ÖRNEK</span>
+                </div>
+                <div class="stat-box">
+                    <span class="stat-num mono">147.6 km</span>
+                    <span class="stat-lbl" data-i18n="statTraverse">ROTA</span>
+                </div>
+            </div>
+
             <div class="catalog-search-wrap">
                 <input
                     type="search"
                     id="site-search"
                     class="catalog-search"
-                    placeholder="Görev, bölge, krater veya kurum ara..."
+                    placeholder="Görev, krater, jeoloji, yıl veya kurum filtrele..."
                     autocomplete="off"
                 >
             </div>
+
             <div class="catalog-filters" id="filter-tabs">
                 <button class="filter-chip active" data-filter="all" data-i18n="filterAll">Tümü</button>
                 <button class="filter-chip" data-filter="apollo" data-i18n="filterApollo">Apollo</button>
@@ -79,23 +102,26 @@
                 <button class="filter-chip" data-filter="soviet" data-i18n="filterLuna">Luna</button>
                 <button class="filter-chip" data-filter="modern" data-i18n="filterModern">Modern</button>
             </div>
+
             <div id="sites-list" class="catalog-list">
-                <!-- Populated from lunarSites.js -->
+                <!-- Populated dynamically -->
             </div>
+
             <div class="catalog-footer">
-                <span data-i18n="refDatum">Referans: IAU Mean Earth / Polar Axis</span>
-                <span data-i18n="refSource">Veri Kaynağı: NASA LRO · LROC NAC</span>
+                <span data-i18n="refDatum">DATUM: IAU MEAN EARTH / POLAR AXIS</span>
+                <span data-i18n="refSource">UYDU: NASA LRO · WAC 100M / NAC 0.5M</span>
             </div>
         </aside>
 
-        <!-- Right Scientific Dossier & Verified NASA LROC Satellite Imagery Drawer -->
+        <!-- RIGHT ENGINEERING TELEMETRY & LROC SATELLITE DOSSIER -->
         <aside id="info-panel" class="dossier-drawer">
             <div class="dossier-head">
-                <div>
-                    <h2 id="info-title">Mission Name</h2>
-                    <div class="dossier-sub" id="info-region">Selenographic Region</div>
+                <div class="dossier-title-group">
+                    <div class="dossier-eyebrow mono" id="info-vehicle-top">LM-5 EAGLE</div>
+                    <h2 id="info-title">Apollo 11</h2>
+                    <div class="dossier-sub" id="info-region">Mare Tranquillitatis</div>
                 </div>
-                <button id="close-info" class="close-btn" title="Kapat (ESC)" aria-label="Close">×</button>
+                <button id="close-info" class="close-btn" title="Kapat / Odağı Bırak (ESC)" aria-label="Close">×</button>
             </div>
 
             <div class="dossier-body">
@@ -103,85 +129,88 @@
                 <figure class="satellite-figure">
                     <div class="satellite-img-wrap" id="open-lightbox-trigger">
                         <img id="info-image" src="" alt="NASA LROC orbital satellite photograph">
-                        <button type="button" class="expand-plate-btn" id="expand-plate-btn" data-i18n="inspectPlate">Uydu Görüntüsünü İncele ⤢</button>
+                        <div class="plate-overlay-bar">
+                            <span class="mono" id="info-lroc-frame">LROC NAC</span>
+                            <span class="mono" id="info-lroc-res">0.25 m/px</span>
+                        </div>
+                        <button type="button" class="expand-plate-btn" id="expand-plate-btn" data-i18n="inspectPlate">Tam Ekran LROC Plakası (%500) ⤢</button>
                     </div>
-                    <figcaption class="satellite-caption">
-                        <span id="info-lroc-frame">LROC NAC</span>
-                        <span id="info-lroc-res">0.25 m/px</span>
-                    </figcaption>
                 </figure>
 
-                <p class="verification-note" id="info-verification">—</p>
+                <div class="verification-strip mono" id="info-verification">—</div>
 
-                <!-- Scientific Metadata Table -->
-                <dl class="data-table">
-                    <div class="dt-row">
-                        <dt data-i18n="fieldCoords">Koordinatlar</dt>
-                        <dd id="info-coords" class="mono">—</dd>
+                <!-- Structured 2-Column Technical Telemetry Grid -->
+                <div class="metric-grid">
+                    <div class="metric-card">
+                        <span class="m-lbl" data-i18n="fieldCoords">Selenografik Konum</span>
+                        <span class="m-val mono" id="info-coords">—</span>
                     </div>
-                    <div class="dt-row">
-                        <dt data-i18n="fieldElevation">LOLA Rakımı</dt>
-                        <dd id="info-elevation" class="mono">—</dd>
+                    <div class="metric-card">
+                        <span class="m-lbl" data-i18n="fieldElevation">LOLA Rakımı</span>
+                        <span class="m-val mono" id="info-elevation">—</span>
                     </div>
-                    <div class="dt-row">
-                        <dt data-i18n="fieldDate">İniş (UTC)</dt>
-                        <dd id="info-date" class="mono">—</dd>
+                    <div class="metric-card">
+                        <span class="m-lbl" data-i18n="fieldDate">İniş Zamanı (UTC)</span>
+                        <span class="m-val mono" id="info-date">—</span>
                     </div>
-                    <div class="dt-row">
-                        <dt data-i18n="fieldVehicle">Uzay Aracı</dt>
-                        <dd id="info-vehicle">—</dd>
+                    <div class="metric-card">
+                        <span class="m-lbl" data-i18n="fieldAgency">Kurum / Ülke</span>
+                        <span class="m-val" id="info-operator">—</span>
                     </div>
-                    <div class="dt-row">
-                        <dt data-i18n="fieldAgency">Kurum / Ülke</dt>
-                        <dd id="info-operator">—</dd>
+                    <div class="metric-card">
+                        <span class="m-lbl" data-i18n="fieldStay">Yüzey Kalışı</span>
+                        <span class="m-val" id="info-stay">—</span>
                     </div>
-                    <div class="dt-row">
-                        <dt data-i18n="fieldStay">Yüzey Süresi</dt>
-                        <dd id="info-stay">—</dd>
+                    <div class="metric-card">
+                        <span class="m-lbl" data-i18n="fieldSamples">Örnek Kütlesi</span>
+                        <span class="m-val mono" id="info-samples">—</span>
                     </div>
-                    <div class="dt-row">
-                        <dt data-i18n="fieldSamples">Getirilen Örnek</dt>
-                        <dd id="info-samples" class="mono">—</dd>
+                    <div class="metric-card wide">
+                        <span class="m-lbl" data-i18n="fieldTraverse">Yüzey Rotası</span>
+                        <span class="m-val" id="info-traverse">—</span>
                     </div>
-                    <div class="dt-row">
-                        <dt data-i18n="fieldTraverse">Yüzey Mesafesi</dt>
-                        <dd id="info-traverse">—</dd>
+                    <div class="metric-card wide">
+                        <span class="m-lbl" data-i18n="fieldGeology">Jeoloji &amp; Yaş</span>
+                        <span class="m-val" id="info-geology">—</span>
                     </div>
-                    <div class="dt-row">
-                        <dt data-i18n="fieldGeology">Jeoloji / Yaş</dt>
-                        <dd id="info-geology">—</dd>
-                    </div>
-                </dl>
+                </div>
 
                 <div class="dossier-section">
-                    <h3 data-i18n="secOverview">Genel Bakış</h3>
+                    <h3 data-i18n="secOverview">Görev ve Bölge Özeti</h3>
                     <p id="info-description">—</p>
                 </div>
 
                 <div class="dossier-section">
-                    <h3 data-i18n="secPayload">Bilimsel Cihazlar</h3>
+                    <h3 data-i18n="secPayload">Bilimsel Enstrümanlar</h3>
                     <p id="info-instruments">—</p>
                 </div>
 
                 <div class="dossier-section">
-                    <h3 data-i18n="secFindings">Öne Çıkan Bulgular</h3>
+                    <h3 data-i18n="secFindings">Temel Bilimsel Bulgular</h3>
                     <p id="info-details">—</p>
                 </div>
 
                 <div class="dossier-actions">
-                    <div class="action-links">
-                        <button id="closeup-btn" class="action-primary" data-i18n="btnZoomSite">Konuma Yakınlaş</button>
-                        <button id="release-focus-btn" class="action-secondary" data-i18n="btnDeselect">Odağı Kapat</button>
+                    <div class="action-row">
+                        <button id="closeup-btn" class="btn-solid" data-i18n="btnUltraZoom">Ultra Yakın Harita</button>
+                        <button id="release-focus-btn" class="btn-outline" data-i18n="btnDeselect">Odağı Bırak</button>
                     </div>
-                    <div class="action-links">
-                        <a id="quickmap-link" href="#" target="_blank" rel="noopener noreferrer" class="action-secondary" data-i18n="btnQuickmap">LROC QuickMap ↗</a>
-                        <a id="source-link" href="#" target="_blank" rel="noopener noreferrer" class="action-secondary" data-i18n="btnArchive">Görev Arşivi ↗</a>
+                    <div class="action-row">
+                        <a id="quickmap-link" href="#" target="_blank" rel="noopener noreferrer" class="btn-outline" data-i18n="btnQuickmap">LROC QuickMap ↗</a>
+                        <a id="source-link" href="#" target="_blank" rel="noopener noreferrer" class="btn-outline" data-i18n="btnArchive">NASA / Kurum Arşivi ↗</a>
                     </div>
                 </div>
             </div>
         </aside>
 
-        <!-- Fullscreen Zoomable NASA LROC NAC Satellite Lightbox -->
+        <!-- BOTTOM COMPACT FLIGHT TELEMETRY STATUS RAIL -->
+        <footer id="status-rail" class="status-rail">
+            <span class="mono status-mode" id="flight-mode-text">SERBEST KÜRE YÖRÜNGESİ</span>
+            <span class="status-sep">·</span>
+            <span class="status-hint" data-i18n="hintStatus">Sürükle: Döndür · Tekerlek: Ultra Yakınlaş · Tekrar Tık: Odağı Bırak</span>
+        </footer>
+
+        <!-- FULLSCREEN ZOOMABLE NASA LROC SATELLITE PLATE INSPECTOR -->
         <div id="lroc-lightbox" class="lightbox" aria-hidden="true">
             <div class="lightbox-bar">
                 <div class="lightbox-meta">
@@ -190,25 +219,25 @@
                     <span id="lb-coords" class="mono">—</span>
                 </div>
                 <div class="lightbox-controls">
-                    <button id="lb-zoom-out" class="bar-btn">−</button>
+                    <button id="lb-zoom-out" class="tool-btn">−</button>
                     <span id="lb-zoom-val" class="mono lb-zoom-readout">100%</span>
-                    <button id="lb-zoom-in" class="bar-btn">+</button>
-                    <button id="lb-zoom-reset" class="bar-btn" data-i18n="lbReset">Sıfırla</button>
-                    <button id="lb-close" class="bar-btn" data-i18n="lbClose">Kapat</button>
+                    <button id="lb-zoom-in" class="tool-btn">+</button>
+                    <button id="lb-zoom-reset" class="tool-btn" data-i18n="lbReset">Sıfırla</button>
+                    <button id="lb-close" class="tool-btn" data-i18n="lbClose">Kapat</button>
                 </div>
             </div>
             <div id="lb-stage" class="lightbox-stage">
                 <img id="lb-image" src="" alt="NASA LROC satellite photograph" draggable="false">
             </div>
             <div class="lightbox-foot">
-                <span data-i18n="lbHint">Yakınlaştırmak için kaydır (%100–%500) · Gezinmek için sürükle · Kaynak: NASA / GSFC / Arizona State University (LROC)</span>
+                <span data-i18n="lbHint">Tekerlek: Yakınlaştır (%100–%500) · Sürükle: Gezin · Kaynak: NASA / GSFC / Arizona State University (LROC)</span>
             </div>
         </div>
 
         <!-- Minimal Loading Curtain -->
         <div class="loading-overlay" id="loading-overlay">
             <div class="loader-line"></div>
-            <p data-i18n="loadingText">LROC Selenografik Verileri Yükleniyor</p>
+            <p data-i18n="loadingText">NASA LROC Selenografik Harita Verileri Yükleniyor</p>
         </div>
     </div>
     <script type="module" src="/src/main.js"></script>

@@ -1,28 +1,22 @@
 import * as THREE from 'three';
 
 const SUN_DISTANCE = 18500;
-const SUN_CORE_RADIUS = 108;
+const SUN_CORE_RADIUS = 135;
 
-// Compute real astronomical Sun–Moon selenographic geometry for current UTC time
+// Real-time astronomical Sun–Moon phase & subsolar selenographic coordinates from live UTC clock
 export function computeRealLunarPhase(date = new Date()) {
-  // Known New Moon epoch: 2000-01-06 18:14:00 UTC (JD 2451550.25972)
   const SYNODIC_MONTH_MS = 29.530588853 * 86400000;
   const REF_NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
   const diff = date.getTime() - REF_NEW_MOON_MS;
   let phase = (diff % SYNODIC_MONTH_MS) / SYNODIC_MONTH_MS;
   if (phase < 0) phase += 1;
 
-  // Illumination fraction: 0 at New Moon, 1 at Full Moon
   const illumination = (1 - Math.cos(phase * Math.PI * 2)) * 0.5;
 
-  // Subsolar selenographic longitude:
-  // phase=0.0 (New) -> 180° (-Z, Far Side lit), phase=0.25 (First Q) -> +90° (+X, East lit),
-  // phase=0.5 (Full) -> 0° (+Z, Near Side lit), phase=0.75 (Last Q) -> -90° (-X, West lit)
   let subsolarLonDeg = (0.5 - phase) * 360;
   while (subsolarLonDeg > 180) subsolarLonDeg -= 360;
   while (subsolarLonDeg < -180) subsolarLonDeg += 360;
 
-  // Moon's true axial obliquity to the ecliptic is 1.5424°
   const dayOfYear = (date.getTime() - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86400000;
   const subsolarLatDeg = 1.5424 * Math.sin(((dayOfYear - 80) / 365.25) * Math.PI * 2);
 
@@ -46,8 +40,9 @@ export function computeRealLunarPhase(date = new Date()) {
   };
 }
 
-// Create high-dynamic-range photographic solar corona & optical glow texture (1024x1024)
-function createSolarGlowTexture() {
+// Photorealistic ISS / Space-Camera Solar Starburst Texture (1024x1024)
+// Blazing pure-white solar core + crisp, long radial optical diffraction rays (matching real orbital Sun photos)
+function createISSSolarStarburstTexture() {
   const size = 1024;
   const mid = size / 2;
   const c = document.createElement('canvas');
@@ -55,63 +50,84 @@ function createSolarGlowTexture() {
   c.height = size;
   const ctx = c.getContext('2d');
 
-  // 1. Multi-stop physical inverse-square optical glow (blinding white core -> delicate warm-white halo)
-  const g = ctx.createRadialGradient(mid, mid, 0, mid, mid, mid);
-  g.addColorStop(0.000, 'rgba(255, 255, 255, 1.00)');
-  g.addColorStop(0.025, 'rgba(255, 254, 248, 0.96)');
-  g.addColorStop(0.060, 'rgba(255, 248, 232, 0.72)');
-  g.addColorStop(0.115, 'rgba(255, 238, 208, 0.40)');
-  g.addColorStop(0.200, 'rgba(255, 226, 188, 0.17)');
-  g.addColorStop(0.340, 'rgba(240, 224, 205, 0.065)');
-  g.addColorStop(0.550, 'rgba(210, 218, 232, 0.020)');
-  g.addColorStop(0.800, 'rgba(180, 198, 225, 0.005)');
-  g.addColorStop(1.000, 'rgba(0, 0, 0, 0.00)');
-  ctx.fillStyle = g;
+  // 1. Intense pure-white optical bloom core with smooth cool-white space halo
+  const coreGrad = ctx.createRadialGradient(mid, mid, 0, mid, mid, mid * 0.96);
+  coreGrad.addColorStop(0.000, 'rgba(255, 255, 255, 1.00)');
+  coreGrad.addColorStop(0.065, 'rgba(255, 255, 255, 0.98)');
+  coreGrad.addColorStop(0.110, 'rgba(248, 252, 255, 0.80)');
+  coreGrad.addColorStop(0.180, 'rgba(225, 240, 255, 0.42)');
+  coreGrad.addColorStop(0.300, 'rgba(195, 222, 252, 0.16)');
+  coreGrad.addColorStop(0.480, 'rgba(165, 200, 245, 0.055)');
+  coreGrad.addColorStop(0.740, 'rgba(140, 180, 235, 0.012)');
+  coreGrad.addColorStop(1.000, 'rgba(0, 0, 0, 0.00)');
+  ctx.fillStyle = coreGrad;
   ctx.fillRect(0, 0, size, size);
 
-  // 2. Subtle fine photographic diffraction micro-rays around the core (realistic camera optics in vacuum)
+  // 2. Long, crisp primary camera-aperture diffraction beams (16 main rays reaching far out!)
   ctx.save();
   ctx.translate(mid, mid);
-  const rayCount = 72;
-  for (let i = 0; i < rayCount; i++) {
-    const a = (i / rayCount) * Math.PI * 2 + (Math.sin(i * 19.7) * 0.03);
-    const len = 55 + ((i * 37) % 115);
-    const alpha = 0.045 + ((i * 13) % 10) * 0.011;
+  ctx.globalCompositeOperation = 'lighter';
+
+  const primaryRays = 16;
+  for (let i = 0; i < primaryRays; i++) {
+    const angle = (i / primaryRays) * Math.PI * 2 + 0.12;
+    const isMajor = i % 2 === 0;
+    const len = isMajor ? mid * 0.95 : mid * 0.72;
+    const baseW = isMajor ? 11 : 6.5;
+    const alpha = isMajor ? 0.52 : 0.34;
+
     ctx.save();
-    ctx.rotate(a);
-    const lg = ctx.createLinearGradient(0, 0, len, 0);
-    lg.addColorStop(0.0, `rgba(255, 253, 246, ${alpha})`);
-    lg.addColorStop(0.45, `rgba(255, 245, 225, ${alpha * 0.35})`);
-    lg.addColorStop(1.0, 'rgba(255, 245, 225, 0)');
-    ctx.strokeStyle = lg;
-    ctx.lineWidth = 0.9;
+    ctx.rotate(angle);
+    const rg = ctx.createLinearGradient(0, 0, len, 0);
+    rg.addColorStop(0.00, `rgba(255, 255, 255, ${alpha})`);
+    rg.addColorStop(0.18, `rgba(242, 249, 255, ${alpha * 0.72})`);
+    rg.addColorStop(0.55, `rgba(205, 228, 255, ${alpha * 0.24})`);
+    rg.addColorStop(1.00, 'rgba(180, 210, 255, 0.0)');
+
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.moveTo(0, -baseW * 0.5);
+    ctx.lineTo(len, 0);
+    ctx.lineTo(0, baseW * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 3. Fine secondary high-frequency radial needles for authentic camera-lens texture
+  const fineRays = 96;
+  for (let i = 0; i < fineRays; i++) {
+    const angle = (i / fineRays) * Math.PI * 2 + Math.sin(i * 11.3) * 0.025;
+    const len = mid * (0.26 + ((i * 29) % 45) / 100);
+    const alpha = 0.14 + ((i * 17) % 10) * 0.022;
+
+    ctx.save();
+    ctx.rotate(angle);
+    const fg = ctx.createLinearGradient(0, 0, len, 0);
+    fg.addColorStop(0.0, `rgba(255, 255, 255, ${alpha})`);
+    fg.addColorStop(0.4, `rgba(225, 240, 255, ${alpha * 0.42})`);
+    fg.addColorStop(1.0, 'rgba(200, 225, 255, 0)');
+    ctx.strokeStyle = fg;
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(len, 0);
     ctx.stroke();
     ctx.restore();
   }
+
+  // 4. Searing pure-white overexposed circular photosphere center
+  const centerDisc = ctx.createRadialGradient(0, 0, 0, 0, 0, 62);
+  centerDisc.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  centerDisc.addColorStop(0.55, 'rgba(255, 255, 255, 0.96)');
+  centerDisc.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = centerDisc;
+  ctx.beginPath();
+  ctx.arc(0, 0, 62, 0, Math.PI * 2);
+  ctx.fill();
+
   ctx.restore();
 
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createWideScatterTexture() {
-  const size = 256;
-  const mid = size / 2;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(mid, mid, 0, mid, mid, mid);
-  g.addColorStop(0.0, 'rgba(255, 250, 238, 0.22)');
-  g.addColorStop(0.28, 'rgba(230, 234, 244, 0.075)');
-  g.addColorStop(0.65, 'rgba(195, 210, 235, 0.018)');
-  g.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, size, size);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -121,7 +137,7 @@ export function createSunSystem(scene) {
   const sunGroup = new THREE.Group();
   sunGroup.name = 'RealTimeAstronomicalSun';
 
-  // Compute exact current Sun–Moon–Earth geometry from live UTC clock
+  // Exact current Sun–Moon–Earth geometry from live UTC time
   const phaseInfo = computeRealLunarPhase(new Date());
   const phi = THREE.MathUtils.degToRad(90 - phaseInfo.subsolarLatDeg);
   const theta = THREE.MathUtils.degToRad(90 - phaseInfo.subsolarLonDeg);
@@ -131,53 +147,40 @@ export function createSunSystem(scene) {
     SUN_DISTANCE * Math.sin(phi) * Math.sin(theta)
   );
 
-  // 1. Blinding pure-white solar photosphere core
+  // 1. Pure blinding solar core sphere
   const coreMesh = new THREE.Mesh(
     new THREE.SphereGeometry(SUN_CORE_RADIUS, 32, 32),
     new THREE.MeshBasicMaterial({ color: 0xffffff })
   );
   sunGroup.add(coreMesh);
 
-  // 2. Photographic HDR solar corona & optical glow sprite
-  const glowSprite = new THREE.Sprite(
+  // 2. ISS-style blazing radial diffraction starburst sprite
+  const starburstSprite = new THREE.Sprite(
     new THREE.SpriteMaterial({
-      map: createSolarGlowTexture(),
+      map: createISSSolarStarburstTexture(),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
   );
-  glowSprite.scale.set(5800, 5800, 1);
-  sunGroup.add(glowSprite);
-
-  // 3. Soft outer vacuum scatter veil
-  const scatterSprite = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: createWideScatterTexture(),
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
-  );
-  scatterSprite.scale.set(11500, 11500, 1);
-  sunGroup.add(scatterSprite);
+  starburstSprite.scale.set(9200, 9200, 1);
+  sunGroup.add(starburstSprite);
 
   sunGroup.position.copy(sunPosition);
   scene.add(sunGroup);
 
-  // 4. Authentic Vacuum Solar Lighting (true bright day hemisphere + genuine dark night hemisphere!)
-  const sunLight = new THREE.DirectionalLight(0xfffdf8, 3.85);
+  // 3. True Vacuum Solar Lighting (crisp day hemisphere + realistic dark night hemisphere)
+  const sunLight = new THREE.DirectionalLight(0xfffdf9, 3.85);
   sunLight.position.copy(sunPosition);
   scene.add(sunLight);
 
-  // Earth always sits roughly toward +Z (Near Side of the tidally locked Moon)
-  // Very subtle Earthshine (~1% of solar lux) so dark lunar night stays genuinely dark & realistic
-  const earthshineLight = new THREE.DirectionalLight(0x98aec9, 0.035);
+  // Subtle realistic Earthshine from Earth (+Z direction)
+  const earthshineLight = new THREE.DirectionalLight(0x98aec9, 0.032);
   earthshineLight.position.set(0, 600, 12000);
   scene.add(earthshineLight);
 
-  // Virtually zero ambient light in vacuum -> true astronomical dark side of the Moon
-  const ambientLight = new THREE.AmbientLight(0xffffff, 0.008);
+  // Virtually zero ambient light in deep-space vacuum
+  const ambientLight = new THREE.AmbientLight(0xffffff, 0.006);
   scene.add(ambientLight);
 
   function getSunWorldPosition(target = new THREE.Vector3()) {

@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 
 /**
- * Physically restrained optical camera veiling glare & aperture diffraction.
- * Modeled after multi-coated spaceflight optical lenses (Hasselblad / Orion / LRO):
- * neutral-white central PSF, delicate diffraction spikes, and very subtle
- * low-contrast internal element reflections—with exact Moon-sphere occlusion.
- * Zero neon streaks, zero exaggerated rainbow rings.
+ * Real Orbital Space-Camera Lens Flare & Diffraction System (ISS / Zeiss camera optics).
+ * Projects the real 3D Sun to screen space with exact analytical Moon-sphere occlusion.
+ * Renders a crisp diagonal optical-axis chain of coated-glass lens reflections
+ * (soft circular/hex iris ghosts + tiny warm/cool coated-glass spots + subtle starburst boost)
+ * matching authentic spaceflight photography of the Sun.
  */
 export function createLensFlareSystem(canvasElement, moonRadius = 5) {
   const ctx = canvasElement.getContext('2d');
@@ -45,10 +45,9 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     _closestPt.copy(camPos).addScaledVector(rayDir, tClosest);
     const d = _closestPt.length();
 
-    // True solar angular radius transition across the lunar horizon
-    const visibility = THREE.MathUtils.smoothstep(d, moonRadius * 0.996, moonRadius * 1.022);
-    const limbDelta = Math.abs(d - moonRadius * 1.006);
-    const limbGlint = Math.exp(-Math.pow(limbDelta / (moonRadius * 0.018), 2));
+    const visibility = THREE.MathUtils.smoothstep(d, moonRadius * 0.994, moonRadius * 1.028);
+    const limbDelta = Math.abs(d - moonRadius * 1.008);
+    const limbGlint = Math.exp(-Math.pow(limbDelta / (moonRadius * 0.022), 2));
     return { visibility, limbGlint };
   }
 
@@ -60,7 +59,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     _camToSun.subVectors(sunWorldPos, camera.position).normalize();
     const facingDot = _camForward.dot(_camToSun);
 
-    if (facingDot <= 0.15) {
+    if (facingDot <= 0.1) {
       smoothedVis *= 0.8;
       smoothedLimb *= 0.8;
       return;
@@ -73,17 +72,17 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     const cy = height * 0.5;
     const ndcDist = Math.hypot(_sunNdc.x, _sunNdc.y);
 
-    const screenFalloff = THREE.MathUtils.smoothstep(1.38 - ndcDist, 0.0, 0.62);
-    const angleFalloff = THREE.MathUtils.smoothstep(facingDot, 0.2, 0.7);
+    const screenFalloff = THREE.MathUtils.smoothstep(1.55 - ndcDist, 0.0, 0.72);
+    const angleFalloff = THREE.MathUtils.smoothstep(facingDot, 0.15, 0.65);
     const { visibility, limbGlint } = computeOcclusion(camera, sunWorldPos);
 
     const targetVis = screenFalloff * angleFalloff * visibility;
-    const targetLimb = screenFalloff * angleFalloff * limbGlint * (0.2 + visibility * 0.8);
+    const targetLimb = screenFalloff * angleFalloff * limbGlint * (0.25 + visibility * 0.75);
 
-    smoothedVis += (targetVis - smoothedVis) * 0.25;
+    smoothedVis += (targetVis - smoothedVis) * 0.24;
     smoothedLimb += (targetLimb - smoothedLimb) * 0.28;
 
-    const I = Math.min(1.0, smoothedVis + smoothedLimb * 0.25);
+    const I = Math.min(1.15, smoothedVis + smoothedLimb * 0.4);
     if (I < 0.008) return;
 
     ctx.save();
@@ -92,60 +91,71 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     const axisX = cx - sx;
     const axisY = cy - sy;
 
-    // 1. Neutral Optical Veiling Glare (realistic lens scatter around point light in vacuum)
-    const veilR = Math.min(width, height) * (0.16 + smoothedLimb * 0.06);
-    const veilGrad = ctx.createRadialGradient(sx, sy, 0, sx, sy, veilR);
-    veilGrad.addColorStop(0.0, `rgba(255, 254, 250, ${0.58 * I})`);
-    veilGrad.addColorStop(0.14, `rgba(248, 245, 238, ${0.22 * I})`);
-    veilGrad.addColorStop(0.45, `rgba(225, 230, 238, ${0.055 * I})`);
-    veilGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = veilGrad;
+    // 1. Intense Optical Bloom & Limb-Grazing Starburst Boost around Sun
+    const bloomR = Math.min(width, height) * (0.22 + smoothedLimb * 0.12);
+    const bloomGrad = ctx.createRadialGradient(sx, sy, 0, sx, sy, bloomR);
+    bloomGrad.addColorStop(0.00, `rgba(255, 255, 255, ${Math.min(1, 0.72 * I)})`);
+    bloomGrad.addColorStop(0.16, `rgba(232, 244, 255, ${0.32 * I})`);
+    bloomGrad.addColorStop(0.45, `rgba(180, 212, 248, ${0.09 * I})`);
+    bloomGrad.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = bloomGrad;
     ctx.beginPath();
-    ctx.arc(sx, sy, veilR, 0, Math.PI * 2);
+    ctx.arc(sx, sy, bloomR, 0, Math.PI * 2);
     ctx.fill();
 
-    // 2. Delicate, Razor-Fine 6-Blade Optical Aperture Diffraction Spikes (neutral white)
-    const spikeLen = Math.min(width, height) * (0.13 + smoothedLimb * 0.08);
+    // 2. Crisp Optical Camera Starburst Spikes (extends cleanly when Sun peeks over Moon limb)
+    const spikeLen = Math.min(width, height) * (0.26 + smoothedLimb * 0.16);
     ctx.save();
     ctx.translate(sx, sy);
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 6; i++) {
       ctx.save();
-      ctx.rotate((i * Math.PI) / 3 + 0.14);
+      ctx.rotate((i * Math.PI) / 6 + 0.18);
       const sg = ctx.createLinearGradient(-spikeLen, 0, spikeLen, 0);
-      sg.addColorStop(0.0, 'rgba(255,255,255,0)');
-      sg.addColorStop(0.42, `rgba(255,253,248,${0.12 * I})`);
-      sg.addColorStop(0.5, `rgba(255,255,255,${0.48 * I})`);
-      sg.addColorStop(0.58, `rgba(255,253,248,${0.12 * I})`);
-      sg.addColorStop(1.0, 'rgba(255,255,255,0)');
+      sg.addColorStop(0.00, 'rgba(210, 232, 255, 0)');
+      sg.addColorStop(0.35, `rgba(220, 238, 255, ${0.09 * I})`);
+      sg.addColorStop(0.48, `rgba(255, 255, 255, ${0.36 * I})`);
+      sg.addColorStop(0.50, `rgba(255, 255, 255, ${0.65 * I})`);
+      sg.addColorStop(0.52, `rgba(255, 255, 255, ${0.36 * I})`);
+      sg.addColorStop(0.65, `rgba(220, 238, 255, ${0.09 * I})`);
+      sg.addColorStop(1.00, 'rgba(210, 232, 255, 0)');
       ctx.fillStyle = sg;
-      ctx.fillRect(-spikeLen, -0.55, spikeLen * 2, 1.1);
+      ctx.fillRect(-spikeLen, -1.0, spikeLen * 2, 2.0);
       ctx.restore();
     }
     ctx.restore();
 
-    // 3. Subtle Multi-Coated Internal Lens Reflections (very low contrast, neutral/warm-slate)
-    const ghostScale = THREE.MathUtils.clamp(ndcDist * 1.15, 0.0, 1.0);
-    if (ghostScale > 0.08) {
-      const ghosts = [
-        { t: 0.42, r: 16, col: '235, 232, 224', a: 0.032 },
-        { t: 0.85, r: 28, col: '210, 218, 226', a: 0.024 },
-        { t: 1.32, r: 12, col: '232, 226, 216', a: 0.038 },
-        { t: 1.72, r: 44, col: '205, 212, 222', a: 0.018 },
-      ];
-      for (const g of ghosts) {
-        const gx = sx + axisX * g.t;
-        const gy = sy + axisY * g.t;
-        const a = g.a * I * ghostScale;
-        const gg = ctx.createRadialGradient(gx, gy, g.r * 0.1, gx, gy, g.r);
-        gg.addColorStop(0.0, `rgba(${g.col}, ${a * 0.8})`);
-        gg.addColorStop(0.75, `rgba(${g.col}, ${a * 0.45})`);
-        gg.addColorStop(0.92, `rgba(${g.col}, ${a * 0.95})`);
-        gg.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = gg;
-        ctx.beginPath();
-        ctx.arc(gx, gy, g.r, 0, Math.PI * 2);
-        ctx.fill();
+    // 3. Authentic ISS Multi-Element Optical Axis Lens Reflections (small crisp bokeh spots along Sun->Center line)
+    const axisFactor = THREE.MathUtils.clamp(ndcDist * 1.25 + 0.1, 0.12, 1.0);
+    const elements = [
+      { t: 0.34, r: 9,  col: '195, 232, 220', a: 0.24, soft: false },
+      { t: 0.48, r: 22, col: '180, 205, 220', a: 0.14, soft: true  },
+      { t: 0.68, r: 7,  col: '255, 232, 165', a: 0.32, soft: false },
+      { t: 0.82, r: 12, col: '215, 238, 190', a: 0.20, soft: false },
+      { t: 0.96, r: 8,  col: '255, 195, 125', a: 0.26, soft: false },
+      { t: 1.18, r: 16, col: '175, 215, 240', a: 0.14, soft: true  },
+      { t: 1.44, r: 10, col: '205, 235, 210', a: 0.18, soft: false },
+      { t: 1.72, r: 28, col: '165, 200, 225', a: 0.09, soft: true  },
+    ];
+
+    for (const el of elements) {
+      const gx = sx + axisX * el.t;
+      const gy = sy + axisY * el.t;
+      const a = el.a * I * axisFactor;
+      const g = ctx.createRadialGradient(gx, gy, 0, gx, gy, el.r);
+      if (el.soft) {
+        g.addColorStop(0.0, `rgba(${el.col}, ${a * 0.65})`);
+        g.addColorStop(0.65, `rgba(${el.col}, ${a * 0.45})`);
+        g.addColorStop(0.88, `rgba(${el.col}, ${a * 0.85})`);
+        g.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+      } else {
+        g.addColorStop(0.0, `rgba(255, 255, 255, ${a})`);
+        g.addColorStop(0.45, `rgba(${el.col}, ${a * 0.85})`);
+        g.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
       }
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(gx, gy, el.r, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     ctx.restore();

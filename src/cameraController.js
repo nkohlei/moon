@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 
 /**
- * Smooth Spherical Orbital Camera Controller.
- * - Flies along great-circle orbital arcs (never clips through the Moon).
- * - Cleanly releases controls.target back to Moon center (0,0,0) when a site is deselected,
- *   allowing free normal globe rotation from the current camera angle!
+ * Precision Spherical Orbital Camera Controller.
+ * - Great-circle SLERP orbital transits (never clips through the Moon).
+ * - Supports ultra-close low-altitude recon down to ~3 km over 0.5 m/px LROC NAC maps.
+ * - Cleanly releases controls.target back to Moon center (0,0,0) on site deselect.
  */
 export function createCameraController(camera, controls, moonRadius = 5) {
   const BASE_FOV = 44;
@@ -28,9 +28,9 @@ export function createCameraController(camera, controls, moonRadius = 5) {
 
   function flyToSurfacePoint(surfacePoint, options = {}) {
     const {
-      altitude = 1.05,
-      obliqueAngle = 0.18,
-      duration = 1750,
+      altitude = 0.68,
+      obliqueAngle = 0.08,
+      duration = 1650,
       lookAtSurface = true,
     } = options;
 
@@ -48,14 +48,11 @@ export function createCameraController(camera, controls, moonRadius = 5) {
     const obliqueDir = siteNormal
       .clone()
       .multiplyScalar(Math.cos(obliqueAngle))
-      .addScaledVector(tangent, Math.sin(obliqueAngle) * 0.72)
-      .addScaledVector(bitangent, Math.sin(obliqueAngle) * 0.69)
+      .addScaledVector(tangent, Math.sin(obliqueAngle) * 0.7)
+      .addScaledVector(bitangent, Math.sin(obliqueAngle) * 0.7)
       .normalize();
 
-    const endTarget = lookAtSurface
-      ? surfacePoint.clone().addScaledVector(siteNormal, 0.01)
-      : new THREE.Vector3(0, 0, 0);
-
+    const endTarget = lookAtSurface ? surfacePoint.clone() : new THREE.Vector3(0, 0, 0);
     const endPos = lookAtSurface
       ? endTarget.clone().addScaledVector(obliqueDir, altitude)
       : siteNormal.clone().multiplyScalar(moonRadius + altitude);
@@ -67,8 +64,8 @@ export function createCameraController(camera, controls, moonRadius = 5) {
     const angularDist = Math.acos(dot);
 
     const baseMaxR = Math.max(startRadius, endRadius);
-    const apexBoost = Math.min(4.8, angularDist * 1.9);
-    const midApexRadius = Math.max(moonRadius + 2.2, baseMaxR + apexBoost);
+    const apexBoost = Math.min(4.6, angularDist * 1.85);
+    const midApexRadius = Math.max(moonRadius + 2.0, baseMaxR + apexBoost);
 
     let rotAxis = new THREE.Vector3().crossVectors(startDir, endDir);
     if (rotAxis.lengthSq() < 1e-6) rotAxis.set(0, 1, 0);
@@ -77,7 +74,7 @@ export function createCameraController(camera, controls, moonRadius = 5) {
     activeFlight = {
       type: 'orbit',
       startTime: performance.now(),
-      duration: Math.max(1050, duration + angularDist * 380),
+      duration: Math.max(950, duration + angularDist * 350),
       startDir,
       rotAxis,
       angularDist,
@@ -89,8 +86,6 @@ export function createCameraController(camera, controls, moonRadius = 5) {
     };
   }
 
-  // Smoothly release surface focus back to Moon center (0,0,0) WITHOUT jarring camera jump,
-  // pulling back slightly if camera was super close so the user can rotate the Moon normally!
   function releaseTargetToCenter() {
     const startTarget = controls.target.clone();
     if (startTarget.lengthSq() < 0.0001) return;
@@ -98,13 +93,13 @@ export function createCameraController(camera, controls, moonRadius = 5) {
     const startPos = camera.position.clone();
     const dir = startPos.clone().normalize();
     const currentR = startPos.length();
-    const endR = Math.max(currentR, moonRadius + 2.6);
+    const endR = Math.max(currentR, moonRadius + 2.4);
     const endPos = dir.multiplyScalar(endR);
 
     activeFlight = {
       type: 'release',
       startTime: performance.now(),
-      duration: 650,
+      duration: 600,
       startPos,
       endPos,
       startTarget,
@@ -125,7 +120,7 @@ export function createCameraController(camera, controls, moonRadius = 5) {
     activeFlight = {
       type: 'orbit',
       startTime: performance.now(),
-      duration: 1500,
+      duration: 1450,
       startDir: curDir,
       rotAxis,
       angularDist,
@@ -158,7 +153,7 @@ export function createCameraController(camera, controls, moonRadius = 5) {
 
         const linearR = THREE.MathUtils.lerp(f.startRadius, f.endRadius, easeOutQuart(rawT));
         const arcBump = Math.sin(rawT * Math.PI) * Math.max(0, f.midApexRadius - linearR);
-        const currentR = Math.max(moonRadius + 0.14, linearR + arcBump * 0.6);
+        const currentR = Math.max(moonRadius + 0.015, linearR + arcBump * 0.6);
 
         camera.position.copy(_tmpDir).multiplyScalar(currentR);
         controls.target.lerpVectors(f.startTarget, f.endTarget, t);
@@ -173,27 +168,29 @@ export function createCameraController(camera, controls, moonRadius = 5) {
     }
 
     const camDistFromCenter = camera.position.length();
-    const surfaceAltitude = Math.max(0.06, camDistFromCenter - moonRadius);
+    const surfaceAltitude = Math.max(0.01, camDistFromCenter - moonRadius);
     const isTargetingSurface = controls.target.length() > 0.5;
 
-    controls.minDistance = isTargetingSurface ? 0.20 : moonRadius + 0.22;
+    // Allow ultra-close inspection of 0.5 m/px LROC NAC orthomosaics!
+    controls.minDistance = isTargetingSurface ? 0.022 : moonRadius + 0.06;
     controls.maxDistance = 42;
 
-    const normAlt = THREE.MathUtils.clamp((surfaceAltitude - 0.18) / 14.0, 0, 1);
-    controls.rotateSpeed = 0.14 + normAlt * 0.46;
-    controls.zoomSpeed = 0.72 + normAlt * 0.55;
+    const normAlt = THREE.MathUtils.clamp((surfaceAltitude - 0.02) / 14.0, 0, 1);
+    controls.rotateSpeed = 0.06 + normAlt * 0.52;
+    controls.zoomSpeed = 0.65 + normAlt * 0.55;
 
     controls.update();
 
     const afterLen = camera.position.length();
-    const minFloor = moonRadius + 0.11;
+    const minFloor = moonRadius + 0.016;
     if (afterLen < minFloor) {
       camera.position.multiplyScalar(minFloor / afterLen);
     }
 
     return {
       surfaceAltitude,
-      altitudeKm: Math.max(0.5, (surfaceAltitude / moonRadius) * 1737.4),
+      altitudeKm: Math.max(0.3, (surfaceAltitude / moonRadius) * 1737.4),
+      isTargetingSurface,
       isFlying: Boolean(activeFlight),
     };
   }

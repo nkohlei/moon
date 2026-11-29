@@ -1,15 +1,17 @@
 :root {
   --bg-void: #000000;
-  --surface: rgba(12, 13, 15, 0.84);
-  --surface-solid: #0d0e10;
-  --surface-hover: rgba(255, 255, 255, 0.055);
-  --surface-active: rgba(255, 255, 255, 0.11);
-  --hairline: rgba(255, 255, 255, 0.10);
-  --hairline-strong: rgba(255, 255, 255, 0.22);
-  --text-primary: #e7e9ec;
-  --text-secondary: #989da6;
-  --text-tertiary: #666b74;
-  --accent-stone: #c7c1b6;
+  --panel: rgba(11, 12, 14, 0.88);
+  --panel-solid: #0b0c0e;
+  --panel-elevated: rgba(20, 22, 26, 0.9);
+  --card-bg: rgba(255, 255, 255, 0.028);
+  --hover-bg: rgba(255, 255, 255, 0.06);
+  --active-bg: rgba(255, 255, 255, 0.11);
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.2);
+  --text-1: #e6e8ec;
+  --text-2: #979da7;
+  --text-3: #636973;
+  --titanium: #c5bfb4;
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'IBM Plex Mono', monospace;
 }
@@ -21,9 +23,9 @@
 }
 
 body {
-  background-color: var(--bg-void);
+  background: var(--bg-void);
   font-family: var(--font-sans);
-  color: var(--text-primary);
+  color: var(--text-1);
   overflow: hidden;
   height: 100vh;
   width: 100vw;
@@ -53,157 +55,174 @@ canvas#lens-flare-canvas {
 
 .mono {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 /* ============================================================
-   MINIMAL TOP INSTRUMENT BAR (MONOCHROME, ZERO NEON)
+   TOP ENGINEERING WORKSTATION BAR (MONOCHROME TECH CONSOLE)
    ============================================================ */
 .top-bar {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
-  height: 46px;
-  padding: 0 16px;
+  height: 52px;
+  padding: 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  background: var(--surface);
-  backdrop-filter: blur(14px);
-  border-bottom: 1px solid var(--hairline);
+  gap: 12px;
+  background: var(--panel);
+  backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--line);
   z-index: 1000;
-  transition: transform 0.35s ease, opacity 0.3s ease;
+  transition: transform 0.3s ease, opacity 0.25s ease;
 }
 
 .bar-left,
-.bar-center,
 .bar-right {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
-.title-block {
+.station-id {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.76rem;
+  flex-direction: column;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
 }
 
-.app-title {
-  font-weight: 500;
-  letter-spacing: 0.14em;
-  color: var(--text-primary);
-}
-
-.divider {
-  color: var(--text-tertiary);
-}
-
-.tier-text {
+.station-name {
   font-family: var(--font-mono);
-  font-size: 0.67rem;
-  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--text-1);
+  line-height: 1.1;
 }
 
-.icon-toggle,
-.bar-btn {
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-sans);
-  font-size: 0.72rem;
-  font-weight: 400;
-  padding: 5px 9px;
+.station-sub {
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  letter-spacing: 0.1em;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+/* Multi-Channel Telemetry Matrix */
+.telemetry-bar {
+  display: flex;
+  align-items: stretch;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line);
   border-radius: 3px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+  overflow: hidden;
 }
 
-.icon-toggle {
-  border-color: var(--hairline);
-  color: var(--text-primary);
+.t-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 4px 11px;
+  border-right: 1px solid var(--line);
+  min-width: 82px;
+}
+
+.t-cell:last-child {
+  border-right: none;
+}
+
+.tier-cell {
+  min-width: 158px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.t-k {
+  font-family: var(--font-mono);
+  font-size: 0.52rem;
+  letter-spacing: 0.1em;
+  color: var(--text-3);
+  line-height: 1.1;
+}
+
+.t-v {
+  font-size: 0.68rem;
+  color: var(--text-1);
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.t-v.stone {
+  color: var(--titanium);
+}
+
+.tool-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.lang-btn {
-  font-family: var(--font-mono);
-  font-size: 0.66rem;
-  border-color: var(--hairline);
-  color: var(--text-primary);
-}
-
-.count-badge {
-  font-family: var(--font-mono);
-  font-size: 0.64rem;
-  color: var(--text-secondary);
-}
-
-.bar-btn:hover,
-.icon-toggle:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.bar-btn.active,
-.icon-toggle.active {
-  background: var(--surface-active);
-  border-color: var(--hairline-strong);
-  color: var(--text-primary);
-}
-
-/* Center Telemetry Readouts */
-.bar-center {
-  gap: 16px;
-}
-
-.readout {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-}
-
-.r-label {
-  color: var(--text-tertiary);
-  font-size: 0.6rem;
-  letter-spacing: 0.08em;
-}
-
-.r-val {
-  color: var(--text-primary);
-  min-width: 64px;
-}
-
-.phase-val {
-  min-width: auto;
-  color: var(--accent-stone);
+  padding: 6px 10px;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--text-2);
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  font-weight: 500;
+  cursor: pointer;
   white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
-/* Restore UI Trigger */
+.tool-btn:hover {
+  background: var(--hover-bg);
+  border-color: var(--line-strong);
+  color: var(--text-1);
+}
+
+.tool-btn.active {
+  background: var(--active-bg);
+  border-color: var(--line-strong);
+  color: var(--text-1);
+}
+
+.btn-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.tool-btn.active .btn-dot {
+  background: var(--titanium);
+}
+
+.mono-pill {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  padding: 1px 5px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 2px;
+  color: var(--text-1);
+}
+
 .hud-restore-btn {
   position: fixed;
   top: 12px;
   right: 14px;
   z-index: 1500;
   padding: 6px 12px;
-  background: var(--surface);
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--hairline-strong);
+  background: var(--panel);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line-strong);
   border-radius: 3px;
-  color: var(--text-primary);
-  font-family: var(--font-sans);
+  color: var(--text-1);
   font-size: 0.72rem;
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.25s ease;
+  transition: opacity 0.2s ease;
 }
 
 .hud-hidden .hud-restore-btn {
@@ -212,83 +231,115 @@ canvas#lens-flare-canvas {
 }
 
 /* ============================================================
-   LEFT COLLAPSIBLE MISSION & SCIENTIFIC CATALOG
+   LEFT TECHNICAL MISSION INDEX CONSOLE
    ============================================================ */
 .catalog-drawer {
   position: fixed;
-  top: 46px;
+  top: 52px;
   left: 0;
-  bottom: 0;
-  width: 288px;
-  background: var(--surface);
-  backdrop-filter: blur(16px);
-  border-right: 1px solid var(--hairline);
+  bottom: 28px;
+  width: 304px;
+  background: var(--panel);
+  backdrop-filter: blur(18px);
+  border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   z-index: 900;
   transform: translateX(-100%);
-  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
 }
 
 .catalog-drawer.open {
   transform: translateX(0);
 }
 
+.archive-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-bottom: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.stat-box {
+  padding: 8px 10px;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+}
+
+.stat-box:last-child {
+  border-right: none;
+}
+
+.stat-num {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.stat-lbl {
+  font-family: var(--font-mono);
+  font-size: 0.52rem;
+  letter-spacing: 0.1em;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
 .catalog-search-wrap {
-  padding: 10px 12px 8px;
-  border-bottom: 1px solid var(--hairline);
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
 }
 
 .catalog-search {
   width: 100%;
-  padding: 7px 10px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--hairline);
+  padding: 7px 9px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--line);
   border-radius: 3px;
-  color: var(--text-primary);
+  color: var(--text-1);
   font-family: var(--font-sans);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   outline: none;
 }
 
 .catalog-search:focus {
-  border-color: var(--hairline-strong);
-  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--line-strong);
 }
 
 .catalog-search::placeholder {
-  color: var(--text-tertiary);
+  color: var(--text-3);
 }
 
 .catalog-filters {
   display: flex;
   gap: 4px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--hairline);
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
 }
 
 .filter-chip {
   background: transparent;
-  border: 1px solid transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-sans);
-  font-size: 0.68rem;
-  padding: 3px 8px;
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  padding: 3px 7px;
   border-radius: 2px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: all 0.14s ease;
 }
 
 .filter-chip:hover {
-  color: var(--text-primary);
-  background: var(--surface-hover);
+  color: var(--text-1);
+  background: var(--hover-bg);
 }
 
 .filter-chip.active {
-  color: var(--text-primary);
-  background: var(--surface-active);
-  border-color: var(--hairline-strong);
+  color: #0b0c0e;
+  background: var(--text-1);
+  border-color: var(--text-1);
+  font-weight: 500;
 }
 
 .catalog-list {
@@ -299,20 +350,20 @@ canvas#lens-flare-canvas {
 }
 
 .catalog-row {
-  padding: 10px 14px;
+  padding: 9px 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   border-left: 2px solid transparent;
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 .catalog-row:hover {
-  background: var(--surface-hover);
+  background: var(--hover-bg);
 }
 
 .catalog-row.active {
-  background: var(--surface-active);
-  border-left-color: var(--accent-stone);
+  background: var(--active-bg);
+  border-left-color: var(--titanium);
 }
 
 .row-top {
@@ -320,27 +371,27 @@ canvas#lens-flare-canvas {
   justify-content: space-between;
   align-items: baseline;
   gap: 8px;
-  margin-bottom: 2px;
 }
 
 .row-name {
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 500;
-  color: var(--text-primary);
+  color: var(--text-1);
 }
 
 .row-year {
   font-family: var(--font-mono);
-  font-size: 0.66rem;
-  color: var(--text-secondary);
+  font-size: 0.64rem;
+  color: var(--titanium);
 }
 
-.row-meta {
+.row-mid {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.68rem;
-  color: var(--text-tertiary);
+  margin-top: 2px;
+  font-size: 0.66rem;
+  color: var(--text-2);
 }
 
 .row-region {
@@ -349,34 +400,44 @@ canvas#lens-flare-canvas {
   text-overflow: ellipsis;
 }
 
+.row-coords {
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  color: var(--text-3);
+  margin-top: 3px;
+  display: flex;
+  justify-content: space-between;
+}
+
 .catalog-footer {
-  padding: 9px 12px;
-  border-top: 1px solid var(--hairline);
+  padding: 8px 10px;
+  border-top: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.35);
   display: flex;
   flex-direction: column;
   gap: 2px;
   font-family: var(--font-mono);
-  font-size: 0.6rem;
-  color: var(--text-tertiary);
+  font-size: 0.56rem;
+  color: var(--text-3);
 }
 
 /* ============================================================
-   RIGHT SCIENTIFIC DOSSIER & REAL LROC SATELLITE PLATE
+   RIGHT ENGINEERING TELEMETRY & LROC SATELLITE DOSSIER
    ============================================================ */
 .dossier-drawer {
   position: fixed;
-  top: 46px;
+  top: 52px;
   right: 0;
-  bottom: 0;
-  width: 396px;
-  background: var(--surface);
-  backdrop-filter: blur(18px);
-  border-left: 1px solid var(--hairline);
+  bottom: 28px;
+  width: 408px;
+  background: var(--panel);
+  backdrop-filter: blur(20px);
+  border-left: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   z-index: 950;
   transform: translateX(100%);
-  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
 }
 
 .dossier-drawer.active {
@@ -387,62 +448,67 @@ canvas#lens-flare-canvas {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--hairline);
+  padding: 12px 15px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.28);
   flex-shrink: 0;
 }
 
+.dossier-eyebrow {
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
+  color: var(--titanium);
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
 .dossier-head h2 {
-  font-size: 1.08rem;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  color: var(--text-primary);
+  font-size: 1.06rem;
+  font-weight: 600;
+  color: var(--text-1);
 }
 
 .dossier-sub {
-  font-size: 0.74rem;
-  color: var(--text-secondary);
+  font-size: 0.72rem;
+  color: var(--text-2);
   margin-top: 2px;
 }
 
 .close-btn {
   background: transparent;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--line);
   border-radius: 3px;
-  color: var(--text-secondary);
+  color: var(--text-2);
   width: 26px;
   height: 26px;
   font-size: 1rem;
-  line-height: 1;
   cursor: pointer;
-  transition: all 0.15s ease;
 }
 
 .close-btn:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
+  background: var(--hover-bg);
+  color: var(--text-1);
 }
 
 .dossier-body {
   flex: 1;
   overflow-y: auto;
-  padding: 14px 16px 20px;
+  padding: 13px 15px 18px;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
 
-/* Real NASA LROC NAC Satellite Photograph Plate */
 .satellite-figure {
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .satellite-img-wrap {
   position: relative;
   width: 100%;
   aspect-ratio: 4 / 3;
-  background: #060708;
-  border: 1px solid var(--hairline);
-  border-radius: 2px;
+  background: #050607;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
   overflow: hidden;
   cursor: zoom-in;
 }
@@ -452,144 +518,188 @@ canvas#lens-flare-canvas {
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.3s ease;
+  transition: transform 0.28s ease;
 }
 
 .satellite-img-wrap:hover #info-image {
-  transform: scale(1.025);
+  transform: scale(1.03);
+}
+
+.plate-overlay-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 5px 8px;
+  display: flex;
+  justify-content: space-between;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.78), transparent);
+  font-size: 0.6rem;
+  color: var(--text-1);
 }
 
 .expand-plate-btn {
   position: absolute;
   bottom: 8px;
   right: 8px;
-  padding: 4px 9px;
-  background: rgba(10, 11, 13, 0.84);
-  border: 1px solid var(--hairline-strong);
+  padding: 5px 9px;
+  background: rgba(10, 11, 13, 0.86);
+  border: 1px solid var(--line-strong);
   border-radius: 2px;
-  color: var(--text-primary);
+  color: var(--text-1);
   font-family: var(--font-sans);
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   cursor: pointer;
 }
 
-.satellite-caption {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 6px;
-  font-family: var(--font-mono);
-  font-size: 0.64rem;
-  color: var(--text-secondary);
+.verification-strip {
+  font-size: 0.62rem;
+  color: var(--titanium);
+  padding: 7px 9px;
+  background: var(--card-bg);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  margin-bottom: 12px;
 }
 
-.verification-note {
-  font-family: var(--font-mono);
-  font-size: 0.65rem;
-  color: var(--accent-stone);
-  padding: 7px 10px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid var(--hairline);
-  border-radius: 2px;
+/* Structured 2-Column Technical Telemetry Matrix */
+.metric-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
   margin-bottom: 14px;
 }
 
-/* Archival Key-Value Scientific Table */
-.data-table {
-  border-top: 1px solid var(--hairline);
-  margin-bottom: 16px;
+.metric-card {
+  background: var(--card-bg);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
-.dt-row {
-  display: grid;
-  grid-template-columns: 116px 1fr;
-  gap: 10px;
-  padding: 7px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  font-size: 0.74rem;
+.metric-card.wide {
+  grid-column: span 2;
 }
 
-.dt-row dt {
-  color: var(--text-tertiary);
-  font-weight: 400;
+.m-lbl {
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
 }
 
-.dt-row dd {
-  color: var(--text-primary);
-  line-height: 1.35;
+.m-val {
+  font-size: 0.72rem;
+  color: var(--text-1);
+  line-height: 1.3;
 }
 
 .dossier-section {
-  margin-bottom: 14px;
+  margin-bottom: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .dossier-section h3 {
-  font-size: 0.66rem;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
   font-weight: 500;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--text-tertiary);
+  color: var(--text-3);
   margin-bottom: 5px;
 }
 
 .dossier-section p {
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   line-height: 1.55;
-  color: var(--text-secondary);
+  color: var(--text-2);
 }
 
 .dossier-actions {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 16px;
-  padding-top: 14px;
-  border-top: 1px solid var(--hairline);
+  gap: 7px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 
-.action-links {
+.action-row {
   display: flex;
-  gap: 8px;
+  gap: 7px;
 }
 
-.action-primary {
+.btn-solid,
+.btn-outline {
   flex: 1;
   padding: 8px 10px;
-  background: var(--text-primary);
-  border: 1px solid var(--text-primary);
   border-radius: 3px;
-  color: #0b0c0e;
-  font-family: var(--font-sans);
-  font-size: 0.73rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: opacity 0.15s ease;
-}
-
-.action-primary:hover {
-  opacity: 0.88;
-}
-
-.action-secondary {
-  flex: 1;
-  padding: 8px 10px;
-  background: transparent;
-  border: 1px solid var(--hairline-strong);
-  border-radius: 3px;
-  color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: 0.72rem;
+  font-weight: 500;
   text-align: center;
   text-decoration: none;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: all 0.14s ease;
 }
 
-.action-secondary:hover {
-  background: var(--surface-hover);
+.btn-solid {
+  background: var(--text-1);
+  border: 1px solid var(--text-1);
+  color: #0b0c0e;
+}
+
+.btn-solid:hover {
+  opacity: 0.88;
+}
+
+.btn-outline {
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  color: var(--text-1);
+}
+
+.btn-outline:hover {
+  background: var(--hover-bg);
 }
 
 /* ============================================================
-   FULLSCREEN ZOOMABLE NASA LROC SATELLITE PLATE LIGHTBOX
+   BOTTOM FLIGHT STATUS RAIL
+   ============================================================ */
+.status-rail {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 28px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--panel-solid);
+  border-top: 1px solid var(--line);
+  font-size: 0.62rem;
+  color: var(--text-3);
+  z-index: 980;
+  transition: transform 0.3s ease, opacity 0.25s ease;
+}
+
+.status-mode {
+  color: var(--titanium);
+  letter-spacing: 0.08em;
+}
+
+.status-sep {
+  display: none;
+}
+
+/* ============================================================
+   FULLSCREEN ZOOMABLE NASA LROC PLATE INSPECTOR
    ============================================================ */
 .lightbox {
   position: fixed;
@@ -600,7 +710,7 @@ canvas#lens-flare-canvas {
   flex-direction: column;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.22s ease;
+  transition: opacity 0.2s ease;
 }
 
 .lightbox.open {
@@ -610,25 +720,24 @@ canvas#lens-flare-canvas {
 
 .lightbox-bar {
   height: 48px;
-  padding: 0 18px;
+  padding: 0 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid var(--hairline);
-  background: var(--surface-solid);
-  flex-shrink: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-solid);
 }
 
 .lightbox-meta {
   display: flex;
   align-items: baseline;
-  gap: 14px;
-  font-size: 0.8rem;
+  gap: 12px;
+  font-size: 0.78rem;
 }
 
 .lightbox-meta span {
-  font-size: 0.7rem;
-  color: var(--text-secondary);
+  font-size: 0.68rem;
+  color: var(--text-2);
 }
 
 .lightbox-controls {
@@ -639,7 +748,7 @@ canvas#lens-flare-canvas {
 
 .lb-zoom-readout {
   font-size: 0.7rem;
-  color: var(--text-secondary);
+  color: var(--text-2);
   min-width: 44px;
   text-align: center;
 }
@@ -651,7 +760,6 @@ canvas#lens-flare-canvas {
   align-items: center;
   justify-content: center;
   cursor: grab;
-  position: relative;
 }
 
 .lightbox-stage:active {
@@ -667,21 +775,20 @@ canvas#lens-flare-canvas {
 }
 
 .lightbox-foot {
-  padding: 8px 18px;
-  border-top: 1px solid var(--hairline);
+  padding: 7px 16px;
+  border-top: 1px solid var(--line);
   font-family: var(--font-mono);
-  font-size: 0.64rem;
-  color: var(--text-tertiary);
-  background: var(--surface-solid);
+  font-size: 0.62rem;
+  color: var(--text-3);
+  background: var(--panel-solid);
   text-align: center;
 }
 
 /* ============================================================
-   PROPORTIONALLY-SCALED CARTOGRAPHIC LABELS (CSS2D)
+   COMPACT PASS-THROUGH SITE LABELS (ZERO DRAG/ZOOM INTERFERENCE)
    ============================================================ */
 .lunar-label {
-  pointer-events: auto !important;
-  cursor: pointer;
+  pointer-events: none !important;
   user-select: none;
 }
 
@@ -694,33 +801,39 @@ canvas#lens-flare-canvas {
 }
 
 .label-text {
-  padding: 2px 6px;
-  background: rgba(10, 11, 13, 0.76);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  padding: 1px 4px;
+  background: rgba(8, 9, 11, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 2px;
-  color: #e4e6ea;
+  color: #dcdfe4;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 8px;
   font-weight: 400;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   white-space: nowrap;
 }
 
 .lunar-label.active .label-text {
-  background: rgba(236, 238, 241, 0.95);
+  background: rgba(235, 237, 240, 0.94);
   border-color: #ffffff;
-  color: #0b0c0e;
-  font-weight: 500;
+  color: #090a0c;
+  font-weight: 600;
 }
 
-.label-tick {
-  width: 1px;
-  height: 10px;
-  background: rgba(255, 255, 255, 0.38);
+.label-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgba(230, 232, 236, 0.78);
+  margin-top: 2px;
+}
+
+.lunar-label.active .label-dot {
+  background: #ffffff;
 }
 
 /* ============================================================
-   HIDE UI & LABELS MODES
+   HIDE UI & LABELS STATES
    ============================================================ */
 .hud-hidden .top-bar {
   transform: translateY(-100%);
@@ -734,14 +847,19 @@ canvas#lens-flare-canvas {
   pointer-events: none;
 }
 
+.hud-hidden .status-rail {
+  transform: translateY(100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
 .hud-hidden .lunar-label,
 .labels-hidden .lunar-label {
   opacity: 0 !important;
-  pointer-events: none !important;
 }
 
 /* ============================================================
-   MINIMAL LOADING CURTAIN
+   LOADING OVERLAY
    ============================================================ */
 .loading-overlay {
   position: fixed;
@@ -753,7 +871,7 @@ canvas#lens-flare-canvas {
   align-items: center;
   gap: 14px;
   z-index: 3000;
-  transition: opacity 0.75s ease;
+  transition: opacity 0.7s ease;
 }
 
 .loader-line {
@@ -771,7 +889,7 @@ canvas#lens-flare-canvas {
   left: -40%;
   width: 40%;
   height: 100%;
-  background: var(--text-primary);
+  background: var(--text-1);
   animation: loadSlide 1.2s infinite ease-in-out;
 }
 
@@ -782,26 +900,32 @@ canvas#lens-flare-canvas {
 
 .loading-overlay p {
   font-family: var(--font-mono);
-  font-size: 0.68rem;
-  letter-spacing: 0.16em;
-  color: var(--text-secondary);
+  font-size: 0.66rem;
+  letter-spacing: 0.15em;
+  color: var(--text-2);
   text-transform: uppercase;
 }
 
 /* ============================================================
-   RESPONSIVE COMPACT LAYOUT
+   RESPONSIVE COMPACT BREAKPOINTS
    ============================================================ */
-@media (max-width: 1180px) {
-  .bar-center .readout:nth-child(1),
-  .bar-center .readout:nth-child(2) {
+@media (max-width: 1280px) {
+  .station-sub,
+  .telemetry-bar .t-cell:nth-child(1),
+  .telemetry-bar .t-cell:nth-child(2) {
+    display: none;
+  }
+}
+
+@media (max-width: 920px) {
+  .telemetry-bar,
+  .status-hint {
     display: none;
   }
 }
 
 @media (max-width: 768px) {
-  .bar-center,
-  .tier-text,
-  .divider {
+  .station-id {
     display: none;
   }
 
@@ -810,8 +934,8 @@ canvas#lens-flare-canvas {
     width: 100%;
   }
 
-  .bar-btn {
-    padding: 4px 6px;
-    font-size: 0.66rem;
+  .tool-btn {
+    padding: 5px 7px;
+    font-size: 0.64rem;
   }
 }
