@@ -3,85 +3,191 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Lunar Atlas | Ultra-Realistic Moon Map</title>
+    <title>LUNAR RECON // 4K LROC Tactical Surface Atlas</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
     <div id="app">
+        <!-- Main WebGL 3D Canvas -->
         <canvas id="lunar-canvas"></canvas>
-        <!-- Control Overlay -->
-        <div class="controls-overlay">
-            <button id="hud-toggle" class="btn-primary hud-btn" title="Toggle HUD (H)">
-                <span class="hud-icon"></span>
-                HUD
-            </button>
-            <button id="markers-toggle" class="btn-primary active" title="Toggle Markers (M)">
-                <span class="status-indicator"></span>
-                MARKERS
-            </button>
-            <button id="atlas-toggle" class="btn-primary">
-                <span class="status-indicator"></span>
-                ATLAS MODE: <span id="atlas-status">OFF</span>
-            </button>
-            <!-- Mobile Specific Menu Button -->
-            <button id="mobile-menu-btn" class="btn-primary mobile-only-btn">
-                <span class="menu-icon"></span>
-                MISSIONS
-            </button>
+
+        <!-- Cinema-Grade Optical Lens Flare Overlay Canvas -->
+        <canvas id="lens-flare-canvas"></canvas>
+
+        <!-- Subtle Peripheral Tactical Viewfinder Brackets -->
+        <div class="viewfinder-corners" aria-hidden="true">
+            <span class="vf-tl"></span>
+            <span class="vf-tr"></span>
+            <span class="vf-bl"></span>
+            <span class="vf-br"></span>
         </div>
 
-        <!-- Minimalist Status Overlay -->
-        <div class="overlay-minimal">
-            <div class="coord-item">LAT: <span id="lat-display">--.---°</span></div>
-            <div class="coord-item">LNG: <span id="lng-display">--.---°</span></div>
-        </div>
+        <!-- TOP COMMAND HEADER BAR (New Aggressive Layout) -->
+        <header id="top-command-bar" class="command-bar">
+            <div class="brand-cluster">
+                <div class="brand-mark">
+                    <span class="brand-slash"></span>
+                    <div class="brand-titles">
+                        <h1>LUNAR<span>//</span>RECON</h1>
+                        <div class="brand-sub">LROC GEODETIC SURFACE ENGINE</div>
+                    </div>
+                </div>
+                <div id="res-tier-badge" class="tier-badge tier-4k">
+                    <span class="tier-dot"></span>
+                    <span id="res-tier-text">4K LROC GLOBAL</span>
+                </div>
+            </div>
 
-        <!-- Mission Details Panel -->
-        <div id="info-panel" class="info-glass">
-            <button id="close-info" class="close-btn">&times;</button>
-            <div class="info-content">
+            <!-- Live Selenographic & Solar Telemetry Strip -->
+            <div class="telemetry-strip">
+                <div class="tele-cell">
+                    <span class="tele-label">LAT</span>
+                    <span class="tele-value" id="lat-display">00.000°</span>
+                </div>
+                <div class="tele-cell">
+                    <span class="tele-label">LNG</span>
+                    <span class="tele-value" id="lng-display">00.000°</span>
+                </div>
+                <div class="tele-cell">
+                    <span class="tele-label">ALT</span>
+                    <span class="tele-value" id="alt-display">3,474 KM</span>
+                </div>
+                <div class="tele-cell solar-cell" title="Sweep Solar Lighting Angle">
+                    <span class="tele-label">SUN AZ</span>
+                    <input type="range" id="solar-angle-slider" min="-180" max="180" value="34" step="1" aria-label="Solar azimuth angle">
+                    <span class="tele-value accent" id="solar-angle-val">34°</span>
+                </div>
+            </div>
+
+            <!-- Aggressive Tactical Action Bank -->
+            <div class="tactical-actions">
+                <button id="markers-toggle" class="tac-btn active" title="Toggle Spacecraft Beacons (M)">
+                    <span class="tac-led"></span>BEACONS
+                </button>
+                <button id="flare-toggle" class="tac-btn active" title="Toggle Optical Lens Flare (F)">
+                    <span class="tac-led"></span>FLARE
+                </button>
+                <button id="atlas-toggle" class="tac-btn" title="Toggle Unshaded Atlas Mode (A)">
+                    <span class="tac-led"></span>ATLAS: <span id="atlas-status">OFF</span>
+                </button>
+                <button id="sun-view-btn" class="tac-btn tac-btn-ghost" title="Frame Solar Horizon & Lens Flare (S)">
+                    ☀ SUN
+                </button>
+                <button id="orbit-reset-btn" class="tac-btn tac-btn-ghost" title="Reset Global Orbit (R)">
+                    ORBIT
+                </button>
+                <button id="hud-toggle" class="tac-btn tac-btn-accent" title="Toggle Stealth HUD (H)">
+                    HUD
+                </button>
+            </div>
+        </header>
+
+        <!-- Stealth HUD Restore Trigger (only shown when HUD is hidden) -->
+        <button id="hud-restore-btn" class="hud-restore-btn" title="Restore Tactical HUD (H)">
+            RESTORE HUD [H]
+        </button>
+
+        <!-- RIGHT-SIDE TACTICAL MISSION DOSSIER DRAWER -->
+        <aside id="info-panel" class="dossier-drawer">
+            <div class="dossier-topbar">
+                <div class="dossier-tag">
+                    <span class="status-pulse"></span>
+                    <span id="info-callsign">TARGET LOCKED</span>
+                </div>
+                <button id="close-info" class="dossier-close" title="Close Dossier (ESC)">✕</button>
+            </div>
+
+            <div class="dossier-scroll">
                 <div class="info-image-container">
-                    <img id="info-image" src="" alt="Mission view">
+                    <img id="info-image" src="" alt="Lunar landing site">
+                    <div class="image-scanline"></div>
+                    <div class="verified-chip" id="info-verified-badge">✓ LROC VERIFIED</div>
                     <div class="site-coords-pill" id="info-coords">0.00°N | 0.00°E</div>
                 </div>
-                <header>
+
+                <div class="dossier-header">
                     <h2 id="info-title">MISSION NAME</h2>
-                    <div class="meta-row">
-                        <span id="info-year">YEAR</span>
-                        <span class="separator">|</span>
-                        <span id="info-operator">OPERATOR</span>
+                    <div class="dossier-region" id="info-region">MARE TRANQUILLITATIS</div>
+                </div>
+
+                <div class="telemetry-grid">
+                    <div class="grid-box">
+                        <span class="grid-label">LANDING DATE</span>
+                        <span class="grid-val" id="info-year">1969-07-20</span>
                     </div>
-                </header>
+                    <div class="grid-box">
+                        <span class="grid-label">AGENCY</span>
+                        <span class="grid-val" id="info-operator">NASA</span>
+                    </div>
+                    <div class="grid-box">
+                        <span class="grid-label">CLASS</span>
+                        <span class="grid-val" id="info-type">CREWED</span>
+                    </div>
+                    <div class="grid-box">
+                        <span class="grid-label">GEODETIC REF</span>
+                        <span class="grid-val cyan" id="info-verified-by">LROC NAC</span>
+                    </div>
+                </div>
+
+                <div class="tracks-callout">
+                    <div class="callout-title">SURFACE TRACKS &amp; RECON SIGNATURE</div>
+                    <p id="info-traverse">Rover tracks and disturbed regolith signature...</p>
+                </div>
+
                 <div class="info-body">
                     <p id="info-description">Description goes here...</p>
                     <div class="details-box">
-                        <h4>KEY OBJECTIVES</h4>
+                        <h4>VERIFIED HARDWARE &amp; OBJECTIVES</h4>
                         <p id="info-details">More details...</p>
                     </div>
                 </div>
+
                 <div class="info-actions">
-                    <button id="fly-to-btn" class="btn-secondary">FLY TO SITE</button>
-                    <a id="source-link" href="#" target="_blank" class="btn-outline">EXTERNAL SOURCE</a>
+                    <button id="closeup-btn" class="tac-cta-primary">
+                        <span>⚡</span> SURFACE CLOSE-UP &amp; TRACKS
+                    </button>
+                    <div class="info-actions-row">
+                        <button id="fly-to-btn" class="tac-cta-secondary">ORBITAL PASS</button>
+                        <a id="source-link" href="#" target="_blank" rel="noopener noreferrer" class="tac-cta-outline">NASA / ARCHIVE ↗</a>
+                    </div>
                 </div>
             </div>
-        </div>
+        </aside>
 
-        <!-- Mission Selection Sidebar -->
-        <div id="sites-sidebar" class="sidebar-glass">
-            <div class="sidebar-header">
-                <h3>MISSION LOG</h3>
-                <p>EXPLORATION SITES</p>
+        <!-- BOTTOM TACTICAL MISSION DECK (Horizontal Dock Layout) -->
+        <section id="mission-dock" class="mission-dock">
+            <div class="dock-header">
+                <div class="dock-left">
+                    <span class="dock-title">VERIFIED LANDING SITES</span>
+                    <div class="filter-tabs" id="filter-tabs">
+                        <button class="filter-tab active" data-filter="all">ALL [13]</button>
+                        <button class="filter-tab" data-filter="apollo">APOLLO [6]</button>
+                        <button class="filter-tab" data-filter="soviet">SOVIET [3]</button>
+                        <button class="filter-tab" data-filter="modern">MODERN [4]</button>
+                    </div>
+                </div>
+                <div class="dock-right">
+                    <span class="dock-hint">CLICK SITE FOR 3D SPACECRAFT &amp; TRACK RECON</span>
+                    <button id="dock-collapse-btn" class="dock-toggle-btn" title="Minimize/Expand Mission Deck">
+                        ▼ DECK
+                    </button>
+                </div>
             </div>
-            <div id="sites-list" class="sites-list">
-                <!-- Points will be injected here via main.js -->
+            <div id="sites-list" class="sites-rail">
+                <!-- Populated dynamically from lunarSites.js -->
             </div>
-        </div>
+        </section>
 
+        <!-- Tactical Loading Screen -->
         <div class="loading-overlay" id="loading-overlay">
-            <div class="loader"></div>
-            <p>STREAMING NASA MISSION MAP...</p>
+            <div class="loader-frame">
+                <div class="loader-ring"></div>
+                <div class="loader-core"></div>
+            </div>
+            <p class="loader-title">INITIALIZING LROC 4K + 27K TILE ENGINE</p>
+            <p class="loader-sub">SYNCHRONIZING SELENOGRAPHIC COORDINATES &amp; SOLAR OPTICS...</p>
         </div>
     </div>
     <script type="module" src="/src/main.js"></script>
