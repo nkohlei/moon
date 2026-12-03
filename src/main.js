@@ -400,12 +400,12 @@ function populateDossier(site) {
 
 function flyToSite(site, mode = 'orbital') {
   const surfacePt = getVector3FromLatLng(site.coordinates.lat, site.coordinates.lng, MOON_RADIUS);
-  const isApolloNac = site.category === 'apollo';
+  const isUltra = moonQuadtree && moonQuadtree.isUltraMode();
 
   if (mode === 'closeup') {
-    // Ultra-close nadir pass: drops right down into the 0.5 m/px Apollo NAC map (~3 km) or 100 m/px WAC (~22 km)!
+    // In LROC QuickMap Ultra HD mode, drop straight down into sub-meter 0.5 m/px LROC NAC (~600 m altitude)!
     camController.flyToSurfacePoint(surfacePt, {
-      altitude: isApolloNac ? 0.009 : 0.065,
+      altitude: isUltra ? 0.0018 : (site.category === 'apollo' ? 0.009 : 0.055),
       duration: 1550,
     });
   } else {
@@ -792,7 +792,9 @@ function setupUI() {
   ultraBtn.addEventListener('click', () => {
     const next = !(moonQuadtree && moonQuadtree.isUltraMode());
     if (moonQuadtree) moonQuadtree.setUltraMode(next);
-    if (ultraMaps) ultraMaps.setEnabled(next);
+    // Keep local NAC patch layer disabled when live LROC QuickMap wac_nac_nacroi is active (avoids double overlay)
+    if (ultraMaps) ultraMaps.setEnabled(false);
+    camController.setUltraZoomEnabled(next);
     ultraBtn.classList.toggle('active', next);
   });
 
@@ -1009,10 +1011,13 @@ function updateEphemerisReadouts() {
 function updateReadouts(quadStats, ultraStatus, altitudeKm) {
   const altEl = document.getElementById('alt-display');
   if (altEl) {
-    altEl.textContent =
-      altitudeKm >= 100
-        ? `${Math.round(altitudeKm).toLocaleString()} km`
-        : `${altitudeKm.toFixed(1)} km`;
+    if (altitudeKm < 1.0) {
+      altEl.textContent = `${Math.round(altitudeKm * 1000)} m`;
+    } else if (altitudeKm < 100) {
+      altEl.textContent = `${altitudeKm.toFixed(1)} km`;
+    } else {
+      altEl.textContent = `${Math.round(altitudeKm).toLocaleString()} km`;
+    }
   }
 
   const tierEl = document.getElementById('res-tier-text');
@@ -1081,7 +1086,7 @@ function init() {
     scene = new THREE.Scene();
 
     const isPortraitMobile = window.innerWidth < 640 && window.innerHeight > window.innerWidth;
-    camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.0002, 42000);
+    camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.00004, 42000);
     camera.position.set(1.8, 0.9, isPortraitMobile ? 18.2 : 14.5);
 
     renderer = new THREE.WebGLRenderer({
@@ -1116,7 +1121,7 @@ function init() {
     lastEphemerisMs = performance.now();
     sunSystem = createSunSystem(scene, currentEphemeris);
     lensFlare = createLensFlareSystem(document.getElementById('lens-flare-canvas'), MOON_RADIUS);
-    spaceEnv = createSpaceEnvironment(scene, currentEphemeris);
+    spaceEnv = createSpaceEnvironment(scene, currentEphemeris, renderer);
     photoExposure = createPhotoExposureController({
       scene,
       camera,

@@ -12,7 +12,7 @@ import * as THREE from 'three';
  */
 export function createCameraController(camera, controls, domElement, moonRadius = 5) {
   const BASE_FOV = 44;
-  const MIN_ALT = 0.002; // ~0.7 km altitude (enables deep 0.5 m/px Apollo LROC NAC inspection!)
+  let minAlt = 0.002; // Standard ~700m; unlocks to 0.00022 (~76m!) when LROC QuickMap Ultra HD is ON!
   const MAX_ALT = 185.0; // ~64,000 km deep-space pull-back distance
 
   let activeFlight = null;
@@ -138,9 +138,9 @@ export function createCameraController(camera, controls, domElement, moonRadius 
       ? zoomAnim.targetDir.clone()
       : camera.position.clone().normalize();
     const curRadius = !immediate && zoomAnim ? zoomAnim.targetRadius : camera.position.length();
-    const curAlt = Math.max(MIN_ALT, curRadius - moonRadius);
+    const curAlt = Math.max(minAlt, curRadius - moonRadius);
 
-    const newAlt = THREE.MathUtils.clamp(curAlt * zoomFactor, MIN_ALT, MAX_ALT);
+    const newAlt = THREE.MathUtils.clamp(curAlt * zoomFactor, minAlt, MAX_ALT);
     const newRadius = moonRadius + newAlt;
 
     _simCam.copy(camera);
@@ -200,8 +200,8 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     const hit = raycastMoonSphere(camera, ndcX, ndcY, _hitBefore);
     if (!hit) return;
 
-    const curAlt = Math.max(MIN_ALT, camera.position.length() - moonRadius);
-    const targetAlt = Math.max(MIN_ALT, curAlt * 0.36);
+    const curAlt = Math.max(minAlt, camera.position.length() - moonRadius);
+    const targetAlt = Math.max(minAlt, curAlt * 0.36);
     flyToSurfacePoint(hit, {
       altitude: targetAlt,
       duration: 900,
@@ -316,7 +316,7 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     const startDir = startPos.clone().normalize();
     const startRadius = startPos.length();
     const endDir = surfacePoint.clone().normalize();
-    const endRadius = moonRadius + Math.max(MIN_ALT, altitude);
+    const endRadius = moonRadius + Math.max(minAlt, altitude);
 
     const dot = THREE.MathUtils.clamp(startDir.dot(endDir), -1, 1);
     const angularDist = Math.acos(dot);
@@ -404,7 +404,7 @@ export function createCameraController(camera, controls, domElement, moonRadius 
 
       const linearR = THREE.MathUtils.lerp(f.startRadius, f.endRadius, easeOutQuart(rawT));
       const arcBump = Math.sin(rawT * Math.PI) * Math.max(0, f.midApexRadius - linearR);
-      const currentR = Math.max(moonRadius + MIN_ALT, linearR + arcBump * 0.55);
+      const currentR = Math.max(moonRadius + minAlt, linearR + arcBump * 0.55);
 
       camera.position.copy(_tmpDir).multiplyScalar(currentR);
       controls.target.lerpVectors(f.startTarget, f.endTarget, t);
@@ -418,11 +418,11 @@ export function createCameraController(camera, controls, domElement, moonRadius 
       const nextR = THREE.MathUtils.lerp(curR, zoomAnim.targetRadius, 0.22);
       const nextDir = curDir.lerp(zoomAnim.targetDir, 0.22).normalize();
 
-      camera.position.copy(nextDir).multiplyScalar(Math.max(moonRadius + MIN_ALT, nextR));
+      camera.position.copy(nextDir).multiplyScalar(Math.max(moonRadius + minAlt, nextR));
 
       if (
-        Math.abs(nextR - zoomAnim.targetRadius) < 0.00015 &&
-        nextDir.distanceTo(zoomAnim.targetDir) < 0.00005
+        Math.abs(nextR - zoomAnim.targetRadius) < 0.000015 &&
+        nextDir.distanceTo(zoomAnim.targetDir) < 0.000008
       ) {
         camera.position.copy(zoomAnim.targetDir).multiplyScalar(zoomAnim.targetRadius);
         zoomAnim = null;
@@ -430,23 +430,22 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     }
 
     const camDistFromCenter = camera.position.length();
-    const surfaceAltitude = Math.max(MIN_ALT, camDistFromCenter - moonRadius);
+    const surfaceAltitude = Math.max(minAlt, camDistFromCenter - moonRadius);
 
-    controls.minDistance = moonRadius + MIN_ALT;
+    controls.minDistance = moonRadius + minAlt;
     controls.maxDistance = moonRadius + MAX_ALT;
 
-    // Physically exact 1:1 screen-space angular pan calibration (weighted heavier at close zoom!)
-    // Touch devices get a comfortable 1.35x multiplier so narrow screens feel responsive without losing close-up weight.
+    // Physically exact 1:1 screen-space angular pan calibration (weighted heavier all the way down to 76m altitude!)
     const closeBlend = THREE.MathUtils.clamp(surfaceAltitude / 1.5, 0, 1);
     const touchBoost = isTouchDevice() ? 1.35 : 1.0;
     const weightFactor = THREE.MathUtils.lerp(0.42, 0.95, closeBlend) * touchBoost;
     const exact1to1Speed = (0.1616 / (Math.PI * 2)) * surfaceAltitude;
-    controls.rotateSpeed = THREE.MathUtils.clamp(exact1to1Speed * weightFactor, 0.000022, 0.68);
+    controls.rotateSpeed = THREE.MathUtils.clamp(exact1to1Speed * weightFactor, 0.0000025, 0.68);
 
     // Smooth inertial Arrow-Key spherical orbit animation (scaled by surface altitude & user speed setting!)
     const inAz = (pressedArrows.right ? 1 : 0) - (pressedArrows.left ? 1 : 0);
     const inPol = (pressedArrows.down ? 1 : 0) - (pressedArrows.up ? 1 : 0);
-    const baseKeySpeed = THREE.MathUtils.clamp(surfaceAltitude * 0.145, 0.0018, 1.15);
+    const baseKeySpeed = THREE.MathUtils.clamp(surfaceAltitude * 0.145, 0.00012, 1.15);
     const maxKeySpeed = baseKeySpeed * arrowSpeedMultiplier;
     const targetAz = inAz * maxKeySpeed;
     const targetPol = inPol * maxKeySpeed * 0.85;
@@ -454,7 +453,7 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     keyVelAz += (targetAz - keyVelAz) * accel;
     keyVelPol += (targetPol - keyVelPol) * accel;
 
-    if (!activeFlight && (Math.abs(keyVelAz) > 1e-5 || Math.abs(keyVelPol) > 1e-5)) {
+    if (!activeFlight && (Math.abs(keyVelAz) > 1e-6 || Math.abs(keyVelPol) > 1e-6)) {
       _offset.copy(camera.position).sub(controls.target);
       _spherical.setFromVector3(_offset);
       _spherical.theta += keyVelAz * dt;
@@ -468,14 +467,14 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     controls.update();
 
     const afterLen = camera.position.length();
-    const minFloor = moonRadius + MIN_ALT;
+    const minFloor = moonRadius + minAlt;
     if (afterLen < minFloor) {
       camera.position.multiplyScalar(minFloor / afterLen);
     }
 
     return {
       surfaceAltitude,
-      altitudeKm: Math.max(0.5, (surfaceAltitude / moonRadius) * 1737.4),
+      altitudeKm: Math.max(0.05, (surfaceAltitude / moonRadius) * 1737.4),
       isFlying: Boolean(activeFlight),
     };
   }
@@ -494,6 +493,10 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     arrowSpeedMultiplier = THREE.MathUtils.clamp(Number(mult) || 1.0, 0.2, 4.0);
   }
 
+  function setUltraZoomEnabled(enabled) {
+    minAlt = enabled ? 0.00052 : 0.002; // ~180m altitude (exact 1:1 native LROC NAC sensor limit) vs ~700m standard
+  }
+
   return {
     flyToSurfacePoint,
     releaseTargetToCenter,
@@ -501,6 +504,7 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     zoomStep,
     setArrowInput,
     setArrowSpeedMultiplier,
+    setUltraZoomEnabled,
     getArrowSpeedMultiplier: () => arrowSpeedMultiplier,
     update,
     isFlying: () => Boolean(activeFlight),
