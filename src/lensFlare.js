@@ -22,9 +22,11 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
   let height = window.innerHeight;
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
   let enabled = true;
+  let exposureScale = 1.0;
 
   let smoothedOcc = 0;
   let smoothedLimb = 0;
+  let lastSunGlare = 0;
 
   // =========================================================================
   // PRE-RENDERED PHOTOGRAPHIC OPTICAL STAMPS (Built once at startup!)
@@ -236,7 +238,6 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
 
   function update(camera, sunWorldPos) {
     ctx.clearRect(0, 0, width, height);
-    if (!enabled) return;
 
     const { visibility: rawOcc, limbGlint: rawLimb } = computeAngularOcclusion(camera, sunWorldPos);
 
@@ -253,7 +254,8 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     if (theta > 1.30) {
       smoothedOcc *= 0.80;
       smoothedLimb *= 0.80;
-      return;
+      lastSunGlare *= 0.80;
+      return lastSunGlare;
     }
 
     const cx = width * 0.5;
@@ -299,12 +301,25 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
 
     const occBoost = Math.min(1.22, smoothedOcc + smoothedLimb * 0.42);
     const totalI = occBoost * offAxisEnv;
-    if (totalI < 0.005) return;
+
+    // Continuous physical solar glare metric [0..1] for realistic starfield dimming
+    // (computed even when camera lens reflections are switched off in Photo Mode!)
+    lastSunGlare = THREE.MathUtils.clamp(
+      smoothedOcc * THREE.MathUtils.smoothstep(1.95 - edgeRatio, 0.0, 1.35),
+      0,
+      1
+    );
+
+    if (!enabled || totalI < 0.005) return lastSunGlare;
+
+    // Exposure scale driven by Shutter Speed & ISO in Photo Mode (tightens at fast shutter, swells at long exposure!)
+    const expSizeMul = THREE.MathUtils.clamp(0.45 + 0.55 * exposureScale, 0.48, 1.85);
+    const expAlphaMul = THREE.MathUtils.clamp(exposureScale, 0.34, 1.95);
 
     // Realistic wide-angle optical edge distortion factor (subtle & physical: 0 at center -> 1 at border)
     const edgeDistort = THREE.MathUtils.smoothstep(edgeRatio, 0.32, 1.08);
     const inFrameMask = THREE.MathUtils.smoothstep(1.32 - edgeRatio, 0.0, 0.38);
-    const directI = occBoost * inFrameMask;
+    const directI = Math.min(1.55, occBoost * inFrameMask * expAlphaMul);
 
     // Dynamic camera-orientation angle for organic diffraction shimmer & micro-rotation
     _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
@@ -325,7 +340,8 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
       THREE.MathUtils.smoothstep(edgeRatio, 0.84, 1.04) *
       THREE.MathUtils.smoothstep(2.35 - edgeRatio, 0.0, 1.30) *
       THREE.MathUtils.smoothstep(1.28 - theta, 0.0, 0.56) *
-      occBoost;
+      occBoost *
+      expAlphaMul;
 
     if (spillEnv > 0.006) {
       const extraOff = Math.max(0, edgeRatio - 1.0);
@@ -385,7 +401,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     if (directI > 0.006) {
       // 2a. Subtle Wide-Angle Optical Coma & Lateral Chromatic Halo (ONLY stretches the soft outer mist!)
       // Real 44° lens edge stretch is gentle (~1.16x), with a soft comatic sweep pointing inward!
-      const haloR = minDim * (0.28 + smoothedLimb * 0.10);
+      const haloR = minDim * (0.28 + smoothedLimb * 0.10) * expSizeMul;
       const comaStretch = 1.0 + edgeDistort * 0.24;
       const comaSquash = 1.0 - edgeDistort * 0.06;
       const comaOffset = -edgeDistort * minDim * 0.028; // sweeps softly inward toward optical center
@@ -434,7 +450,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
 
       // 2b. Layered Photographic Multi-Blade Aperture Starburst (Image 3 style — straight tapered needles!)
       // Subtle counter-rotation & breathing with view angle + gentle rectilinear edge perspective!
-      const starSize = minDim * (0.68 + smoothedLimb * 0.28);
+      const starSize = minDim * (0.68 + smoothedLimb * 0.28) * expSizeMul;
       const starStretch = 1.0 + edgeDistort * 0.18;
       const starSquash = 1.0 - edgeDistort * 0.05;
       const breathA = 0.88 + 0.12 * Math.sin(viewAngle * 2.1);
@@ -462,7 +478,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
       ctx.restore();
 
       // 2c. Blinding Crisp Round Solar Photosphere Core (ALWAYS round & jewel-bright, never a giant egg!)
-      const coreR = minDim * (0.036 + smoothedLimb * 0.012);
+      const coreR = minDim * (0.036 + smoothedLimb * 0.012) * THREE.MathUtils.clamp(0.65 + 0.35 * exposureScale, 0.65, 1.45);
       const coreG = ctx.createRadialGradient(sx, sy, 0, sx, sy, coreR);
       coreG.addColorStop(0.00, `rgba(255, 255, 255, ${Math.min(1, directI)})`);
       coreG.addColorStop(0.42, `rgba(255, 255, 255, ${Math.min(1, 0.98 * directI)})`);
@@ -536,6 +552,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     }
 
     ctx.restore();
+    return lastSunGlare;
   }
 
   function setEnabled(val) {
@@ -543,10 +560,16 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     if (!enabled) ctx.clearRect(0, 0, width, height);
   }
 
+  function setExposureScale(scale) {
+    exposureScale = THREE.MathUtils.clamp(Number(scale) || 1.0, 0.30, 2.40);
+  }
+
   return {
     update,
     resize,
     setEnabled,
+    setExposureScale,
     isEnabled: () => enabled,
+    getSunGlare: () => lastSunGlare,
   };
 }

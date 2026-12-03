@@ -13,7 +13,7 @@ import * as THREE from 'three';
 export function createCameraController(camera, controls, domElement, moonRadius = 5) {
   const BASE_FOV = 44;
   const MIN_ALT = 0.002; // ~0.7 km altitude (enables deep 0.5 m/px Apollo LROC NAC inspection!)
-  const MAX_ALT = 37.0;
+  const MAX_ALT = 185.0; // ~64,000 km deep-space pull-back distance
 
   let activeFlight = null;
   let zoomAnim = null; // { targetDir, targetRadius }
@@ -53,6 +53,7 @@ export function createCameraController(camera, controls, domElement, moonRadius 
 
   // --- SMOOTH KEYBOARD ARROW-KEY ORBIT ANIMATION STATE ---
   const pressedArrows = { left: false, right: false, up: false, down: false };
+  let arrowSpeedMultiplier = 1.0; // User-adjustable 0.2x .. 4.0x
   let keyVelAz = 0;
   let keyVelPol = 0;
   let lastUpdateMs = performance.now();
@@ -440,12 +441,13 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     const touchBoost = isTouchDevice() ? 1.35 : 1.0;
     const weightFactor = THREE.MathUtils.lerp(0.42, 0.95, closeBlend) * touchBoost;
     const exact1to1Speed = (0.1616 / (Math.PI * 2)) * surfaceAltitude;
-    controls.rotateSpeed = THREE.MathUtils.clamp(exact1to1Speed * weightFactor, 0.000022, 0.62);
+    controls.rotateSpeed = THREE.MathUtils.clamp(exact1to1Speed * weightFactor, 0.000022, 0.68);
 
-    // Smooth inertial Arrow-Key spherical orbit animation (scaled by surface altitude!)
+    // Smooth inertial Arrow-Key spherical orbit animation (scaled by surface altitude & user speed setting!)
     const inAz = (pressedArrows.right ? 1 : 0) - (pressedArrows.left ? 1 : 0);
     const inPol = (pressedArrows.down ? 1 : 0) - (pressedArrows.up ? 1 : 0);
-    const maxKeySpeed = THREE.MathUtils.clamp(surfaceAltitude * 0.145, 0.0018, 1.35);
+    const baseKeySpeed = THREE.MathUtils.clamp(surfaceAltitude * 0.145, 0.0018, 1.15);
+    const maxKeySpeed = baseKeySpeed * arrowSpeedMultiplier;
     const targetAz = inAz * maxKeySpeed;
     const targetPol = inPol * maxKeySpeed * 0.85;
     const accel = 1 - Math.exp(-dt * (inAz || inPol ? 9.5 : 6.2));
@@ -488,12 +490,18 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     }
   }
 
+  function setArrowSpeedMultiplier(mult) {
+    arrowSpeedMultiplier = THREE.MathUtils.clamp(Number(mult) || 1.0, 0.2, 4.0);
+  }
+
   return {
     flyToSurfacePoint,
     releaseTargetToCenter,
     resetToGlobalOrbit,
     zoomStep,
     setArrowInput,
+    setArrowSpeedMultiplier,
+    getArrowSpeedMultiplier: () => arrowSpeedMultiplier,
     update,
     isFlying: () => Boolean(activeFlight),
   };

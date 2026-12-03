@@ -63,6 +63,7 @@
                 <button id="markers-toggle" class="tool-btn active" data-i18n="labelsBtn">Etiketler</button>
                 <button id="ultramap-toggle" class="tool-btn active" data-i18n="ultraMapBtn">Ultra Harita</button>
                 <button id="atlas-toggle" class="tool-btn" data-i18n="atlasBtn">Atlas</button>
+                <button id="photo-toggle" class="tool-btn" data-i18n="photoBtn">Fotoğraf</button>
                 <button id="time-toggle" class="tool-btn active" data-i18n="timeBtn">Zaman</button>
                 <button id="orbit-reset-btn" class="tool-btn" data-i18n="resetBtn">Sıfırla</button>
                 <button id="lang-toggle" class="tool-btn mono">TR · EN</button>
@@ -236,42 +237,123 @@
             </div>
         </div>
 
+        <!-- MONOCHROME PHOTO MODE / PHYSICAL CAMERA EXPOSURE CONSOLE -->
+        <aside id="photo-panel" class="photo-panel" aria-label="Photo Mode Exposure">
+            <div class="pp-head">
+                <div>
+                    <div class="pp-eyebrow mono" data-i18n="photoEyebrow">OPTİK POZLAMA · MANUEL</div>
+                    <h3 data-i18n="photoTitle">Fotoğraf Modu</h3>
+                </div>
+                <div class="pp-head-right">
+                    <span id="ev-val" class="pp-ev mono">0.0 EV</span>
+                    <button id="close-photo" class="close-btn" aria-label="Close">×</button>
+                </div>
+            </div>
+
+            <div class="pp-body">
+                <div class="pp-control">
+                    <div class="pp-row">
+                        <span class="pp-lbl" data-i18n="shutterLbl">Enstantane Hızı</span>
+                        <span id="shutter-val" class="pp-val mono">1/250 s</span>
+                    </div>
+                    <input type="range" id="shutter-slider" class="pp-slider" min="0" max="11" step="1" value="4">
+                    <div class="pp-scale mono"><span>1/4000</span><span>1/250</span><span>4 s</span></div>
+                </div>
+
+                <div class="pp-control">
+                    <div class="pp-row">
+                        <span class="pp-lbl" data-i18n="isoLbl">ISO Hassasiyeti</span>
+                        <span id="iso-val" class="pp-val mono">ISO 100</span>
+                    </div>
+                    <input type="range" id="iso-slider" class="pp-slider" min="0" max="8" step="1" value="1">
+                    <div class="pp-scale mono"><span>50</span><span>400</span><span>12800</span></div>
+                </div>
+
+                <div class="pp-meters">
+                    <div class="pp-meter-row">
+                        <span class="mono" data-i18n="meterStars">YILDIZ</span>
+                        <div class="pp-bar"><div id="meter-stars" class="pp-bar-fill"></div></div>
+                    </div>
+                    <div class="pp-meter-row">
+                        <span class="mono" data-i18n="meterSun">GÜNEŞ</span>
+                        <div class="pp-bar"><div id="meter-sun" class="pp-bar-fill"></div></div>
+                    </div>
+                    <div class="pp-meter-row">
+                        <span class="mono" data-i18n="meterSurface">YÜZEY</span>
+                        <div class="pp-bar"><div id="meter-surface" class="pp-bar-fill"></div></div>
+                    </div>
+                </div>
+
+                <div class="pp-toggle-row">
+                    <span class="pp-lbl" data-i18n="lensReflLbl">Objektif Yansımaları</span>
+                    <button id="lens-refl-toggle" class="tc-btn tc-live active">AÇIK</button>
+                </div>
+
+                <div class="pp-presets" id="photo-presets">
+                    <button class="photo-preset-btn mono" data-preset="apollo" data-i18n="presetApollo">Apollo Gün</button>
+                    <button class="photo-preset-btn mono" data-preset="nominal" data-i18n="presetNominal">Nominal</button>
+                    <button class="photo-preset-btn mono" data-preset="astro" data-i18n="presetAstro">Uzun Pozlama</button>
+                </div>
+            </div>
+        </aside>
+
         <!-- MONOCHROME PRECISION TIME CONTROL CONSOLE & VERTICAL-TICK SPEED RULER -->
         <section id="time-console" class="time-console open" aria-label="Time Control">
-            <div class="tc-top">
+            <div class="tc-head">
                 <div class="tc-left">
                     <input type="datetime-local" id="time-picker" class="tc-date-input mono" aria-label="Tarih ve Saat">
                     <button id="time-live-btn" class="tc-btn tc-live active" data-i18n="timeLive">CANLI</button>
                     <button id="time-play-btn" class="tc-btn tc-icon" title="Duraklat / Oynat" aria-label="Play Pause">❚❚</button>
                 </div>
-                <div class="tc-steps" id="time-step-buttons">
-                    <button class="tc-step mono" data-step="-1y" data-i18n="stepM1Y">-1Y</button>
-                    <button class="tc-step mono" data-step="-1M" data-i18n="stepM1M">-1A</button>
-                    <button class="tc-step mono" data-step="-1w" data-i18n="stepM1W">-1H</button>
-                    <button class="tc-step mono" data-step="-1d" data-i18n="stepM1D">-1G</button>
-                    <span class="tc-step-sep"></span>
-                    <button class="tc-step mono" data-step="1d" data-i18n="stepP1D">+1G</button>
-                    <button class="tc-step mono" data-step="1w" data-i18n="stepP1W">+1H</button>
-                    <button class="tc-step mono" data-step="1M" data-i18n="stepP1M">+1A</button>
-                    <button class="tc-step mono" data-step="1y" data-i18n="stepP1Y">+1Y</button>
+                <div class="tc-right">
+                    <span id="time-rate-readout" class="tc-rate mono">1x · CANLI</span>
+                    <button id="close-time" class="tc-btn tc-icon" aria-label="Close Time">×</button>
                 </div>
             </div>
-            <div class="tc-ruler-row">
-                <span class="tc-dir mono" data-i18n="timePast">« GEÇMİŞ</span>
-                <div id="time-ruler" class="tc-ruler" title="Sürükle veya tıkla: Sürekli zaman hızını sabitle · Çift tık: Canlı (1x)">
-                    <canvas id="time-ruler-canvas"></canvas>
+
+            <div class="tc-jump-row" id="time-step-buttons">
+                <div class="tc-step-group">
+                    <button class="tc-step mono" data-step="-1y" data-i18n="stepM1Y">-1 Yıl</button>
+                    <button class="tc-step mono" data-step="-1M" data-i18n="stepM1M">-1 Ay</button>
+                    <button class="tc-step mono" data-step="-1w" data-i18n="stepM1W">-1 Haf</button>
+                    <button class="tc-step mono" data-step="-1d" data-i18n="stepM1D">-1 Gün</button>
                 </div>
-                <span class="tc-dir mono" data-i18n="timeFuture">GELECEK »</span>
-                <span id="time-rate-readout" class="tc-rate mono">1x · CANLI</span>
+                <span class="tc-step-sep"></span>
+                <div class="tc-step-group">
+                    <button class="tc-step mono" data-step="1d" data-i18n="stepP1D">+1 Gün</button>
+                    <button class="tc-step mono" data-step="1w" data-i18n="stepP1W">+1 Haf</button>
+                    <button class="tc-step mono" data-step="1M" data-i18n="stepP1M">+1 Ay</button>
+                    <button class="tc-step mono" data-step="1y" data-i18n="stepP1Y">+1 Yıl</button>
+                </div>
+            </div>
+
+            <div class="tc-ruler-block">
+                <div class="tc-ruler-row">
+                    <span class="tc-dir mono" data-i18n="timePast">« GEÇMİŞ</span>
+                    <div id="time-ruler" class="tc-ruler" title="Sürükle veya tıkla: Sürekli zaman hızını sabitle · Çift tık: Canlı (1x)">
+                        <canvas id="time-ruler-canvas"></canvas>
+                    </div>
+                    <span class="tc-dir mono" data-i18n="timeFuture">GELECEK »</span>
+                </div>
+                <div class="tc-ruler-ticks mono">
+                    <span>-1Y</span><span>-1A</span><span>-1G</span><span class="tc-tick-center">1x</span><span>+1G</span><span>+1A</span><span>+1Y</span>
+                </div>
             </div>
         </section>
 
-        <!-- SUBTLE MONOCHROME CAMERA ORBIT ARROW PAD -->
+        <!-- SUBTLE MONOCHROME CAMERA ORBIT ARROW PAD + ADJUSTABLE SPEED -->
         <div id="orbit-arrows" class="orbit-arrows" aria-label="Camera Orbit Arrows">
-            <button class="oa-btn oa-up" data-arrow="up" title="Yukarı Döndür (↑)" aria-label="Orbit Up">▲</button>
-            <button class="oa-btn oa-left" data-arrow="left" title="Sola Döndür (←)" aria-label="Orbit Left">◀</button>
-            <button class="oa-btn oa-down" data-arrow="down" title="Aşağı Döndür (↓)" aria-label="Orbit Down">▼</button>
-            <button class="oa-btn oa-right" data-arrow="right" title="Sağa Döndür (→)" aria-label="Orbit Right">▶</button>
+            <div class="oa-grid">
+                <button class="oa-btn oa-up" data-arrow="up" title="Yukarı Döndür (↑)" aria-label="Orbit Up">▲</button>
+                <button class="oa-btn oa-left" data-arrow="left" title="Sola Döndür (←)" aria-label="Orbit Left">◀</button>
+                <button class="oa-btn oa-down" data-arrow="down" title="Aşağı Döndür (↓)" aria-label="Orbit Down">▼</button>
+                <button class="oa-btn oa-right" data-arrow="right" title="Sağa Döndür (→)" aria-label="Orbit Right">▶</button>
+            </div>
+            <div class="oa-speed-bar">
+                <button id="oa-speed-down" class="oa-spd-btn" title="Döndürme Hızını Azalt">−</button>
+                <span id="oa-speed-val" class="oa-spd-val mono">1.0x</span>
+                <button id="oa-speed-up" class="oa-spd-btn" title="Döndürme Hızını Artır">+</button>
+            </div>
         </div>
 
         <!-- BOTTOM COMPACT FLIGHT TELEMETRY STATUS RAIL -->

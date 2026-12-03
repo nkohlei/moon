@@ -116,6 +116,18 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
       polygonOffset: true,
       polygonOffsetFactor: -(z - 2),
     });
+    shadedMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `
+        float _limbNV = clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 );
+        float _limbFW = max( fwidth( _limbNV ), 0.009 );
+        float _limbAA = smoothstep( 0.0, _limbFW * 2.1, _limbNV );
+        outgoingLight *= _limbAA;
+        #include <opaque_fragment>
+        `
+      );
+    };
 
     const atlasMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(2.55, 2.51, 2.42),

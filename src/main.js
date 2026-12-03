@@ -6,6 +6,7 @@ import { translations } from './i18n.js';
 import { createSunSystem } from './sunSystem.js';
 import { computeRealTimeEphemeris } from './ephemeris.js';
 import { createTimeController } from './timeController.js';
+import { createPhotoExposureController } from './photoExposure.js';
 import { createLensFlareSystem } from './lensFlare.js';
 import { createSpaceEnvironment } from './spaceEnvironment.js';
 import { createMoonQuadtree } from './moonQuadtree.js';
@@ -20,7 +21,7 @@ const MOON_RADIUS = 5;
 
 // --- ENGINE STATE ---
 let scene, camera, renderer, labelRenderer, controls, moon;
-let sunSystem, lensFlare, spaceEnv, moonQuadtree, ultraMaps, camController, timeController;
+let sunSystem, lensFlare, spaceEnv, moonQuadtree, ultraMaps, camController, timeController, photoExposure;
 let currentEphemeris = null;
 let lastEphemerisMs = 0;
 let shadedMaterial, atlasMaterial;
@@ -107,13 +108,27 @@ function loadMoon() {
       albedoTex.generateMipmaps = true;
       albedoTex.minFilter = THREE.LinearMipmapLinearFilter;
 
-      const geometry = new THREE.SphereGeometry(MOON_RADIUS, 256, 256);
+      const geometry = new THREE.SphereGeometry(MOON_RADIUS, 320, 320);
 
       shadedMaterial = new THREE.MeshStandardMaterial({
         map: albedoTex,
         roughness: 0.96,
         metalness: 0.0,
       });
+      // Analytic screen-space derivative AA on grazing silhouette rim:
+      // prevents sub-pixel stippled pixel dots on razor-thin backlit lunar crescents!
+      shadedMaterial.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          `
+          float _limbNV = clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 );
+          float _limbFW = max( fwidth( _limbNV ), 0.009 );
+          float _limbAA = smoothstep( 0.0, _limbFW * 2.1, _limbNV );
+          outgoingLight *= _limbAA;
+          #include <opaque_fragment>
+          `
+        );
+      };
 
       // Match exact sunlit physical radiance of MeshStandardMaterial (sunLight 8.2 / PI ≈ 2.61, tint 0xfffdf8)
       // so Atlas mode renders the entire Moon (including the dark hemisphere) at authentic sunlit brightness!
@@ -197,18 +212,20 @@ function updateSiteLabels() {
   const camDistFromCenter = camPos.length();
   const camDir = camPos.clone().normalize();
   const proportionalScale = THREE.MathUtils.clamp(12.2 / camDistFromCenter, 0.48, 1.12);
+  // Gracefully fade labels out when pulled far back into deep space so they don't pile up on the small Moon
+  const farFade = THREE.MathUtils.smoothstep(48 - camDistFromCenter, 0, 14);
 
   for (let i = 0; i < siteEntries.length; i++) {
     const entry = siteEntries[i];
     const facingDot = entry.normal.dot(camDir);
-    const visible = markersVisible && hudVisible && facingDot > 0.08;
+    const visible = markersVisible && hudVisible && farFade > 0.02 && facingDot > 0.08;
 
     entry.labelDiv.style.display = visible ? 'flex' : 'none';
     if (visible) {
       const distToSite = camPos.distanceTo(entry.worldPos);
       const limbAlpha = THREE.MathUtils.smoothstep(facingDot, 0.08, 0.26);
       const ultraCloseAlpha = THREE.MathUtils.clamp((distToSite - 0.05) / 0.14, 0.14, 1.0);
-      entry.labelDiv.style.opacity = String(limbAlpha * ultraCloseAlpha);
+      entry.labelDiv.style.opacity = String(limbAlpha * ultraCloseAlpha * farFade);
       entry.labelInner.style.transform = `scale(${proportionalScale.toFixed(3)})`;
     }
   }
@@ -422,6 +439,7 @@ function applyLanguage() {
 
   updateEphemerisReadouts();
   if (timeController) timeController.refreshLang();
+  if (photoExposure) photoExposure.refreshLang();
 
   updateFlightStatusText();
   renderCatalog();
@@ -818,6 +836,25 @@ function setupUI() {
     btn.addEventListener('pointercancel', release);
   });
 
+  // Adjustable arrow orbit speed stops (0.2x .. 4.0x)
+  const ARROW_SPEEDS = [0.2, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0];
+  let arrowSpeedIdx = 2; // 1.0x default
+  const oaSpeedVal = document.getElementById('oa-speed-val');
+  const syncArrowSpeed = () => {
+    const spd = ARROW_SPEEDS[arrowSpeedIdx];
+    camController.setArrowSpeedMultiplier(spd);
+    if (oaSpeedVal) oaSpeedVal.textContent = `${spd.toFixed(1)}x`;
+  };
+  document.getElementById('oa-speed-down')?.addEventListener('click', () => {
+    arrowSpeedIdx = Math.max(0, arrowSpeedIdx - 1);
+    syncArrowSpeed();
+  });
+  document.getElementById('oa-speed-up')?.addEventListener('click', () => {
+    arrowSpeedIdx = Math.min(ARROW_SPEEDS.length - 1, arrowSpeedIdx + 1);
+    syncArrowSpeed();
+  });
+  syncArrowSpeed();
+
   document.getElementById('close-info').addEventListener('click', () => {
     if (isMobileViewport() && activeSite) {
       // On mobile, collapse dossier back to the compact pill so the user can keep inspecting the site
@@ -1031,7 +1068,8 @@ function animate() {
 
   renderer.render(scene, camera);
   labelRenderer.render(scene, camera);
-  lensFlare.update(camera, _sunPos);
+  const sunGlare = lensFlare.update(camera, _sunPos);
+  if (photoExposure) photoExposure.update(sunGlare);
 }
 
 // --- INITIALIZATION ---
@@ -1050,7 +1088,7 @@ function init() {
       powerPreference: 'high-performance',
     });
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.18;
@@ -1076,6 +1114,12 @@ function init() {
     sunSystem = createSunSystem(scene, currentEphemeris);
     lensFlare = createLensFlareSystem(document.getElementById('lens-flare-canvas'), MOON_RADIUS);
     spaceEnv = createSpaceEnvironment(scene, currentEphemeris);
+    photoExposure = createPhotoExposureController({
+      renderer,
+      lensFlare,
+      spaceEnv,
+      getLang: () => currentLang,
+    });
     timeController = createTimeController({
       getLang: () => currentLang,
       onTimeJump: (d) => {

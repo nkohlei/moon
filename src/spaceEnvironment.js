@@ -172,6 +172,40 @@ export function createSpaceEnvironment(scene, initialEphemeris = null) {
   scene.add(mediumStars);
   scene.add(brightStars);
 
+  // Physical starfield exposure & solar-glare suppression (magnitude-ordered fade!)
+  // At nominal (evDelta=0, sunGlare=0): preserves exact default look.
+  // When looking into the blazing Sun or shooting fast shutter / low ISO: faint stars vanish first, then medium, then bright!
+  // At long exposure / high ISO: all 11,800 stars intensify naturally.
+  let smoothedSunGlare = 0;
+
+  function setStarExposure(evDelta = 0, sunGlare = 0, isPhotoMode = false) {
+    smoothedSunGlare += (THREE.MathUtils.clamp(sunGlare, 0, 1) - smoothedSunGlare) * 0.14;
+
+    // Real solar glare suppresses stars by ~2.6 stops in auto-eye/normal mode and ~1.6 stops in manual photo mode
+    const glareStops = smoothedSunGlare * (isPhotoMode ? 1.5 : 2.65);
+    const effEV = evDelta - glareStops;
+
+    // Magnitude-tiered visibility curves (faintest stars disappear first, brightest survive longest)
+    const faintVis = THREE.MathUtils.clamp(Math.pow(2, (effEV - 0.15) * 0.72), 0, 1.0);
+    const medVis = THREE.MathUtils.clamp(Math.pow(2, (effEV + 0.45) * 0.65), 0, 1.0);
+    const brightVis = THREE.MathUtils.clamp(Math.pow(2, (effEV + 1.25) * 0.58), 0, 1.0);
+
+    // Subtle size boost only during long-exposure astrophotography (evDelta > 1)
+    const longExpBoost = THREE.MathUtils.clamp((effEV - 0.8) / 4.5, 0, 1);
+
+    faintStars.material.opacity = faintVis * (0.95 + longExpBoost * 0.05);
+    faintStars.material.size = 1.4 + longExpBoost * 0.45;
+    faintStars.visible = faintStars.material.opacity > 0.015;
+
+    mediumStars.material.opacity = medVis;
+    mediumStars.material.size = 2.2 + longExpBoost * 0.6;
+    mediumStars.visible = mediumStars.material.opacity > 0.015;
+
+    brightStars.material.opacity = brightVis;
+    brightStars.material.size = 3.3 + longExpBoost * 0.85;
+    brightStars.visible = brightStars.material.opacity > 0.015;
+  }
+
   // Distant Soft Pale Atmospheric Earth (always kept at EARTH_FAR_DISTANCE = 12,200 -> ZERO parallax on Moon zoom!)
   const earthGroup = new THREE.Group();
   earthGroup.name = 'DistantAtmosphericEarth';
@@ -226,18 +260,18 @@ export function createSpaceEnvironment(scene, initialEphemeris = null) {
           vec3 V = normalize(cameraPosition - vWorldPos);
 
           float NdotL = dot(N, L);
-          // Soft atmospheric terminator wrap (Earth's atmosphere scatters light slightly past 90°)
-          float diffuse = smoothstep(-0.08, 0.92, NdotL);
-          float litMask = smoothstep(-0.10, 0.22, NdotL);
+          // Pitch-black night hemisphere: zero ambient floor on dark side, clean realistic terminator
+          float diffuse = smoothstep(0.0, 0.92, NdotL);
+          float litMask = smoothstep(0.01, 0.26, NdotL);
 
           vec3 baseCol = texture2D(uMap, vUv).rgb;
 
-          // Pale misty atmospheric veil toward the sunlit limb (muted pastel slate-blue, never neon!)
+          // Pale misty atmospheric veil strictly on the sunlit limb (never bleeds onto night side!)
           float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.5);
-          vec3 paleAtmo = vec3(0.62, 0.72, 0.84) * fresnel * litMask * 0.58;
+          vec3 paleAtmo = vec3(0.62, 0.72, 0.84) * fresnel * litMask * 0.54;
 
-          // Calibrated soft pale daylight luminance
-          vec3 col = baseCol * (diffuse * 1.18 + 0.012) + paleAtmo;
+          // Zero ambient floor -> Earth's dark hemisphere is pure #000000 pitch black
+          vec3 col = baseCol * (diffuse * 1.18) + paleAtmo;
 
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>
@@ -285,8 +319,8 @@ export function createSpaceEnvironment(scene, initialEphemeris = null) {
           vec3 L = normalize(uSunDir);
           float viewDot = clamp(dot(-N, V), 0.0, 1.0);
           float rim = pow(clamp(1.0 - viewDot, 0.0, 1.0), 4.4);
-          float sunMask = smoothstep(-0.12, 0.30, dot(N, L));
-          float alpha = rim * sunMask * 0.42;
+          float sunMask = smoothstep(0.02, 0.34, dot(N, L));
+          float alpha = rim * sunMask * 0.40;
           if (alpha < 0.002) discard;
           vec3 paleSky = vec3(0.66, 0.76, 0.88);
           gl_FragColor = vec4(paleSky * alpha, alpha);
@@ -314,5 +348,5 @@ export function createSpaceEnvironment(scene, initialEphemeris = null) {
 
   if (initialEphemeris) update(initialEphemeris);
 
-  return { earthGroup, update };
+  return { earthGroup, update, setStarExposure };
 }

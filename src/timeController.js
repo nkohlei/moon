@@ -226,6 +226,10 @@ export function createTimeController({ getLang, onTimeJump }) {
       toggleBtn.classList.toggle('active', open);
       if (open) setTimeout(resizeRuler, 30);
     });
+    document.getElementById('close-time')?.addEventListener('click', () => {
+      consoleEl.classList.remove('open');
+      toggleBtn.classList.remove('active');
+    });
   }
 
   liveBtn?.addEventListener('click', resetToLive);
