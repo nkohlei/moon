@@ -13,7 +13,8 @@
     "vite": "^8.0.4"
   },
   "dependencies": {
-    "three": "^0.183.2",
-    "express": "^4.21.0"
+    "astronomy-engine": "^2.1.19",
+    "express": "^4.21.0",
+    "three": "^0.183.2"
   }
 }

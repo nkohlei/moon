@@ -93,30 +93,7 @@ export function createSpaceEnvironment(scene) {
   scene.add(mediumStars);
   scene.add(brightStars);
 
-  // Realistic distant Earth above the Moon's Near Side (+Z)
-  const earthGroup = new THREE.Group();
-  earthGroup.position.set(-2800, 1400, 11800);
-  scene.add(earthGroup);
-
-  let earthMesh = null;
-  new THREE.TextureLoader().load('/earth_8k.png', (tex) => {
-    tex.colorSpace = THREE.SRGBColorSpace;
-    earthMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(195, 64, 64),
-      new THREE.MeshStandardMaterial({
-        map: tex,
-        roughness: 0.72,
-        metalness: 0.02,
-      })
-    );
-    earthMesh.rotation.y = Math.PI * 0.85;
-    earthMesh.rotation.z = THREE.MathUtils.degToRad(23.4);
-    earthGroup.add(earthMesh);
-  });
-
-  function update() {
-    if (earthMesh) earthMesh.rotation.y += 0.00008;
-  }
-
-  return { earthGroup, update };
+  return {
+    update: () => {},
+  };
 }

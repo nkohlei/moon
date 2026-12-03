@@ -131,9 +131,10 @@ canvas#lens-flare-canvas {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 4px 11px;
+  padding: 4px 10px;
   border-right: 1px solid var(--line);
-  min-width: 82px;
+  flex: 0 0 auto;
+  min-width: 72px;
 }
 
 .t-cell:last-child {
@@ -141,7 +142,7 @@ canvas#lens-flare-canvas {
 }
 
 .tier-cell {
-  min-width: 158px;
+  min-width: 148px;
   background: rgba(255, 255, 255, 0.025);
 }
 
@@ -1088,10 +1089,16 @@ canvas#lens-flare-canvas {
 /* ============================================================
    RESPONSIVE COMPACT & MOBILE TOUCH BREAKPOINTS
    ============================================================ */
-@media (max-width: 1280px) {
+@media (max-width: 1500px) {
   .station-sub,
   .telemetry-bar .t-cell:nth-child(1),
   .telemetry-bar .t-cell:nth-child(2) {
+    display: none;
+  }
+}
+
+@media (max-width: 1220px) {
+  .earth-dist-cell {
     display: none;
   }
 }

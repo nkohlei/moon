@@ -1,44 +1,8 @@
 import * as THREE from 'three';
+import { computeRealTimeEphemeris } from './ephemeris.js';
 
 const SUN_DISTANCE = 18500;
 const SUN_CORE_RADIUS = 140;
-
-// Real-time astronomical Sun–Moon phase & subsolar selenographic coordinates from live UTC clock
-export function computeRealLunarPhase(date = new Date()) {
-  const SYNODIC_MONTH_MS = 29.530588853 * 86400000;
-  const REF_NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
-  const diff = date.getTime() - REF_NEW_MOON_MS;
-  let phase = (diff % SYNODIC_MONTH_MS) / SYNODIC_MONTH_MS;
-  if (phase < 0) phase += 1;
-
-  const illumination = (1 - Math.cos(phase * Math.PI * 2)) * 0.5;
-
-  let subsolarLonDeg = (0.5 - phase) * 360;
-  while (subsolarLonDeg > 180) subsolarLonDeg -= 360;
-  while (subsolarLonDeg < -180) subsolarLonDeg += 360;
-
-  const dayOfYear = (date.getTime() - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86400000;
-  const subsolarLatDeg = 1.5424 * Math.sin(((dayOfYear - 80) / 365.25) * Math.PI * 2);
-
-  let phaseKey = 'new';
-  if (phase < 0.03 || phase >= 0.97) phaseKey = 'new';
-  else if (phase < 0.22) phaseKey = 'waxingCrescent';
-  else if (phase < 0.28) phaseKey = 'firstQuarter';
-  else if (phase < 0.47) phaseKey = 'waxingGibbous';
-  else if (phase < 0.53) phaseKey = 'full';
-  else if (phase < 0.72) phaseKey = 'waningGibbous';
-  else if (phase < 0.78) phaseKey = 'lastQuarter';
-  else phaseKey = 'waningCrescent';
-
-  return {
-    phase,
-    ageDays: phase * 29.530588853,
-    illumination,
-    subsolarLonDeg,
-    subsolarLatDeg,
-    phaseKey,
-  };
-}
 
 // Pure physical solar photosphere + smooth inner corona (zero baked rigid spikes —
 // all view-angle diffraction, perspective edge-bending, chromatic dispersion, and
@@ -67,19 +31,11 @@ function createPhotosphereGlowTexture() {
   return tex;
 }
 
-export function createSunSystem(scene) {
+export function createSunSystem(scene, initialEphemeris = null) {
   const sunGroup = new THREE.Group();
   sunGroup.name = 'RealTimeAstronomicalSun';
 
-  // Exact current Sun–Moon–Earth geometry from live UTC time
-  const phaseInfo = computeRealLunarPhase(new Date());
-  const phi = THREE.MathUtils.degToRad(90 - phaseInfo.subsolarLatDeg);
-  const theta = THREE.MathUtils.degToRad(90 - phaseInfo.subsolarLonDeg);
-  const sunPosition = new THREE.Vector3(
-    SUN_DISTANCE * Math.sin(phi) * Math.cos(theta),
-    SUN_DISTANCE * Math.cos(phi),
-    SUN_DISTANCE * Math.sin(phi) * Math.sin(theta)
-  );
+  let currentEphemeris = initialEphemeris || computeRealTimeEphemeris(new Date());
 
   // 1. Blinding pure-white solar photosphere sphere (depth-tested against Moon limb for true eclipses)
   const coreMesh = new THREE.Mesh(
@@ -100,24 +56,34 @@ export function createSunSystem(scene) {
   innerCorona.scale.set(1450, 1450, 1);
   sunGroup.add(innerCorona);
 
-  sunGroup.position.copy(sunPosition);
   scene.add(sunGroup);
 
-  // 3. True Vacuum Solar Lighting
-  // Calibrated for NASA LRO WAC 303ppd low-reflectance regolith albedo:
-  // bright realistic sunlit lunar hemisphere + authentic pitch-black night hemisphere
+  // 3. True Vacuum Solar Lighting (exact intensity & tint preserved)
   const sunLight = new THREE.DirectionalLight(0xfffdf8, 8.2);
-  sunLight.position.copy(sunPosition);
   scene.add(sunLight);
 
-  // Subtle realistic Earthshine from Earth (+Z direction)
-  const earthshineLight = new THREE.DirectionalLight(0x9cb2cc, 0.045);
-  earthshineLight.position.set(0, 600, 12000);
+  // 4. Physically Dynamic Real-Time Earthshine (direction = real sub-Earth libration vector,
+  // intensity scaled by Earth's real-time sunlit phase as seen from the Moon!)
+  const earthshineLight = new THREE.DirectionalLight(0x9cb8d8, 0.045);
   scene.add(earthshineLight);
 
   // Near-zero ambient in vacuum so unlit lunar night stays genuinely dark
   const ambientLight = new THREE.AmbientLight(0xffffff, 0.01);
   scene.add(ambientLight);
+
+  function applyEphemeris(eph) {
+    currentEphemeris = eph;
+    sunGroup.position.copy(eph.sunDirScene).multiplyScalar(SUN_DISTANCE);
+    sunLight.position.copy(sunGroup.position);
+
+    // Point Earthshine from Earth's exact real-time selenocentric direction
+    earthshineLight.position.copy(eph.earthDirScene).multiplyScalar(12000);
+    // Earthshine scales physically with Earth's illuminated fraction (stronger during crescent Moon, minimal at Full Moon)
+    const distScale = Math.pow(384400 / Math.max(350000, eph.earthMoonDistKm), 2);
+    earthshineLight.intensity = (0.008 + 0.052 * eph.earthIllumination) * distScale;
+  }
+
+  applyEphemeris(currentEphemeris);
 
   function getSunWorldPosition(target = new THREE.Vector3()) {
     return target.copy(sunGroup.position);
@@ -126,8 +92,10 @@ export function createSunSystem(scene) {
   return {
     sunGroup,
     sunLight,
-    phaseInfo,
+    get phaseInfo() {
+      return currentEphemeris;
+    },
     getSunWorldPosition,
-    update: () => {},
+    update: applyEphemeris,
   };
 }

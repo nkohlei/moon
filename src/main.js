@@ -4,6 +4,8 @@ import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRe
 import { lunarSites } from './lunarSites.js';
 import { translations } from './i18n.js';
 import { createSunSystem } from './sunSystem.js';
+import { createEarthSystem } from './earthSystem.js';
+import { computeRealTimeEphemeris } from './ephemeris.js';
 import { createLensFlareSystem } from './lensFlare.js';
 import { createSpaceEnvironment } from './spaceEnvironment.js';
 import { createMoonQuadtree } from './moonQuadtree.js';
@@ -18,7 +20,9 @@ const MOON_RADIUS = 5;
 
 // --- ENGINE STATE ---
 let scene, camera, renderer, labelRenderer, controls, moon;
-let sunSystem, lensFlare, spaceEnv, moonQuadtree, ultraMaps, camController;
+let sunSystem, earthSystem, lensFlare, spaceEnv, moonQuadtree, ultraMaps, camController;
+let currentEphemeris = null;
+let lastEphemerisMs = 0;
 let shadedMaterial, atlasMaterial;
 let atlasMode = false;
 let hudVisible = true;
@@ -415,13 +419,7 @@ function applyLanguage() {
   document.getElementById('site-search').placeholder = dict.searchPlaceholder;
   document.getElementById('lang-toggle').textContent = currentLang === 'tr' ? 'TR · EN' : 'EN · TR';
 
-  if (sunSystem && sunSystem.phaseInfo) {
-    const p = sunSystem.phaseInfo;
-    const pct = Math.round(p.illumination * 100);
-    const name = dict.phases[p.phaseKey] || '';
-    document.getElementById('phase-display').textContent =
-      currentLang === 'tr' ? `${name} · %${pct}` : `${name} · ${pct}%`;
-  }
+  updateEphemerisReadouts();
 
   updateFlightStatusText();
   renderCatalog();
@@ -933,6 +931,21 @@ function onMouseMove(e) {
   }
 }
 
+function updateEphemerisReadouts() {
+  if (!currentEphemeris) return;
+  const dict = t();
+  const pct = Math.round(currentEphemeris.illumination * 100);
+  const name = dict.phases[currentEphemeris.phaseKey] || '';
+  const phaseEl = document.getElementById('phase-display');
+  if (phaseEl) {
+    phaseEl.textContent = currentLang === 'tr' ? `${name} · %${pct}` : `${name} · ${pct}%`;
+  }
+  const distEl = document.getElementById('earth-dist-display');
+  if (distEl) {
+    distEl.textContent = `${Math.round(currentEphemeris.earthMoonDistKm).toLocaleString()} km`;
+  }
+}
+
 function updateReadouts(quadStats, ultraStatus, altitudeKm) {
   const altEl = document.getElementById('alt-display');
   if (altEl) {
@@ -967,7 +980,18 @@ function onWindowResize() {
 function animate() {
   requestAnimationFrame(animate);
 
-  const camState = camController.update(performance.now());
+  const now = performance.now();
+  const camState = camController.update(now);
+
+  // Live UTC ephemeris refresh every 5s (keeps Earth sidereal rotation, distance & lunar phase exact in real time)
+  if (now - lastEphemerisMs > 5000) {
+    lastEphemerisMs = now;
+    currentEphemeris = computeRealTimeEphemeris(new Date(), MOON_RADIUS);
+    sunSystem.update(currentEphemeris);
+    if (earthSystem) earthSystem.update(currentEphemeris);
+    updateEphemerisReadouts();
+  }
+
   sunSystem.getSunWorldPosition(_sunPos);
   spaceEnv.update();
 
@@ -1021,7 +1045,10 @@ function init() {
     controls.autoRotate = false;
 
     camController = createCameraController(camera, controls, renderer.domElement, MOON_RADIUS);
-    sunSystem = createSunSystem(scene);
+    currentEphemeris = computeRealTimeEphemeris(new Date(), MOON_RADIUS);
+    lastEphemerisMs = performance.now();
+    sunSystem = createSunSystem(scene, currentEphemeris);
+    earthSystem = createEarthSystem(scene, currentEphemeris, renderer);
     lensFlare = createLensFlareSystem(document.getElementById('lens-flare-canvas'), MOON_RADIUS);
     spaceEnv = createSpaceEnvironment(scene);
 
