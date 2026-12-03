@@ -910,7 +910,9 @@ canvas#lens-flare-canvas {
   pointer-events: none;
 }
 
-.hud-hidden .status-rail {
+.hud-hidden .status-rail,
+.hud-hidden .time-console,
+.hud-hidden .orbit-arrows {
   transform: translateY(100%);
   opacity: 0;
   pointer-events: none;
@@ -968,6 +970,222 @@ canvas#lens-flare-canvas {
   color: var(--text-2);
   text-transform: uppercase;
 }
+
+/* ============================================================
+   MONOCHROME PRECISION TIME CONSOLE & VERTICAL-TICK RULER
+   ============================================================ */
+.time-console {
+  position: fixed;
+  left: 50%;
+  bottom: 36px;
+  transform: translateX(-50%) translateY(130%);
+  width: 636px;
+  max-width: calc(100vw - 24px);
+  background: var(--panel);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  padding: 7px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  z-index: 880;
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+}
+
+.time-console.open {
+  transform: translateX(-50%) translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.hud-hidden .time-console.open {
+  transform: translateX(-50%) translateY(130%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tc-left {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tc-date-input {
+  background: rgba(0, 0, 0, 0.52);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--text-1);
+  font-size: 0.68rem;
+  padding: 4px 7px;
+  outline: none;
+  color-scheme: dark;
+  cursor: pointer;
+}
+
+.tc-date-input:focus {
+  border-color: var(--line-strong);
+}
+
+.tc-btn,
+.tc-step {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  color: var(--text-2);
+  font-size: 0.62rem;
+  padding: 4px 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.tc-btn:hover,
+.tc-step:hover {
+  background: var(--hover-bg);
+  border-color: var(--line-strong);
+  color: var(--text-1);
+}
+
+.tc-live {
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+.tc-live.active {
+  background: var(--active-bg);
+  border-color: var(--titanium);
+  color: var(--titanium);
+}
+
+.tc-icon {
+  min-width: 26px;
+  text-align: center;
+}
+
+.tc-steps {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.tc-step-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--line);
+  margin: 0 3px;
+}
+
+.tc-ruler-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tc-dir {
+  font-size: 0.54rem;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.tc-ruler {
+  position: relative;
+  flex: 1;
+  height: 28px;
+  background: rgba(0, 0, 0, 0.48);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  overflow: hidden;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.tc-ruler:hover {
+  border-color: var(--line-strong);
+}
+
+#time-ruler-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.tc-rate {
+  font-size: 0.62rem;
+  color: var(--titanium);
+  min-width: 82px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* ============================================================
+   SUBTLE MONOCHROME CAMERA ORBIT ARROW PAD
+   ============================================================ */
+.orbit-arrows {
+  position: fixed;
+  right: 16px;
+  bottom: 40px;
+  z-index: 840;
+  display: grid;
+  grid-template-columns: repeat(3, 28px);
+  grid-template-rows: repeat(2, 28px);
+  gap: 3px;
+  opacity: 0.72;
+  transition: opacity 0.2s ease, right 0.3s cubic-bezier(0.22, 1, 0.36, 1), transform 0.25s ease;
+}
+
+.orbit-arrows:hover {
+  opacity: 1;
+}
+
+body.dossier-open .orbit-arrows {
+  right: 424px;
+}
+
+.oa-btn {
+  width: 28px;
+  height: 28px;
+  background: var(--panel);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--text-2);
+  font-size: 0.62rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.oa-btn:hover,
+.oa-btn.pressed {
+  background: var(--active-bg);
+  border-color: var(--line-strong);
+  color: var(--text-1);
+}
+
+.oa-up    { grid-column: 2; grid-row: 1; }
+.oa-left  { grid-column: 1; grid-row: 2; }
+.oa-down  { grid-column: 2; grid-row: 2; }
+.oa-right { grid-column: 3; grid-row: 2; }
 
 /* ============================================================
    MOBILE-ONLY CONTROLS & BOTTOM SHEET CHROME (HIDDEN ON DESKTOP)
@@ -1228,6 +1446,63 @@ canvas#lens-flare-canvas {
     justify-content: center;
     font-size: 0.76rem;
     touch-action: manipulation;
+  }
+
+  /* Mobile Time Console & Arrow Pad */
+  .orbit-arrows {
+    display: none;
+  }
+
+  .time-console {
+    bottom: calc(34px + env(safe-area-inset-bottom, 0px));
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    padding: 8px 9px;
+    z-index: 940;
+  }
+
+  body.has-mobile-pill .time-console {
+    bottom: calc(98px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .tc-top {
+    gap: 6px;
+  }
+
+  .tc-date-input {
+    font-size: 13px;
+    padding: 5px 6px;
+    flex: 1;
+    min-width: 150px;
+  }
+
+  .tc-steps {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .tc-step {
+    flex: 1;
+    text-align: center;
+    padding: 6px 2px;
+    font-size: 0.64rem;
+  }
+
+  .tc-step-sep {
+    display: none;
+  }
+
+  .tc-dir {
+    display: none;
+  }
+
+  .tc-ruler {
+    height: 34px;
+  }
+
+  .tc-rate {
+    min-width: 72px;
+    font-size: 0.6rem;
   }
 
   /* Floating mobile zoom buttons & compact site pill */

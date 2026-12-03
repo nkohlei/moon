@@ -63,6 +63,7 @@
                 <button id="markers-toggle" class="tool-btn active" data-i18n="labelsBtn">Etiketler</button>
                 <button id="ultramap-toggle" class="tool-btn active" data-i18n="ultraMapBtn">Ultra Harita</button>
                 <button id="atlas-toggle" class="tool-btn" data-i18n="atlasBtn">Atlas</button>
+                <button id="time-toggle" class="tool-btn active" data-i18n="timeBtn">Zaman</button>
                 <button id="orbit-reset-btn" class="tool-btn" data-i18n="resetBtn">Sıfırla</button>
                 <button id="lang-toggle" class="tool-btn mono">TR · EN</button>
                 <button id="hud-toggle" class="tool-btn" data-i18n="hideUi">Gizle</button>
@@ -233,6 +234,44 @@
                 <button id="msp-open" class="tool-btn active" data-i18n="detailsBtn">Detaylar</button>
                 <button id="msp-close" class="close-btn" aria-label="Close">×</button>
             </div>
+        </div>
+
+        <!-- MONOCHROME PRECISION TIME CONTROL CONSOLE & VERTICAL-TICK SPEED RULER -->
+        <section id="time-console" class="time-console open" aria-label="Time Control">
+            <div class="tc-top">
+                <div class="tc-left">
+                    <input type="datetime-local" id="time-picker" class="tc-date-input mono" aria-label="Tarih ve Saat">
+                    <button id="time-live-btn" class="tc-btn tc-live active" data-i18n="timeLive">CANLI</button>
+                    <button id="time-play-btn" class="tc-btn tc-icon" title="Duraklat / Oynat" aria-label="Play Pause">❚❚</button>
+                </div>
+                <div class="tc-steps" id="time-step-buttons">
+                    <button class="tc-step mono" data-step="-1y" data-i18n="stepM1Y">-1Y</button>
+                    <button class="tc-step mono" data-step="-1M" data-i18n="stepM1M">-1A</button>
+                    <button class="tc-step mono" data-step="-1w" data-i18n="stepM1W">-1H</button>
+                    <button class="tc-step mono" data-step="-1d" data-i18n="stepM1D">-1G</button>
+                    <span class="tc-step-sep"></span>
+                    <button class="tc-step mono" data-step="1d" data-i18n="stepP1D">+1G</button>
+                    <button class="tc-step mono" data-step="1w" data-i18n="stepP1W">+1H</button>
+                    <button class="tc-step mono" data-step="1M" data-i18n="stepP1M">+1A</button>
+                    <button class="tc-step mono" data-step="1y" data-i18n="stepP1Y">+1Y</button>
+                </div>
+            </div>
+            <div class="tc-ruler-row">
+                <span class="tc-dir mono" data-i18n="timePast">« GEÇMİŞ</span>
+                <div id="time-ruler" class="tc-ruler" title="Sürükle veya tıkla: Sürekli zaman hızını sabitle · Çift tık: Canlı (1x)">
+                    <canvas id="time-ruler-canvas"></canvas>
+                </div>
+                <span class="tc-dir mono" data-i18n="timeFuture">GELECEK »</span>
+                <span id="time-rate-readout" class="tc-rate mono">1x · CANLI</span>
+            </div>
+        </section>
+
+        <!-- SUBTLE MONOCHROME CAMERA ORBIT ARROW PAD -->
+        <div id="orbit-arrows" class="orbit-arrows" aria-label="Camera Orbit Arrows">
+            <button class="oa-btn oa-up" data-arrow="up" title="Yukarı Döndür (↑)" aria-label="Orbit Up">▲</button>
+            <button class="oa-btn oa-left" data-arrow="left" title="Sola Döndür (←)" aria-label="Orbit Left">◀</button>
+            <button class="oa-btn oa-down" data-arrow="down" title="Aşağı Döndür (↓)" aria-label="Orbit Down">▼</button>
+            <button class="oa-btn oa-right" data-arrow="right" title="Sağa Döndür (→)" aria-label="Orbit Right">▶</button>
         </div>
 
         <!-- BOTTOM COMPACT FLIGHT TELEMETRY STATUS RAIL -->

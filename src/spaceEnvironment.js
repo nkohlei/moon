@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 
 /**
- * Clean, Crisp Google Earth-Style Deep-Space Sky:
- * - Pure pitch-black space (#000000) — zero murky/blurry stretched background textures.
- * - Multi-tier razor-sharp pinpoint starfield with natural magnitude hierarchy
- *   and delicate galactic-band density made purely of crisp stars.
- * - Realistic distant Earth on the Near Side (+Z).
+ * Clean, Crisp Google Earth-Style Deep-Space Sky & Distant Soft Pale Earth:
+ * - Pure pitch-black space (#000000) with 11,800 razor-sharp pinpoint stars.
+ * - Distant Earth kept far away (~12,200 units -> zero parallax when zooming on the Moon!)
+ *   with softened, muted pale natural colors, light cloud veil, and delicate pale sunlit atmosphere
+ *   (matching distant Apollo / LRO photography—never overly dark blue or harsh).
  */
+
+const EARTH_FAR_DISTANCE = 12200;
+const EARTH_FAR_RADIUS = 195;
 
 function createCrispStarTexture() {
   const c = document.createElement('canvas');
@@ -29,7 +32,6 @@ function buildStarLayer(count, pointSize, minLum, maxLum, starTex, bandRatio = 0
   const galQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(1.08, 0.42, 0.2, 'XYZ'));
   const dir = new THREE.Vector3();
 
-  // Subtle realistic astronomical star tints
   const palette = [
     [0.86, 0.92, 1.00], // B/A blue-white
     [0.98, 0.99, 1.00], // F pure white
@@ -79,7 +81,84 @@ function buildStarLayer(count, pointSize, minLum, maxLum, starTex, bandRatio = 0
   return new THREE.Points(geo, mat);
 }
 
-export function createSpaceEnvironment(scene) {
+// Soften and mute /earth_8k.png into a pale, atmospheric, non-sharp distant Earth texture
+// (lifts dark navy oceans into soft pale slate-blue, desaturates primary colors, softens continents, adds wispy cloud veil)
+function createSoftPaleEarthTexture(sourceImg) {
+  const w = 1024;
+  const h = 512;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+
+  // 1. Soft atmospheric optical blur so distant Earth details are naturally soft, never sharp
+  ctx.filter = 'blur(2.2px) saturate(0.56) brightness(1.16) contrast(0.84)';
+  ctx.drawImage(sourceImg, 0, 0, w, h);
+  ctx.filter = 'none';
+
+  // 2. Lift deep navy shadows gently into a pale, hazy atmospheric blue-grey (not dark saturated blue!)
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    let r = d[i];
+    let g = d[i + 1];
+    let b = d[i + 2];
+
+    // Soft atmospheric airlight veil (Rayleigh haze scatter across entire illuminated disc)
+    const lum = r * 0.299 + g * 0.587 + b * 0.114;
+    // Desaturate gently toward pale neutral-cool daylight
+    const sat = 0.62;
+    r = lum + (r - lum) * sat;
+    g = lum + (g - lum) * sat;
+    b = lum + (b - lum) * sat;
+
+    // Lift dark oceans noticeably so Earth's blue is pale & dusty rather than deep navy
+    const darkLift = Math.max(0, 1 - lum / 150);
+    r = Math.min(242, r + darkLift * 54 + 14);
+    g = Math.min(244, g + darkLift * 68 + 18);
+    b = Math.min(248, b + darkLift * 84 + 24);
+
+    d[i] = r;
+    d[i + 1] = g;
+    d[i + 2] = b;
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  // 3. Subtle wispy high-altitude cloud streaks for soft distant atmospheric depth
+  ctx.save();
+  ctx.filter = 'blur(4px)';
+  ctx.globalCompositeOperation = 'screen';
+  for (let i = 0; i < 42; i++) {
+    const cx = ((i * 197 + 63) % w);
+    const cy = 70 + ((i * 131 + 29) % (h - 140));
+    const rx = 38 + ((i * 53) % 95);
+    const ry = 8 + ((i * 29) % 20);
+    const rot = (((i * 17) % 10) - 5) * 0.04;
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx);
+    grad.addColorStop(0, 'rgba(235, 240, 246, 0.20)');
+    grad.addColorStop(0.55, 'rgba(225, 232, 242, 0.09)');
+    grad.addColorStop(1, 'rgba(220, 230, 240, 0)');
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+    ctx.scale(1, ry / rx);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  return tex;
+}
+
+export function createSpaceEnvironment(scene, initialEphemeris = null) {
   scene.background = new THREE.Color(0x000000);
 
   const starTex = createCrispStarTexture();
@@ -93,30 +172,147 @@ export function createSpaceEnvironment(scene) {
   scene.add(mediumStars);
   scene.add(brightStars);
 
-  // Realistic distant Earth above the Moon's Near Side (+Z)
+  // Distant Soft Pale Atmospheric Earth (always kept at EARTH_FAR_DISTANCE = 12,200 -> ZERO parallax on Moon zoom!)
   const earthGroup = new THREE.Group();
+  earthGroup.name = 'DistantAtmosphericEarth';
   earthGroup.position.set(-2800, 1400, 11800);
   scene.add(earthGroup);
 
-  let earthMesh = null;
-  new THREE.TextureLoader().load('/earth_8k.png', (tex) => {
-    tex.colorSpace = THREE.SRGBColorSpace;
-    earthMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(195, 64, 64),
-      new THREE.MeshStandardMaterial({
-        map: tex,
-        roughness: 0.72,
-        metalness: 0.02,
-      })
-    );
-    earthMesh.rotation.y = Math.PI * 0.85;
-    earthMesh.rotation.z = THREE.MathUtils.degToRad(23.4);
-    earthGroup.add(earthMesh);
-  });
+  const sunDirUniform = {
+    value: initialEphemeris ? initialEphemeris.sunDirScene.clone() : new THREE.Vector3(-1, 0, 0),
+  };
 
-  function update() {
-    if (earthMesh) earthMesh.rotation.y += 0.00008;
+  let earthMesh = null;
+
+  // Load /earth_8k.png -> soften & pale-grade it once for authentic distant atmospheric look
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    const paleTex = createSoftPaleEarthTexture(img);
+
+    const earthMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: paleTex },
+        uSunDir: sunDirUniform,
+      },
+      vertexShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        varying vec2 vUv;
+        varying vec3 vWorldNormal;
+        varying vec3 vWorldPos;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+          #include <logdepthbuf_vertex>
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_fragment>
+        uniform sampler2D uMap;
+        uniform vec3 uSunDir;
+        varying vec2 vUv;
+        varying vec3 vWorldNormal;
+        varying vec3 vWorldPos;
+
+        void main() {
+          #include <logdepthbuf_fragment>
+          vec3 N = normalize(vWorldNormal);
+          vec3 L = normalize(uSunDir);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+
+          float NdotL = dot(N, L);
+          // Soft atmospheric terminator wrap (Earth's atmosphere scatters light slightly past 90°)
+          float diffuse = smoothstep(-0.08, 0.92, NdotL);
+          float litMask = smoothstep(-0.10, 0.22, NdotL);
+
+          vec3 baseCol = texture2D(uMap, vUv).rgb;
+
+          // Pale misty atmospheric veil toward the sunlit limb (muted pastel slate-blue, never neon!)
+          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.5);
+          vec3 paleAtmo = vec3(0.62, 0.72, 0.84) * fresnel * litMask * 0.58;
+
+          // Calibrated soft pale daylight luminance
+          vec3 col = baseCol * (diffuse * 1.18 + 0.012) + paleAtmo;
+
+          gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+
+    earthMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(EARTH_FAR_RADIUS, 64, 64),
+      earthMat
+    );
+    earthGroup.add(earthMesh);
+
+    // Very delicate, pale atmospheric outer rim (sunlit side ONLY — soft hazy edge, zero bright glow!)
+    const rimMat = new THREE.ShaderMaterial({
+      uniforms: { uSunDir: sunDirUniform },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+      vertexShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        varying vec3 vWorldNormal;
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+          #include <logdepthbuf_vertex>
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        #include <common>
+        #include <logdepthbuf_pars_fragment>
+        uniform vec3 uSunDir;
+        varying vec3 vWorldNormal;
+        varying vec3 vWorldPos;
+        void main() {
+          #include <logdepthbuf_fragment>
+          vec3 N = normalize(vWorldNormal);
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 L = normalize(uSunDir);
+          float viewDot = clamp(dot(-N, V), 0.0, 1.0);
+          float rim = pow(clamp(1.0 - viewDot, 0.0, 1.0), 4.4);
+          float sunMask = smoothstep(-0.12, 0.30, dot(N, L));
+          float alpha = rim * sunMask * 0.42;
+          if (alpha < 0.002) discard;
+          vec3 paleSky = vec3(0.66, 0.76, 0.88);
+          gl_FragColor = vec4(paleSky * alpha, alpha);
+        }
+      `,
+    });
+
+    const rimMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(EARTH_FAR_RADIUS * 1.045, 48, 48),
+      rimMat
+    );
+    earthGroup.add(rimMesh);
+  };
+  img.src = '/earth_8k.png';
+
+  function update(ephemeris) {
+    if (ephemeris) {
+      // Keep Earth at EARTH_FAR_DISTANCE (12,200) -> ZERO parallax on Moon zoom,
+      // while direction & axial rotation follow real-time ephemeris!
+      earthGroup.position.copy(ephemeris.earthDirScene).multiplyScalar(EARTH_FAR_DISTANCE);
+      earthGroup.quaternion.copy(ephemeris.earthQuaternion);
+      sunDirUniform.value.copy(ephemeris.sunDirScene);
+    }
   }
+
+  if (initialEphemeris) update(initialEphemeris);
 
   return { earthGroup, update };
 }

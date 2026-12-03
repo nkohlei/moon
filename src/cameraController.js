@@ -51,6 +51,53 @@ export function createCameraController(camera, controls, domElement, moonRadius 
   let touchStartPos = { x: 0, y: 0 };
   let touchMoved = false;
 
+  // --- SMOOTH KEYBOARD ARROW-KEY ORBIT ANIMATION STATE ---
+  const pressedArrows = { left: false, right: false, up: false, down: false };
+  let keyVelAz = 0;
+  let keyVelPol = 0;
+  let lastUpdateMs = performance.now();
+  const _spherical = new THREE.Spherical();
+  const _offset = new THREE.Vector3();
+
+  function isArrowKeyBlocked(e) {
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    const lb = document.getElementById('lroc-lightbox');
+    if (lb && lb.classList.contains('open')) return true;
+    return false;
+  }
+
+  function onKeyDown(e) {
+    if (isArrowKeyBlocked(e)) return;
+    if (e.key === 'ArrowLeft') { pressedArrows.left = true; e.preventDefault(); }
+    else if (e.key === 'ArrowRight') { pressedArrows.right = true; e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { pressedArrows.up = true; e.preventDefault(); }
+    else if (e.key === 'ArrowDown') { pressedArrows.down = true; e.preventDefault(); }
+    else return;
+
+    activeFlight = null;
+    zoomAnim = null;
+    if (controls.target.lengthSq() > 1e-6) controls.target.set(0, 0, 0);
+  }
+
+  function onKeyUp(e) {
+    if (e.key === 'ArrowLeft') pressedArrows.left = false;
+    else if (e.key === 'ArrowRight') pressedArrows.right = false;
+    else if (e.key === 'ArrowUp') pressedArrows.up = false;
+    else if (e.key === 'ArrowDown') pressedArrows.down = false;
+  }
+
+  function clearArrows() {
+    pressedArrows.left = false;
+    pressedArrows.right = false;
+    pressedArrows.up = false;
+    pressedArrows.down = false;
+  }
+
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', clearArrows);
+
   controls.addEventListener('start', () => {
     if (isPinching) return;
     activeFlight = null;
@@ -343,6 +390,9 @@ export function createCameraController(camera, controls, domElement, moonRadius 
   }
 
   function update(nowMs) {
+    const dt = THREE.MathUtils.clamp((nowMs - lastUpdateMs) / 1000, 0.001, 0.05);
+    lastUpdateMs = nowMs;
+
     if (activeFlight) {
       const f = activeFlight;
       const rawT = Math.min(1, (nowMs - f.startTime) / f.duration);
@@ -392,6 +442,25 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     const exact1to1Speed = (0.1616 / (Math.PI * 2)) * surfaceAltitude;
     controls.rotateSpeed = THREE.MathUtils.clamp(exact1to1Speed * weightFactor, 0.000022, 0.62);
 
+    // Smooth inertial Arrow-Key spherical orbit animation (scaled by surface altitude!)
+    const inAz = (pressedArrows.right ? 1 : 0) - (pressedArrows.left ? 1 : 0);
+    const inPol = (pressedArrows.down ? 1 : 0) - (pressedArrows.up ? 1 : 0);
+    const maxKeySpeed = THREE.MathUtils.clamp(surfaceAltitude * 0.145, 0.0018, 1.35);
+    const targetAz = inAz * maxKeySpeed;
+    const targetPol = inPol * maxKeySpeed * 0.85;
+    const accel = 1 - Math.exp(-dt * (inAz || inPol ? 9.5 : 6.2));
+    keyVelAz += (targetAz - keyVelAz) * accel;
+    keyVelPol += (targetPol - keyVelPol) * accel;
+
+    if (!activeFlight && (Math.abs(keyVelAz) > 1e-5 || Math.abs(keyVelPol) > 1e-5)) {
+      _offset.copy(camera.position).sub(controls.target);
+      _spherical.setFromVector3(_offset);
+      _spherical.theta += keyVelAz * dt;
+      _spherical.phi = THREE.MathUtils.clamp(_spherical.phi + keyVelPol * dt, 0.06, Math.PI - 0.06);
+      _offset.setFromSpherical(_spherical);
+      camera.position.copy(controls.target).add(_offset);
+    }
+
     controls.dampingFactor = THREE.MathUtils.lerp(0.045, 0.068, closeBlend);
 
     controls.update();
@@ -409,11 +478,22 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     };
   }
 
+  function setArrowInput(dir, active) {
+    if (!(dir in pressedArrows)) return;
+    pressedArrows[dir] = Boolean(active);
+    if (active) {
+      activeFlight = null;
+      zoomAnim = null;
+      if (controls.target.lengthSq() > 1e-6) controls.target.set(0, 0, 0);
+    }
+  }
+
   return {
     flyToSurfacePoint,
     releaseTargetToCenter,
     resetToGlobalOrbit,
     zoomStep,
+    setArrowInput,
     update,
     isFlying: () => Boolean(activeFlight),
   };

@@ -5,6 +5,7 @@ import { lunarSites } from './lunarSites.js';
 import { translations } from './i18n.js';
 import { createSunSystem } from './sunSystem.js';
 import { computeRealTimeEphemeris } from './ephemeris.js';
+import { createTimeController } from './timeController.js';
 import { createLensFlareSystem } from './lensFlare.js';
 import { createSpaceEnvironment } from './spaceEnvironment.js';
 import { createMoonQuadtree } from './moonQuadtree.js';
@@ -19,7 +20,7 @@ const MOON_RADIUS = 5;
 
 // --- ENGINE STATE ---
 let scene, camera, renderer, labelRenderer, controls, moon;
-let sunSystem, lensFlare, spaceEnv, moonQuadtree, ultraMaps, camController;
+let sunSystem, lensFlare, spaceEnv, moonQuadtree, ultraMaps, camController, timeController;
 let currentEphemeris = null;
 let lastEphemerisMs = 0;
 let shadedMaterial, atlasMaterial;
@@ -55,6 +56,7 @@ function syncMobileChrome() {
   const pill = document.getElementById('mobile-site-pill');
 
   document.body.classList.toggle('sheet-open', Boolean(mobile && (catalogOpen || dossierOpen)));
+  document.body.classList.toggle('dossier-open', Boolean(!mobile && dossierOpen));
 
   const showPill = Boolean(mobile && activeSite && !dossierOpen && !catalogOpen);
   if (pill) {
@@ -419,6 +421,7 @@ function applyLanguage() {
   document.getElementById('lang-toggle').textContent = currentLang === 'tr' ? 'TR · EN' : 'EN · TR';
 
   updateEphemerisReadouts();
+  if (timeController) timeController.refreshLang();
 
   updateFlightStatusText();
   renderCatalog();
@@ -797,6 +800,24 @@ function setupUI() {
     camController.resetToGlobalOrbit();
   });
 
+  // Wire sleek monochrome camera orbit arrow buttons (press & hold for silky inertial orbit)
+  document.querySelectorAll('#orbit-arrows .oa-btn').forEach((btn) => {
+    const dir = btn.dataset.arrow;
+    const press = (e) => {
+      e.preventDefault();
+      btn.classList.add('pressed');
+      camController.setArrowInput(dir, true);
+    };
+    const release = () => {
+      btn.classList.remove('pressed');
+      camController.setArrowInput(dir, false);
+    };
+    btn.addEventListener('pointerdown', press);
+    btn.addEventListener('pointerup', release);
+    btn.addEventListener('pointerleave', release);
+    btn.addEventListener('pointercancel', release);
+  });
+
   document.getElementById('close-info').addEventListener('click', () => {
     if (isMobileViewport() && activeSite) {
       // On mobile, collapse dossier back to the compact pill so the user can keep inspecting the site
@@ -975,6 +996,13 @@ function onWindowResize() {
   syncMobileChrome();
 }
 
+function applySimulationDate(dateObj) {
+  currentEphemeris = computeRealTimeEphemeris(dateObj, MOON_RADIUS);
+  sunSystem.update(currentEphemeris);
+  spaceEnv.update(currentEphemeris);
+  updateEphemerisReadouts();
+}
+
 // --- MAIN LOOP ---
 function animate() {
   requestAnimationFrame(animate);
@@ -982,16 +1010,16 @@ function animate() {
   const now = performance.now();
   const camState = camController.update(now);
 
-  // Live UTC ephemeris refresh every 5s (keeps real-time lunar phase, Sun angle & Earth-Moon distance exact)
-  if (now - lastEphemerisMs > 5000) {
-    lastEphemerisMs = now;
-    currentEphemeris = computeRealTimeEphemeris(new Date(), MOON_RADIUS);
-    sunSystem.update(currentEphemeris);
-    updateEphemerisReadouts();
+  // Live simulation clock & continuous time-scrubbing ephemeris updates
+  if (timeController) {
+    const { date, isFast } = timeController.tick(now);
+    if (isFast || now - lastEphemerisMs > 4000) {
+      lastEphemerisMs = now;
+      applySimulationDate(date);
+    }
   }
 
   sunSystem.getSunWorldPosition(_sunPos);
-  spaceEnv.update();
 
   const quadStats = moonQuadtree ? moonQuadtree.update(camera) : null;
   const ultraStatus = ultraMaps
@@ -1047,7 +1075,14 @@ function init() {
     lastEphemerisMs = performance.now();
     sunSystem = createSunSystem(scene, currentEphemeris);
     lensFlare = createLensFlareSystem(document.getElementById('lens-flare-canvas'), MOON_RADIUS);
-    spaceEnv = createSpaceEnvironment(scene);
+    spaceEnv = createSpaceEnvironment(scene, currentEphemeris);
+    timeController = createTimeController({
+      getLang: () => currentLang,
+      onTimeJump: (d) => {
+        lastEphemerisMs = performance.now();
+        applySimulationDate(d);
+      },
+    });
 
     setupUI();
     loadGalleryManifest();
