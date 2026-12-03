@@ -4,7 +4,6 @@ import { CSS2DRenderer, CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRe
 import { lunarSites } from './lunarSites.js';
 import { translations } from './i18n.js';
 import { createSunSystem } from './sunSystem.js';
-import { createEarthSystem } from './earthSystem.js';
 import { computeRealTimeEphemeris } from './ephemeris.js';
 import { createLensFlareSystem } from './lensFlare.js';
 import { createSpaceEnvironment } from './spaceEnvironment.js';
@@ -20,7 +19,7 @@ const MOON_RADIUS = 5;
 
 // --- ENGINE STATE ---
 let scene, camera, renderer, labelRenderer, controls, moon;
-let sunSystem, earthSystem, lensFlare, spaceEnv, moonQuadtree, ultraMaps, camController;
+let sunSystem, lensFlare, spaceEnv, moonQuadtree, ultraMaps, camController;
 let currentEphemeris = null;
 let lastEphemerisMs = 0;
 let shadedMaterial, atlasMaterial;
@@ -983,12 +982,11 @@ function animate() {
   const now = performance.now();
   const camState = camController.update(now);
 
-  // Live UTC ephemeris refresh every 5s (keeps Earth sidereal rotation, distance & lunar phase exact in real time)
+  // Live UTC ephemeris refresh every 5s (keeps real-time lunar phase, Sun angle & Earth-Moon distance exact)
   if (now - lastEphemerisMs > 5000) {
     lastEphemerisMs = now;
     currentEphemeris = computeRealTimeEphemeris(new Date(), MOON_RADIUS);
     sunSystem.update(currentEphemeris);
-    if (earthSystem) earthSystem.update(currentEphemeris);
     updateEphemerisReadouts();
   }
 
@@ -1048,7 +1046,6 @@ function init() {
     currentEphemeris = computeRealTimeEphemeris(new Date(), MOON_RADIUS);
     lastEphemerisMs = performance.now();
     sunSystem = createSunSystem(scene, currentEphemeris);
-    earthSystem = createEarthSystem(scene, currentEphemeris, renderer);
     lensFlare = createLensFlareSystem(document.getElementById('lens-flare-canvas'), MOON_RADIUS);
     spaceEnv = createSpaceEnvironment(scene);
 
