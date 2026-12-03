@@ -46,7 +46,17 @@ const QUICKMAP_LABELS = {
 };
 
 // Build spherical patch geometry centered around its own local origin (prevents 32-bit float jitter at z=15!)
-function buildLocalOriginPatchGeometry(r, segs, phiStart, phiLen, thetaStart, thetaLen, localCenter) {
+// Supports vMin UV clipping so QuickMap lunar-eqc South Pole tiles stop cleanly at -90°S with zero black padding!
+function buildLocalOriginPatchGeometry(
+  r,
+  segs,
+  phiStart,
+  phiLen,
+  thetaStart,
+  thetaLen,
+  localCenter,
+  vBottom = 0.0
+) {
   const verts = [];
   const norms = [];
   const uvs = [];
@@ -57,6 +67,7 @@ function buildLocalOriginPatchGeometry(r, segs, phiStart, phiLen, thetaStart, th
     const theta = thetaStart + vFrac * thetaLen;
     const sinT = Math.sin(theta);
     const cosT = Math.cos(theta);
+    const uvV = 1.0 - vFrac * (1.0 - vBottom);
 
     for (let ix = 0; ix <= segs; ix++) {
       const uFrac = ix / segs;
@@ -68,7 +79,7 @@ function buildLocalOriginPatchGeometry(r, segs, phiStart, phiLen, thetaStart, th
 
       verts.push(nx * r - localCenter.x, ny * r - localCenter.y, nz * r - localCenter.z);
       norms.push(nx, ny, nz);
-      uvs.push(uFrac, 1.0 - vFrac);
+      uvs.push(uFrac, uvV);
     }
   }
 
@@ -119,13 +130,29 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
   const _projScreenMatrix = new THREE.Matrix4();
   const _camDir = new THREE.Vector3();
 
-  function computeTileBounds(z, y, x) {
+  function computeTileBounds(z, y, x, isUltra) {
     const cols = 2 * (1 << z);
     const rows = 1 << z;
     const phiStart = (x / cols) * Math.PI * 2;
     const phiLen = (1 / cols) * Math.PI * 2;
-    const thetaStart = (y / rows) * Math.PI;
-    const thetaLen = (1 / rows) * Math.PI;
+    const fullThetaLen = (1 / rows) * Math.PI;
+
+    // CRITICAL GEOREFERENCING:
+    // - NASA Moon Trek 303ppd starts at +90°N (theta = 0).
+    // - LROC QuickMap `lunar-eqc` tile matrix starts at EXACTLY +75.0°N (theta = 15° = PI/12)
+    //   and steps down by 180°/rows per tile to -90°S (theta = PI)!
+    const thetaOrigin = isUltra ? Math.PI / 12 : 0;
+    const rawThetaStart = thetaOrigin + (y / rows) * Math.PI;
+    const rawThetaEnd = rawThetaStart + fullThetaLen;
+
+    // Skip tiles completely past the South Pole (-90°S)
+    if (rawThetaStart >= Math.PI - 1e-6) return null;
+
+    const thetaStart = rawThetaStart;
+    const thetaEnd = Math.min(Math.PI, rawThetaEnd);
+    const thetaLen = thetaEnd - thetaStart;
+    // Exact bottom UV inside the 512x512 JPEG so clipped South Pole tiles never show black padding!
+    const vBottom = 1.0 - thetaLen / fullThetaLen;
 
     const midPhi = phiStart + phiLen * 0.5;
     const midTheta = thetaStart + thetaLen * 0.5;
@@ -146,6 +173,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
       phiLen,
       thetaStart,
       thetaLen,
+      vBottom,
       localCenter,
       worldCenter,
       worldNormal: worldCenter.clone().normalize(),
@@ -157,9 +185,10 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
 
   function createTileRecord(z, y, x, bounds) {
     const key = `${ultraMode ? 'q' : 't'}:${z}/${y}/${x}`;
-    // Microscopic stacking offset (13 meters at z=15 -> well below 75m min camera altitude!)
-    const r = moonRadius + (z - 2) * 0.000003;
-    const segs = z >= 9 ? 4 : z >= 6 ? 6 : 8;
+    // Strictly monotonic radius above base 320x320 sphere + strictly higher curvature segments ->
+    // ZERO diamond checkerboard z-fighting at z=3..5 AND well below 180m min altitude at z=15!
+    const r = moonRadius + 0.00008 + (z - 2) * 0.000018;
+    const segs = z <= 3 ? 24 : z === 4 ? 14 : z === 5 ? 10 : z <= 8 ? 8 : 6;
     const geo = buildLocalOriginPatchGeometry(
       r,
       segs,
@@ -167,7 +196,8 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
       bounds.phiLen,
       bounds.thetaStart,
       bounds.thetaLen,
-      bounds.localCenter
+      bounds.localCenter,
+      bounds.vBottom
     );
 
     const shadedMat = new THREE.MeshStandardMaterial({
@@ -178,8 +208,8 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
       opacity: 0,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -(z - 1),
-      polygonOffsetUnits: -(z - 1),
+      polygonOffsetFactor: -(z * 2),
+      polygonOffsetUnits: -(z * 2),
     });
     shadedMat.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -202,8 +232,8 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
       opacity: 0,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -(z - 1),
-      polygonOffsetUnits: -(z - 1),
+      polygonOffsetFactor: -(z * 2),
+      polygonOffsetUnits: -(z * 2),
     });
 
     const mesh = new THREE.Mesh(geo, atlasMode ? atlasMat : shadedMat);
@@ -314,7 +344,8 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
   function evaluateNode(z, y, x, camera, fovFactor, horizonCos, minZ, maxZ, splitPx) {
     const key = `${ultraMode ? 'q' : 't'}:${z}/${y}/${x}`;
     const existing = tileCache.get(key);
-    const bounds = existing ? existing.bounds : computeTileBounds(z, y, x);
+    const bounds = existing ? existing.bounds : computeTileBounds(z, y, x, ultraMode);
+    if (!bounds) return true; // Past South Pole (-90°S), nothing to render here
 
     // 1. Backface horizon culling
     const angPad = Math.min(0.68, bounds.boundRadius / moonRadius + 0.04);

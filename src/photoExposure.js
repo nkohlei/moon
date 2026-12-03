@@ -209,14 +209,19 @@ export function createPhotoExposureController({
     renderer.getSize(prevSize);
 
     try {
-      // 1. Render selected frustum natively at true 4K Ultra HD resolution
+      // 1. Scale fixed-pixel star sprites to match 4K output density & apply exact current Shutter/ISO exposure
+      const starScale4k = THREE.MathUtils.clamp(outW / safeRw, 1.0, 8.5);
+      spaceEnv.setStarExposure(photoMode ? evDelta : 0, lensFlare.getSunGlare(), photoMode, true);
+      spaceEnv.setCapturePointScale(starScale4k);
+
+      // 2. Render selected frustum natively at true 4K Ultra HD resolution
       renderer.setPixelRatio(1);
       renderer.setSize(outW, outH, false);
       camera.setViewOffset(winW, winH, safeRx, safeRy, safeRw, safeRh);
       camera.updateProjectionMatrix();
       renderer.render(scene, camera);
 
-      // 2. Composite 4K WebGL frame + vector-sharp 4K Sun / lens optics
+      // 3. Composite 4K WebGL frame + vector-sharp 4K Sun / lens optics
       const outCanvas = document.createElement('canvas');
       outCanvas.width = outW;
       outCanvas.height = outH;
@@ -237,7 +242,8 @@ export function createPhotoExposureController({
         });
       }
 
-      // 3. Restore live camera & WebGL viewport immediately
+      // 4. Restore live star scale, camera & WebGL viewport immediately
+      spaceEnv.setCapturePointScale(1.0);
       camera.clearViewOffset();
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(prevDpr);
@@ -271,6 +277,7 @@ export function createPhotoExposureController({
       );
     } catch (err) {
       console.error('4K capture error:', err);
+      spaceEnv.setCapturePointScale(1.0);
       camera.clearViewOffset();
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(prevDpr);

@@ -97,13 +97,11 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
 
   // Physical starfield exposure & solar-glare suppression (magnitude-ordered fade!)
   let smoothedSunGlare = 0;
+  let capturePointScale = 1.0;
+  let lastEvDelta = 0;
+  let lastIsPhotoMode = false;
 
-  function setStarExposure(evDelta = 0, sunGlare = 0, isPhotoMode = false) {
-    smoothedSunGlare += (THREE.MathUtils.clamp(sunGlare, 0, 1) - smoothedSunGlare) * 0.14;
-
-    const glareStops = smoothedSunGlare * (isPhotoMode ? 1.65 : 2.85);
-    const effEV = evDelta - glareStops;
-
+  function applyStarMaterials(effEV) {
     const faintVis = THREE.MathUtils.clamp(Math.pow(2, (effEV - 1.35) * 0.88), 0, 0.92);
     const medVis = THREE.MathUtils.clamp(Math.pow(2, (effEV - 0.55) * 0.80), 0, 0.96);
     const brightVis = THREE.MathUtils.clamp(Math.pow(2, (effEV + 0.30) * 0.74), 0, 1.0);
@@ -111,16 +109,38 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     const longExpBoost = THREE.MathUtils.clamp((effEV - 1.0) / 4.8, 0, 1);
 
     faintStars.material.opacity = faintVis * 0.88;
-    faintStars.material.size = 1.35 + longExpBoost * 0.45;
+    faintStars.material.size = (1.35 + longExpBoost * 0.45) * capturePointScale;
     faintStars.visible = faintStars.material.opacity > 0.015;
 
     mediumStars.material.opacity = medVis * 0.90;
-    mediumStars.material.size = 2.1 + longExpBoost * 0.6;
+    mediumStars.material.size = (2.1 + longExpBoost * 0.6) * capturePointScale;
     mediumStars.visible = mediumStars.material.opacity > 0.015;
 
     brightStars.material.opacity = brightVis * 0.95;
-    brightStars.material.size = 3.2 + longExpBoost * 0.85;
+    brightStars.material.size = (3.2 + longExpBoost * 0.85) * capturePointScale;
     brightStars.visible = brightStars.material.opacity > 0.015;
+  }
+
+  function setStarExposure(evDelta = 0, sunGlare = 0, isPhotoMode = false, immediate = false) {
+    lastEvDelta = evDelta;
+    lastIsPhotoMode = isPhotoMode;
+    const targetGlare = THREE.MathUtils.clamp(sunGlare, 0, 1);
+    if (immediate) {
+      smoothedSunGlare = targetGlare;
+    } else {
+      smoothedSunGlare += (targetGlare - smoothedSunGlare) * 0.14;
+    }
+
+    const glareStops = smoothedSunGlare * (isPhotoMode ? 1.65 : 2.85);
+    applyStarMaterials(evDelta - glareStops);
+  }
+
+  // Scales fixed-pixel star sprites during native 4K (3840px) sub-window capture
+  // so stars keep the exact same visual prominence and exposure density as in the live viewfinder!
+  function setCapturePointScale(scale) {
+    capturePointScale = THREE.MathUtils.clamp(Number(scale) || 1.0, 1.0, 8.5);
+    const glareStops = smoothedSunGlare * (lastIsPhotoMode ? 1.65 : 2.85);
+    applyStarMaterials(lastEvDelta - glareStops);
   }
 
   // Native 8K Ultra-HD Distant Earth (kept at EARTH_FAR_DISTANCE = 12,200 -> ZERO parallax on Moon zoom!)
@@ -226,5 +246,5 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
 
   if (initialEphemeris) update(initialEphemeris);
 
-  return { earthGroup, update, setStarExposure };
+  return { earthGroup, update, setStarExposure, setCapturePointScale };
 }
