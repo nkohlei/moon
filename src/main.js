@@ -110,7 +110,12 @@ function loadMoon() {
         metalness: 0.0,
       });
 
-      atlasMaterial = new THREE.MeshBasicMaterial({ map: albedoTex });
+      // Match exact sunlit physical radiance of MeshStandardMaterial (sunLight 8.2 / PI ≈ 2.61, tint 0xfffdf8)
+      // so Atlas mode renders the entire Moon (including the dark hemisphere) at authentic sunlit brightness!
+      atlasMaterial = new THREE.MeshBasicMaterial({
+        map: albedoTex,
+        color: new THREE.Color(2.55, 2.51, 2.42),
+      });
 
       moon = new THREE.Mesh(geometry, atlasMode ? atlasMaterial : shadedMaterial);
       moon.rotation.y = -Math.PI / 2;

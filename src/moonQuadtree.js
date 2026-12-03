@@ -118,7 +118,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     });
 
     const atlasMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+      color: new THREE.Color(2.55, 2.51, 2.42),
       transparent: true,
       opacity: 0,
       depthWrite: false,

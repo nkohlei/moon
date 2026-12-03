@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 const SUN_DISTANCE = 18500;
-const SUN_CORE_RADIUS = 135;
+const SUN_CORE_RADIUS = 140;
 
 // Real-time astronomical Sun–Moon phase & subsolar selenographic coordinates from live UTC clock
 export function computeRealLunarPhase(date = new Date()) {
@@ -40,93 +40,27 @@ export function computeRealLunarPhase(date = new Date()) {
   };
 }
 
-// Photorealistic ISS / Space-Camera Solar Starburst Texture (1024x1024)
-// Blazing pure-white solar core + crisp, long radial optical diffraction rays (matching real orbital Sun photos)
-function createISSSolarStarburstTexture() {
-  const size = 1024;
+// Pure physical solar photosphere + smooth inner corona (zero baked rigid spikes —
+// all view-angle diffraction, perspective edge-bending, chromatic dispersion, and
+// off-frame veiling glare are physically simulated in the camera optics engine in lensFlare.js!)
+function createPhotosphereGlowTexture() {
+  const size = 512;
   const mid = size / 2;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d');
 
-  // 1. Intense pure-white optical bloom core with smooth cool-white space halo
-  const coreGrad = ctx.createRadialGradient(mid, mid, 0, mid, mid, mid * 0.96);
-  coreGrad.addColorStop(0.000, 'rgba(255, 255, 255, 1.00)');
-  coreGrad.addColorStop(0.065, 'rgba(255, 255, 255, 0.98)');
-  coreGrad.addColorStop(0.110, 'rgba(248, 252, 255, 0.80)');
-  coreGrad.addColorStop(0.180, 'rgba(225, 240, 255, 0.42)');
-  coreGrad.addColorStop(0.300, 'rgba(195, 222, 252, 0.16)');
-  coreGrad.addColorStop(0.480, 'rgba(165, 200, 245, 0.055)');
-  coreGrad.addColorStop(0.740, 'rgba(140, 180, 235, 0.012)');
-  coreGrad.addColorStop(1.000, 'rgba(0, 0, 0, 0.00)');
-  ctx.fillStyle = coreGrad;
+  const g = ctx.createRadialGradient(mid, mid, 0, mid, mid, mid);
+  g.addColorStop(0.00, 'rgba(255, 255, 255, 1.00)');
+  g.addColorStop(0.14, 'rgba(255, 255, 255, 0.96)');
+  g.addColorStop(0.24, 'rgba(248, 252, 255, 0.68)');
+  g.addColorStop(0.42, 'rgba(222, 238, 255, 0.24)');
+  g.addColorStop(0.68, 'rgba(185, 215, 252, 0.055)');
+  g.addColorStop(1.00, 'rgba(0, 0, 0, 0.00)');
+
+  ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
-
-  // 2. Long, crisp primary camera-aperture diffraction beams (16 main rays reaching far out!)
-  ctx.save();
-  ctx.translate(mid, mid);
-  ctx.globalCompositeOperation = 'lighter';
-
-  const primaryRays = 16;
-  for (let i = 0; i < primaryRays; i++) {
-    const angle = (i / primaryRays) * Math.PI * 2 + 0.12;
-    const isMajor = i % 2 === 0;
-    const len = isMajor ? mid * 0.95 : mid * 0.72;
-    const baseW = isMajor ? 11 : 6.5;
-    const alpha = isMajor ? 0.52 : 0.34;
-
-    ctx.save();
-    ctx.rotate(angle);
-    const rg = ctx.createLinearGradient(0, 0, len, 0);
-    rg.addColorStop(0.00, `rgba(255, 255, 255, ${alpha})`);
-    rg.addColorStop(0.18, `rgba(242, 249, 255, ${alpha * 0.72})`);
-    rg.addColorStop(0.55, `rgba(205, 228, 255, ${alpha * 0.24})`);
-    rg.addColorStop(1.00, 'rgba(180, 210, 255, 0.0)');
-
-    ctx.fillStyle = rg;
-    ctx.beginPath();
-    ctx.moveTo(0, -baseW * 0.5);
-    ctx.lineTo(len, 0);
-    ctx.lineTo(0, baseW * 0.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // 3. Fine secondary high-frequency radial needles for authentic camera-lens texture
-  const fineRays = 96;
-  for (let i = 0; i < fineRays; i++) {
-    const angle = (i / fineRays) * Math.PI * 2 + Math.sin(i * 11.3) * 0.025;
-    const len = mid * (0.26 + ((i * 29) % 45) / 100);
-    const alpha = 0.14 + ((i * 17) % 10) * 0.022;
-
-    ctx.save();
-    ctx.rotate(angle);
-    const fg = ctx.createLinearGradient(0, 0, len, 0);
-    fg.addColorStop(0.0, `rgba(255, 255, 255, ${alpha})`);
-    fg.addColorStop(0.4, `rgba(225, 240, 255, ${alpha * 0.42})`);
-    fg.addColorStop(1.0, 'rgba(200, 225, 255, 0)');
-    ctx.strokeStyle = fg;
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(len, 0);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // 4. Searing pure-white overexposed circular photosphere center
-  const centerDisc = ctx.createRadialGradient(0, 0, 0, 0, 0, 62);
-  centerDisc.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-  centerDisc.addColorStop(0.55, 'rgba(255, 255, 255, 0.96)');
-  centerDisc.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-  ctx.fillStyle = centerDisc;
-  ctx.beginPath();
-  ctx.arc(0, 0, 62, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.restore();
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -147,24 +81,24 @@ export function createSunSystem(scene) {
     SUN_DISTANCE * Math.sin(phi) * Math.sin(theta)
   );
 
-  // 1. Pure blinding solar core sphere
+  // 1. Blinding pure-white solar photosphere sphere (depth-tested against Moon limb for true eclipses)
   const coreMesh = new THREE.Mesh(
     new THREE.SphereGeometry(SUN_CORE_RADIUS, 32, 32),
-    new THREE.MeshBasicMaterial({ color: 0xffffff })
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(4.5, 4.5, 4.5) })
   );
   sunGroup.add(coreMesh);
 
-  // 2. ISS-style blazing radial diffraction starburst sprite
-  const starburstSprite = new THREE.Sprite(
+  // 2. Compact physical inner photosphere aura (clipped cleanly by 3D Moon depth buffer)
+  const innerCorona = new THREE.Sprite(
     new THREE.SpriteMaterial({
-      map: createISSSolarStarburstTexture(),
+      map: createPhotosphereGlowTexture(),
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     })
   );
-  starburstSprite.scale.set(9200, 9200, 1);
-  sunGroup.add(starburstSprite);
+  innerCorona.scale.set(1450, 1450, 1);
+  sunGroup.add(innerCorona);
 
   sunGroup.position.copy(sunPosition);
   scene.add(sunGroup);
