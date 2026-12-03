@@ -2,7 +2,8 @@
 <html lang="tr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#000000">
     <title>SELENO · LROC — Ay Yüzey Telemetri &amp; Uydu Harita İstasyonu</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -67,8 +68,15 @@
         <!-- Minimal Restore Trigger -->
         <button id="hud-restore-btn" class="hud-restore-btn" data-i18n="showUi">Arayüzü Aç</button>
 
-        <!-- LEFT TECHNICAL MISSION INDEX CONSOLE -->
+        <!-- LEFT TECHNICAL MISSION INDEX CONSOLE (Bottom Sheet on Mobile) -->
         <aside id="catalog-drawer" class="catalog-drawer open">
+            <div class="sheet-mobile-bar">
+                <div class="sheet-handle"></div>
+                <div class="sheet-bar-row">
+                    <span class="sheet-bar-title" data-i18n="catalogBtn">Görev İndeksi</span>
+                    <button id="close-catalog" class="close-btn" aria-label="Close">×</button>
+                </div>
+            </div>
             <!-- Aggregate Lunar Exploration Telemetry Strip -->
             <div class="archive-stats">
                 <div class="stat-box">
@@ -113,8 +121,9 @@
             </div>
         </aside>
 
-        <!-- RIGHT ENGINEERING TELEMETRY & LROC SATELLITE DOSSIER -->
+        <!-- RIGHT ENGINEERING TELEMETRY & LROC SATELLITE DOSSIER (Bottom Sheet on Mobile) -->
         <aside id="info-panel" class="dossier-drawer">
+            <div class="sheet-handle mobile-only-handle"></div>
             <div class="dossier-head">
                 <div class="dossier-title-group">
                     <div class="dossier-eyebrow mono" id="info-vehicle-top">LM-5 EAGLE</div>
@@ -204,6 +213,23 @@
                 </div>
             </div>
         </aside>
+
+        <!-- MOBILE FLOATING ZOOM + COMPACT MISSION PILL -->
+        <div class="mobile-zoom-stack" aria-label="Zoom Controls">
+            <button id="mobile-zoom-in" class="m-zoom-btn" aria-label="Zoom in">+</button>
+            <button id="mobile-zoom-out" class="m-zoom-btn" aria-label="Zoom out">−</button>
+        </div>
+
+        <div id="mobile-site-pill" class="mobile-site-pill">
+            <div class="msp-info">
+                <strong id="msp-name">Apollo 11</strong>
+                <span id="msp-region" class="mono">Mare Tranquillitatis</span>
+            </div>
+            <div class="msp-actions">
+                <button id="msp-open" class="tool-btn active" data-i18n="detailsBtn">Detaylar</button>
+                <button id="msp-close" class="close-btn" aria-label="Close">×</button>
+            </div>
+        </div>
 
         <!-- BOTTOM COMPACT FLIGHT TELEMETRY STATUS RAIL -->
         <footer id="status-rail" class="status-rail">

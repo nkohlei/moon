@@ -43,6 +43,26 @@ const lbState = { scale: 1, x: 0, y: 0, dragging: false, startX: 0, startY: 0 };
 
 const t = () => translations[currentLang];
 const pickLang = (val) => (val && typeof val === 'object' ? val[currentLang] || val.en : val);
+const isMobileViewport = () => window.innerWidth <= 900;
+
+function syncMobileChrome() {
+  const mobile = isMobileViewport();
+  const catalogOpen = document.getElementById('catalog-drawer')?.classList.contains('open');
+  const dossierOpen = document.getElementById('info-panel')?.classList.contains('active');
+  const pill = document.getElementById('mobile-site-pill');
+
+  document.body.classList.toggle('sheet-open', Boolean(mobile && (catalogOpen || dossierOpen)));
+
+  const showPill = Boolean(mobile && activeSite && !dossierOpen && !catalogOpen);
+  if (pill) {
+    pill.classList.toggle('visible', showPill);
+    if (activeSite) {
+      document.getElementById('msp-name').textContent = activeSite.mission;
+      document.getElementById('msp-region').textContent = activeSite.region;
+    }
+  }
+  document.body.classList.toggle('has-mobile-pill', showPill);
+}
 
 // --- LOADING FAILSAFE ---
 const hideLoading = () => {
@@ -276,7 +296,21 @@ function selectSite(site, fly = true) {
   buildSiteGallery(site);
   populateDossier(site);
 
-  document.getElementById('info-panel').classList.add('active');
+  const mobile = isMobileViewport();
+  const catalogDrawer = document.getElementById('catalog-drawer');
+  const catalogBtn = document.getElementById('catalog-toggle');
+  const infoPanel = document.getElementById('info-panel');
+
+  if (mobile) {
+    // On mobile, collapse catalog and keep the full Moon unobstructed during flight;
+    // the compact bottom mission pill gives 1-tap access to the full dossier.
+    catalogDrawer.classList.remove('open');
+    catalogBtn.classList.remove('active');
+    infoPanel.classList.remove('active');
+  } else {
+    infoPanel.classList.add('active');
+  }
+
   document.querySelectorAll('.catalog-row').forEach((el) => {
     el.classList.toggle('active', el.dataset.siteId === site.id);
   });
@@ -284,6 +318,7 @@ function selectSite(site, fly = true) {
     e.labelDiv.classList.toggle('active', e.site.id === site.id);
   });
   updateFlightStatusText();
+  syncMobileChrome();
 
   if (fly) {
     flyToSite(site, 'orbital');
@@ -296,6 +331,7 @@ function deselectSite() {
   document.querySelectorAll('.catalog-row').forEach((el) => el.classList.remove('active'));
   siteEntries.forEach((e) => e.labelDiv.classList.remove('active'));
   updateFlightStatusText();
+  syncMobileChrome();
   camController.releaseTargetToCenter();
 }
 
@@ -432,8 +468,10 @@ function renderCatalog() {
     `;
     row.addEventListener('click', () => {
       toggleOrSelectSite(site);
-      if (window.innerWidth <= 768) {
+      if (isMobileViewport()) {
         document.getElementById('catalog-drawer').classList.remove('open');
+        document.getElementById('catalog-toggle').classList.remove('active');
+        syncMobileChrome();
       }
     });
     list.appendChild(row);
@@ -503,6 +541,11 @@ function setupLightbox() {
   });
 
   const stage = document.getElementById('lb-stage');
+  let lbPinching = false;
+  let lbPinchStartDist = 0;
+  let lbPinchStartScale = 1;
+  let lbLastTap = 0;
+
   stage.addEventListener(
     'wheel',
     (e) => {
@@ -515,13 +558,93 @@ function setupLightbox() {
     { passive: false }
   );
 
+  // Native 2-finger pinch-zoom + double-tap toggle on mobile touchscreens
+  stage.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        lbPinching = true;
+        lbState.dragging = false;
+        lbPinchStartDist = Math.max(
+          10,
+          Math.hypot(
+            e.touches[1].clientX - e.touches[0].clientX,
+            e.touches[1].clientY - e.touches[0].clientY
+          )
+        );
+        lbPinchStartScale = lbState.scale;
+      }
+    },
+    { passive: false }
+  );
+
+  stage.addEventListener(
+    'touchmove',
+    (e) => {
+      if (e.touches.length === 2 && lbPinching) {
+        e.preventDefault();
+        const dist = Math.max(
+          10,
+          Math.hypot(
+            e.touches[1].clientX - e.touches[0].clientX,
+            e.touches[1].clientY - e.touches[0].clientY
+          )
+        );
+        lbState.scale = THREE.MathUtils.clamp(lbPinchStartScale * (dist / lbPinchStartDist), 1, 5);
+        if (lbState.scale <= 1.02) {
+          lbState.scale = 1;
+          lbState.x = 0;
+          lbState.y = 0;
+        }
+        applyLightboxTransform();
+      }
+    },
+    { passive: false }
+  );
+
+  stage.addEventListener(
+    'touchend',
+    (e) => {
+      if (lbPinching && e.touches.length < 2) {
+        lbPinching = false;
+        lbLastTap = 0;
+        return;
+      }
+      if (e.touches.length === 0 && !lbState.moved && e.changedTouches.length === 1) {
+        const now = performance.now();
+        if (now - lbLastTap < 300) {
+          lbLastTap = 0;
+          if (lbState.scale > 1.2) {
+            lbState.scale = 1;
+            lbState.x = 0;
+            lbState.y = 0;
+          } else {
+            lbState.scale = 2.5;
+          }
+          applyLightboxTransform();
+        } else {
+          lbLastTap = now;
+        }
+      }
+    },
+    { passive: true }
+  );
+
   stage.addEventListener('pointerdown', (e) => {
+    if (lbPinching) return;
     lbState.dragging = true;
+    lbState.moved = false;
+    lbState.downX = e.clientX;
+    lbState.downY = e.clientY;
     lbState.startX = e.clientX - lbState.x;
     lbState.startY = e.clientY - lbState.y;
   });
   window.addEventListener('pointermove', (e) => {
-    if (!lbState.dragging) return;
+    if (!lbState.dragging || lbPinching) return;
+    if (Math.hypot(e.clientX - lbState.downX, e.clientY - lbState.downY) > 6) {
+      lbState.moved = true;
+    }
     lbState.x = e.clientX - lbState.startX;
     lbState.y = e.clientY - lbState.startY;
     applyLightboxTransform();
@@ -529,6 +652,36 @@ function setupLightbox() {
   window.addEventListener('pointerup', () => {
     lbState.dragging = false;
   });
+  window.addEventListener('pointercancel', () => {
+    lbState.dragging = false;
+    lbPinching = false;
+  });
+}
+
+// Swipe-down helper for mobile bottom sheet handles/headers
+function attachSheetSwipeDown(handleEl, onDismiss) {
+  if (!handleEl) return;
+  let startY = 0;
+  let tracking = false;
+  handleEl.addEventListener(
+    'touchstart',
+    (e) => {
+      if (!isMobileViewport() || e.touches.length !== 1) return;
+      tracking = true;
+      startY = e.touches[0].clientY;
+    },
+    { passive: true }
+  );
+  handleEl.addEventListener(
+    'touchend',
+    (e) => {
+      if (!tracking || e.changedTouches.length !== 1) return;
+      tracking = false;
+      const dy = e.changedTouches[0].clientY - startY;
+      if (dy > 48) onDismiss();
+    },
+    { passive: true }
+  );
 }
 
 // --- UI EVENTS ---
@@ -537,9 +690,58 @@ function setupUI() {
 
   const catalogBtn = document.getElementById('catalog-toggle');
   const catalogDrawer = document.getElementById('catalog-drawer');
+  const infoPanel = document.getElementById('info-panel');
+
+  // Start with mission index closed on mobile so the Moon is immediately visible & touchable
+  if (isMobileViewport()) {
+    catalogDrawer.classList.remove('open');
+    catalogBtn.classList.remove('active');
+  }
+
+  const closeCatalog = () => {
+    catalogDrawer.classList.remove('open');
+    catalogBtn.classList.remove('active');
+    syncMobileChrome();
+  };
+
   catalogBtn.addEventListener('click', () => {
     const isOpen = catalogDrawer.classList.toggle('open');
     catalogBtn.classList.toggle('active', isOpen);
+    if (isOpen && isMobileViewport()) {
+      infoPanel.classList.remove('active');
+    }
+    syncMobileChrome();
+  });
+
+  document.getElementById('close-catalog')?.addEventListener('click', closeCatalog);
+
+  // Mobile floating zoom + compact site pill controls
+  document.getElementById('mobile-zoom-in')?.addEventListener('click', () => {
+    camController.zoomStep(0.68);
+  });
+  document.getElementById('mobile-zoom-out')?.addEventListener('click', () => {
+    camController.zoomStep(1.45);
+  });
+
+  const openMobileDossier = () => {
+    if (!activeSite) return;
+    catalogDrawer.classList.remove('open');
+    catalogBtn.classList.remove('active');
+    infoPanel.classList.add('active');
+    syncMobileChrome();
+  };
+  document.getElementById('msp-open')?.addEventListener('click', openMobileDossier);
+  document.querySelector('#mobile-site-pill .msp-info')?.addEventListener('click', openMobileDossier);
+  document.getElementById('msp-close')?.addEventListener('click', deselectSite);
+
+  attachSheetSwipeDown(document.querySelector('.sheet-mobile-bar'), closeCatalog);
+  attachSheetSwipeDown(document.querySelector('#info-panel .dossier-head'), () => {
+    infoPanel.classList.remove('active');
+    syncMobileChrome();
+  });
+  attachSheetSwipeDown(document.querySelector('.mobile-only-handle'), () => {
+    infoPanel.classList.remove('active');
+    syncMobileChrome();
   });
 
   document.getElementById('site-search').addEventListener('input', (e) => {
@@ -589,13 +791,27 @@ function setupUI() {
     document.querySelectorAll('.catalog-row').forEach((el) => el.classList.remove('active'));
     siteEntries.forEach((e) => e.labelDiv.classList.remove('active'));
     updateFlightStatusText();
+    syncMobileChrome();
     camController.resetToGlobalOrbit();
   });
 
-  document.getElementById('close-info').addEventListener('click', deselectSite);
+  document.getElementById('close-info').addEventListener('click', () => {
+    if (isMobileViewport() && activeSite) {
+      // On mobile, collapse dossier back to the compact pill so the user can keep inspecting the site
+      infoPanel.classList.remove('active');
+      syncMobileChrome();
+    } else {
+      deselectSite();
+    }
+  });
   document.getElementById('release-focus-btn').addEventListener('click', deselectSite);
   document.getElementById('closeup-btn').addEventListener('click', () => {
-    if (activeSite) flyToSite(activeSite, 'closeup');
+    if (!activeSite) return;
+    if (isMobileViewport()) {
+      infoPanel.classList.remove('active');
+      syncMobileChrome();
+    }
+    flyToSite(activeSite, 'closeup');
   });
 
   window.addEventListener('keydown', (e) => {
@@ -630,19 +846,41 @@ function toggleMarkers() {
   document.body.classList.toggle('labels-hidden', !markersVisible);
 }
 
-// --- CANVAS POINTER HANDLING (100% NATIVE DRAG/ZOOM OVER LABELS + CLEAN CLICK HIT-TEST) ---
+// --- CANVAS POINTER HANDLING (100% NATIVE DRAG/ZOOM OVER LABELS + THUMB-FRIENDLY TAP HIT-TEST) ---
 let downPos = { x: 0, y: 0 };
+const activePointerIds = new Set();
+let hadMultiTouch = false;
 
 function onPointerDown(e) {
-  downPos = { x: e.clientX, y: e.clientY };
+  activePointerIds.add(e.pointerId);
+  if (activePointerIds.size > 1) {
+    hadMultiTouch = true;
+  } else {
+    hadMultiTouch = false;
+    downPos = { x: e.clientX, y: e.clientY };
+  }
+}
+
+function onPointerCancel(e) {
+  activePointerIds.delete(e.pointerId);
+  if (activePointerIds.size === 0) hadMultiTouch = false;
 }
 
 function onPointerUp(e) {
-  if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 5) return;
+  activePointerIds.delete(e.pointerId);
+  const wasMulti = hadMultiTouch;
+  if (activePointerIds.size === 0) hadMultiTouch = false;
+  if (wasMulti) return;
+
+  const maxMove = e.pointerType === 'touch' ? 14 : 5;
+  if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > maxMove) return;
   if (e.target !== renderer.domElement) return;
   if (!markersVisible || !hudVisible) return;
 
-  const pad = 4;
+  const pad = e.pointerType === 'touch' ? 18 : 5;
+  let bestEntry = null;
+  let bestDist = Infinity;
+
   for (let i = 0; i < siteEntries.length; i++) {
     const entry = siteEntries[i];
     if (entry.labelDiv.style.display === 'none') continue;
@@ -653,14 +891,23 @@ function onPointerUp(e) {
       e.clientY >= rect.top - pad &&
       e.clientY <= rect.bottom + pad
     ) {
-      toggleOrSelectSite(entry.site);
-      return;
+      const cx = (rect.left + rect.right) * 0.5;
+      const cy = (rect.top + rect.bottom) * 0.5;
+      const d = Math.hypot(e.clientX - cx, e.clientY - cy);
+      if (d < bestDist) {
+        bestDist = d;
+        bestEntry = entry;
+      }
     }
+  }
+
+  if (bestEntry) {
+    toggleOrSelectSite(bestEntry.site);
   }
 }
 
 function onMouseMove(e) {
-  if (!moon) return;
+  if (!moon || isMobileViewport()) return;
   _mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
   _mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
 
@@ -708,6 +955,7 @@ function onWindowResize() {
   renderer.setSize(window.innerWidth, window.innerHeight);
   labelRenderer.setSize(window.innerWidth, window.innerHeight);
   lensFlare.resize();
+  syncMobileChrome();
 }
 
 // --- MAIN LOOP ---
@@ -736,8 +984,9 @@ function init() {
   try {
     scene = new THREE.Scene();
 
+    const isPortraitMobile = window.innerWidth < 640 && window.innerHeight > window.innerWidth;
     camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.0002, 42000);
-    camera.position.set(1.8, 0.9, 14.5);
+    camera.position.set(1.8, 0.9, isPortraitMobile ? 18.2 : 14.5);
 
     renderer = new THREE.WebGLRenderer({
       canvas: document.getElementById('lunar-canvas'),
@@ -776,9 +1025,12 @@ function init() {
     loadMoon();
 
     window.addEventListener('resize', onWindowResize);
+    window.addEventListener('orientationchange', () => setTimeout(onWindowResize, 150));
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    syncMobileChrome();
 
     animate();
   } catch (err) {
