@@ -181,28 +181,30 @@ export function createSpaceEnvironment(scene, initialEphemeris = null) {
   function setStarExposure(evDelta = 0, sunGlare = 0, isPhotoMode = false) {
     smoothedSunGlare += (THREE.MathUtils.clamp(sunGlare, 0, 1) - smoothedSunGlare) * 0.14;
 
-    // Real solar glare suppresses stars by ~2.6 stops in auto-eye/normal mode and ~1.6 stops in manual photo mode
-    const glareStops = smoothedSunGlare * (isPhotoMode ? 1.5 : 2.65);
+    // Real solar glare suppresses stars strongly in normal view and realistically in manual photo mode
+    const glareStops = smoothedSunGlare * (isPhotoMode ? 1.65 : 2.85);
     const effEV = evDelta - glareStops;
 
-    // Magnitude-tiered visibility curves (faintest stars disappear first, brightest survive longest)
-    const faintVis = THREE.MathUtils.clamp(Math.pow(2, (effEV - 0.15) * 0.72), 0, 1.0);
-    const medVis = THREE.MathUtils.clamp(Math.pow(2, (effEV + 0.45) * 0.65), 0, 1.0);
-    const brightVis = THREE.MathUtils.clamp(Math.pow(2, (effEV + 1.25) * 0.58), 0, 1.0);
+    // Calibrated reference density & brightness:
+    // - At -2.0 EV (1/1000 s · ISO 100 Apollo daylight): nearly zero stars (authentic pitch-black sky)
+    // - At  0.0 EV (nominal): restrained, natural space starfield
+    // - At +3..+12 EV (long exposure / high ISO): rich deep-space starfield & galactic band
+    const faintVis = THREE.MathUtils.clamp(Math.pow(2, (effEV - 1.35) * 0.88), 0, 0.92);
+    const medVis = THREE.MathUtils.clamp(Math.pow(2, (effEV - 0.55) * 0.80), 0, 0.96);
+    const brightVis = THREE.MathUtils.clamp(Math.pow(2, (effEV + 0.30) * 0.74), 0, 1.0);
 
-    // Subtle size boost only during long-exposure astrophotography (evDelta > 1)
-    const longExpBoost = THREE.MathUtils.clamp((effEV - 0.8) / 4.5, 0, 1);
+    const longExpBoost = THREE.MathUtils.clamp((effEV - 1.0) / 4.8, 0, 1);
 
-    faintStars.material.opacity = faintVis * (0.95 + longExpBoost * 0.05);
-    faintStars.material.size = 1.4 + longExpBoost * 0.45;
+    faintStars.material.opacity = faintVis * 0.88;
+    faintStars.material.size = 1.35 + longExpBoost * 0.45;
     faintStars.visible = faintStars.material.opacity > 0.015;
 
-    mediumStars.material.opacity = medVis;
-    mediumStars.material.size = 2.2 + longExpBoost * 0.6;
+    mediumStars.material.opacity = medVis * 0.90;
+    mediumStars.material.size = 2.1 + longExpBoost * 0.6;
     mediumStars.visible = mediumStars.material.opacity > 0.015;
 
-    brightStars.material.opacity = brightVis;
-    brightStars.material.size = 3.3 + longExpBoost * 0.85;
+    brightStars.material.opacity = brightVis * 0.95;
+    brightStars.material.size = 3.2 + longExpBoost * 0.85;
     brightStars.visible = brightStars.material.opacity > 0.015;
   }
 

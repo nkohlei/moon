@@ -61,7 +61,7 @@
 
             <div class="bar-right">
                 <button id="markers-toggle" class="tool-btn active" data-i18n="labelsBtn">Etiketler</button>
-                <button id="ultramap-toggle" class="tool-btn active" data-i18n="ultraMapBtn">Ultra Harita</button>
+                <button id="ultramap-toggle" class="tool-btn" data-i18n="ultraMapBtn">Ultra Harita</button>
                 <button id="atlas-toggle" class="tool-btn" data-i18n="atlasBtn">Atlas</button>
                 <button id="photo-toggle" class="tool-btn" data-i18n="photoBtn">Fotoğraf</button>
                 <button id="time-toggle" class="tool-btn active" data-i18n="timeBtn">Zaman</button>
@@ -294,8 +294,34 @@
                     <button class="photo-preset-btn mono" data-preset="nominal" data-i18n="presetNominal">Nominal</button>
                     <button class="photo-preset-btn mono" data-preset="astro" data-i18n="presetAstro">Uzun Pozlama</button>
                 </div>
+
+                <div class="pp-capture-row">
+                    <button id="photo-crop-btn" class="btn-solid" data-i18n="captureArea4k">Alan Seç &amp; 4K Çek</button>
+                    <button id="photo-full-btn" class="btn-outline" data-i18n="captureFull4k">Tam 4K</button>
+                </div>
             </div>
         </aside>
+
+        <!-- INTERACTIVE 4K AREA-SELECTION VIEWFINDER OVERLAY -->
+        <div id="photo-crop-overlay" class="photo-crop-overlay" aria-hidden="true">
+            <div class="crop-hint mono" data-i18n="cropHint">4K fotoğraf çekmek için alanı sürükleyip seçin · ESC: İptal</div>
+            <div id="crop-box" class="crop-box">
+                <span class="crop-corner tl"></span>
+                <span class="crop-corner tr"></span>
+                <span class="crop-corner bl"></span>
+                <span class="crop-corner br"></span>
+                <div class="crop-grid-h"></div>
+                <div class="crop-grid-v"></div>
+                <div id="crop-dims" class="crop-dims mono">4K UHD · 3840 × 2160</div>
+            </div>
+            <div id="crop-actions" class="crop-actions">
+                <button id="crop-shoot-btn" class="btn-solid" data-i18n="cropDownload4k">4K Ultra HD İndir</button>
+                <button id="crop-reset-btn" class="btn-outline" data-i18n="cropRedraw">Yeniden Seç</button>
+                <button id="crop-cancel-btn" class="btn-outline" data-i18n="cropCancel">İptal</button>
+            </div>
+        </div>
+        <div id="shutter-flash" class="shutter-flash"></div>
+        <div id="capture-toast" class="capture-toast mono"></div>
 
         <!-- MONOCHROME PRECISION TIME CONTROL CONSOLE & VERTICAL-TICK SPEED RULER -->
         <section id="time-console" class="time-console open" aria-label="Time Control">

@@ -40,12 +40,26 @@ const BASE_EXPOSURE = 1.18;
 const NOMINAL_SHUTTER_IDX = 4; // 1/250 s
 const NOMINAL_ISO_IDX = 1;     // ISO 100
 
-export function createPhotoExposureController({ renderer, lensFlare, spaceEnv, getLang }) {
+export function createPhotoExposureController({
+  scene,
+  camera,
+  renderer,
+  lensFlare,
+  spaceEnv,
+  getSunWorldPos,
+  getLang,
+}) {
   let photoMode = false;
   let shutterIdx = NOMINAL_SHUTTER_IDX;
   let isoIdx = NOMINAL_ISO_IDX;
   let lensReflections = true;
   let evDelta = 0;
+
+  // Crop viewfinder state
+  let cropActive = false;
+  let cropDragging = false;
+  let cropStart = { x: 0, y: 0 };
+  let cropRect = null; // { rx, ry, rw, rh }
 
   const panelEl = document.getElementById('photo-panel');
   const toggleBtn = document.getElementById('photo-toggle');
@@ -59,6 +73,19 @@ export function createPhotoExposureController({ renderer, lensFlare, spaceEnv, g
   const sunMeterEl = document.getElementById('meter-sun');
   const surfMeterEl = document.getElementById('meter-surface');
   const reflBtn = document.getElementById('lens-refl-toggle');
+
+  const cropBtn = document.getElementById('photo-crop-btn');
+  const fullBtn = document.getElementById('photo-full-btn');
+  const cropOverlay = document.getElementById('photo-crop-overlay');
+  const cropBoxEl = document.getElementById('crop-box');
+  const cropDimsEl = document.getElementById('crop-dims');
+  const cropActionsEl = document.getElementById('crop-actions');
+  const cropShootBtn = document.getElementById('crop-shoot-btn');
+  const cropResetBtn = document.getElementById('crop-reset-btn');
+  const cropCancelBtn = document.getElementById('crop-cancel-btn');
+  const flashEl = document.getElementById('shutter-flash');
+  const toastEl = document.getElementById('capture-toast');
+  const _sunPosScratch = new THREE.Vector3();
 
   function computeEV() {
     const s = SHUTTER_STOPS[shutterIdx].sec;
@@ -113,9 +140,9 @@ export function createPhotoExposureController({ renderer, lensFlare, spaceEnv, g
         : (lang === 'tr' ? 'KAPALI' : 'OFF');
     }
 
-    // Live physical response meters
+    // Live physical response meters (matched to calibrated sparser star reference curve!)
     const glare = lensFlare.getSunGlare();
-    const starEff = THREE.MathUtils.clamp(((curEV - glare * 1.5) + 2.8) / 7.2, 0, 1);
+    const starEff = THREE.MathUtils.clamp(((curEV - glare * 1.65) + 1.85) / 6.8, 0, 1);
     const sunEff = THREE.MathUtils.clamp((curEV + 3.5) / 8.5, 0.12, 1);
     const surfEff = THREE.MathUtils.clamp((curEV + 3.2) / 7.5, 0.08, 1);
 
@@ -126,9 +153,250 @@ export function createPhotoExposureController({ renderer, lensFlare, spaceEnv, g
 
   function setPhotoMode(active) {
     photoMode = Boolean(active);
+    if (!photoMode && cropActive) exitCropMode();
     document.body.classList.toggle('photo-mode-open', photoMode);
     applyOptics();
   }
+
+  // =========================================================================
+  // TRUE NATIVE 4K ULTRA HD (3840px) AREA-SELECTION & FULL-FRAME CAPTURE
+  // Uses Three.js camera.setViewOffset so even a small selected crop renders
+  // natively at full 3840px 4K resolution with zero upscaling blur!
+  // =========================================================================
+  function compute4KDims(rw, rh) {
+    const maxLong = Math.min(3840, renderer.capabilities.maxTextureSize || 4096);
+    if (rw >= rh) {
+      return {
+        outW: maxLong,
+        outH: Math.max(64, Math.round(maxLong * (rh / Math.max(1, rw)))),
+      };
+    }
+    return {
+      outW: Math.max(64, Math.round(maxLong * (rw / Math.max(1, rh)))),
+      outH: maxLong,
+    };
+  }
+
+  let toastTimer = null;
+  function showToast(msg) {
+    if (!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.classList.add('visible');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('visible'), 3200);
+  }
+
+  function triggerShutterFlash() {
+    if (!flashEl) return;
+    flashEl.classList.add('flash');
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => flashEl.classList.remove('flash'));
+    });
+  }
+
+  function captureRegion4K(rx, ry, rw, rh) {
+    const winW = window.innerWidth;
+    const winH = window.innerHeight;
+    const safeRw = Math.max(16, Math.min(winW, rw));
+    const safeRh = Math.max(16, Math.min(winH, rh));
+    const safeRx = THREE.MathUtils.clamp(rx, 0, winW - safeRw);
+    const safeRy = THREE.MathUtils.clamp(ry, 0, winH - safeRh);
+
+    const { outW, outH } = compute4KDims(safeRw, safeRh);
+
+    const prevDpr = renderer.getPixelRatio();
+    const prevSize = new THREE.Vector2();
+    renderer.getSize(prevSize);
+
+    try {
+      // 1. Render selected frustum natively at true 4K Ultra HD resolution
+      renderer.setPixelRatio(1);
+      renderer.setSize(outW, outH, false);
+      camera.setViewOffset(winW, winH, safeRx, safeRy, safeRw, safeRh);
+      camera.updateProjectionMatrix();
+      renderer.render(scene, camera);
+
+      // 2. Composite 4K WebGL frame + vector-sharp 4K Sun / lens optics
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = outW;
+      outCanvas.height = outH;
+      const outCtx = outCanvas.getContext('2d');
+      outCtx.fillStyle = '#000000';
+      outCtx.fillRect(0, 0, outW, outH);
+      outCtx.drawImage(renderer.domElement, 0, 0, outW, outH);
+
+      if (getSunWorldPos) {
+        getSunWorldPos(_sunPosScratch);
+        lensFlare.renderToContext(outCtx, outW, outH, camera, _sunPosScratch, {
+          fullW: winW,
+          fullH: winH,
+          rx: safeRx,
+          ry: safeRy,
+          rw: safeRw,
+          rh: safeRh,
+        });
+      }
+
+      // 3. Restore live camera & WebGL viewport immediately
+      camera.clearViewOffset();
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(prevDpr);
+      renderer.setSize(prevSize.x, prevSize.y, false);
+      renderer.render(scene, camera);
+
+      // 4. Download lossless 4K PNG
+      triggerShutterFlash();
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      const filename = `SELENO_4K_${stamp}.png`;
+
+      outCanvas.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      }, 'image/png');
+
+      const lang = getLang();
+      showToast(
+        lang === 'tr'
+          ? `4K Ultra HD kaydedildi · ${outW} × ${outH} px`
+          : `4K Ultra HD saved · ${outW} × ${outH} px`
+      );
+    } catch (err) {
+      console.error('4K capture error:', err);
+      camera.clearViewOffset();
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(prevDpr);
+      renderer.setSize(prevSize.x, prevSize.y, false);
+    }
+  }
+
+  function updateCropBoxVisual() {
+    if (!cropBoxEl || !cropRect) return;
+    const { rx, ry, rw, rh } = cropRect;
+    cropBoxEl.style.left = `${rx}px`;
+    cropBoxEl.style.top = `${ry}px`;
+    cropBoxEl.style.width = `${rw}px`;
+    cropBoxEl.style.height = `${rh}px`;
+    cropBoxEl.classList.add('visible');
+    cropOverlay?.classList.add('has-box');
+
+    const { outW, outH } = compute4KDims(rw, rh);
+    if (cropDimsEl) {
+      cropDimsEl.textContent = `4K UHD · ${outW} × ${outH} px`;
+      cropDimsEl.style.top = ry < 32 ? '6px' : '-24px';
+    }
+  }
+
+  function positionCropActions() {
+    if (!cropActionsEl || !cropRect) return;
+    const { rx, ry, rw, rh } = cropRect;
+    cropActionsEl.classList.add('visible');
+    const actW = cropActionsEl.offsetWidth || 280;
+    const left = THREE.MathUtils.clamp(rx + (rw - actW) * 0.5, 10, window.innerWidth - actW - 10);
+    const below = ry + rh + 10;
+    const top = below + 46 < window.innerHeight ? below : Math.max(58, ry - 48);
+    cropActionsEl.style.left = `${left}px`;
+    cropActionsEl.style.top = `${top}px`;
+  }
+
+  function resetCropBox() {
+    cropRect = null;
+    cropDragging = false;
+    cropBoxEl?.classList.remove('visible');
+    cropActionsEl?.classList.remove('visible');
+    cropOverlay?.classList.remove('has-box');
+  }
+
+  function enterCropMode() {
+    cropActive = true;
+    resetCropBox();
+    cropOverlay?.classList.add('active');
+    cropOverlay?.setAttribute('aria-hidden', 'false');
+  }
+
+  function exitCropMode() {
+    cropActive = false;
+    resetCropBox();
+    cropOverlay?.classList.remove('active');
+    cropOverlay?.setAttribute('aria-hidden', 'true');
+  }
+
+  cropBtn?.addEventListener('click', enterCropMode);
+  fullBtn?.addEventListener('click', () => {
+    captureRegion4K(0, 0, window.innerWidth, window.innerHeight);
+  });
+
+  cropShootBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!cropRect) return;
+    const r = { ...cropRect };
+    exitCropMode();
+    captureRegion4K(r.rx, r.ry, r.rw, r.rh);
+  });
+
+  cropResetBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    resetCropBox();
+  });
+
+  cropCancelBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    exitCropMode();
+  });
+
+  if (cropOverlay) {
+    cropOverlay.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.crop-actions')) return;
+      cropDragging = true;
+      cropActionsEl?.classList.remove('visible');
+      cropStart = { x: e.clientX, y: e.clientY };
+      cropRect = { rx: e.clientX, ry: e.clientY, rw: 2, rh: 2 };
+      cropOverlay.setPointerCapture(e.pointerId);
+      updateCropBoxVisual();
+    });
+
+    cropOverlay.addEventListener('pointermove', (e) => {
+      if (!cropDragging) return;
+      const x0 = Math.min(cropStart.x, e.clientX);
+      const y0 = Math.min(cropStart.y, e.clientY);
+      const x1 = Math.max(cropStart.x, e.clientX);
+      const y1 = Math.max(cropStart.y, e.clientY);
+      cropRect = {
+        rx: THREE.MathUtils.clamp(x0, 0, window.innerWidth),
+        ry: THREE.MathUtils.clamp(y0, 0, window.innerHeight),
+        rw: Math.max(4, Math.min(window.innerWidth, x1) - Math.max(0, x0)),
+        rh: Math.max(4, Math.min(window.innerHeight, y1) - Math.max(0, y0)),
+      };
+      updateCropBoxVisual();
+    });
+
+    const finishDrag = () => {
+      if (!cropDragging) return;
+      cropDragging = false;
+      if (!cropRect || cropRect.rw < 24 || cropRect.rh < 24) {
+        resetCropBox();
+        return;
+      }
+      positionCropActions();
+    };
+
+    cropOverlay.addEventListener('pointerup', finishDrag);
+    cropOverlay.addEventListener('pointercancel', finishDrag);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (cropActive && e.key === 'Escape') {
+      exitCropMode();
+    }
+  });
 
   function applyPreset(name) {
     if (name === 'nominal') {
@@ -175,7 +443,7 @@ export function createPhotoExposureController({ renderer, lensFlare, spaceEnv, g
   function update(sunGlareLevel) {
     spaceEnv.setStarExposure(photoMode ? evDelta : 0, sunGlareLevel, photoMode);
     if (photoMode && starMeterEl) {
-      const starEff = THREE.MathUtils.clamp(((evDelta - sunGlareLevel * 1.5) + 2.8) / 7.2, 0, 1);
+      const starEff = THREE.MathUtils.clamp(((evDelta - sunGlareLevel * 1.65) + 1.85) / 6.8, 0, 1);
       starMeterEl.style.width = `${Math.round(starEff * 100)}%`;
     }
   }
@@ -186,6 +454,7 @@ export function createPhotoExposureController({ renderer, lensFlare, spaceEnv, g
     update,
     setPhotoMode,
     isPhotoMode: () => photoMode,
+    isCropActive: () => cropActive,
     refreshLang: syncUI,
   };
 }

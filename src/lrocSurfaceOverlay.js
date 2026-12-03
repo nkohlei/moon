@@ -47,7 +47,7 @@ export function createUltraZoomMapSystem(moonMesh, moonRadius = 5, renderer) {
 
   const nacLayers = new Map();
   let atlasMode = false;
-  let enabled = true;
+  let enabled = false; // Default OFF — enabled when user activates Ultra Harita!
 
   function loadLayer(layer) {
     if (!layer || layer.loaded || layer.loading) return;

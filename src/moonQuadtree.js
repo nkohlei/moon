@@ -35,7 +35,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
 
   const textureLoader = new THREE.TextureLoader();
   textureLoader.setCrossOrigin('anonymous');
-  const maxAniso = renderer ? Math.min(8, renderer.capabilities.getMaxAnisotropy()) : 8;
+  const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 8;
 
   // Rotation quaternion matching moonMesh.rotation.y = -Math.PI / 2
   const moonRotQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
@@ -44,6 +44,8 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
   const tileCache = new Map();
   let activeLoads = 0;
   let atlasMode = false;
+  let ultraMode = false; // Default OFF: standard LOD; ON: 4x pixel density Ultra HD streaming everywhere!
+  let forceEval = false;
   let frameCounter = 0;
   let lastCamPos = new THREE.Vector3(999, 999, 999);
   let lastCamQuat = new THREE.Quaternion();
@@ -121,9 +123,11 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
         '#include <opaque_fragment>',
         `
         float _limbNV = clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 );
-        float _limbFW = max( fwidth( _limbNV ), 0.009 );
-        float _limbAA = smoothstep( 0.0, _limbFW * 2.1, _limbNV );
-        outgoingLight *= _limbAA;
+        float _limbFW = max( fwidth( _limbNV ), 0.008 );
+        float _limbAA = smoothstep( 0.0, _limbFW * 1.9, _limbNV );
+        float _peakLuma = max( outgoingLight.r, max( outgoingLight.g, outgoingLight.b ) );
+        float _backlitMask = 1.0 - smoothstep( 0.06, 0.30, _peakLuma );
+        outgoingLight *= mix( 1.0, _limbAA, _backlitMask );
         #include <opaque_fragment>
         `
       );
@@ -164,7 +168,8 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
   }
 
   function startLoad(rec) {
-    if (rec.loaded || rec.loading || activeLoads >= MAX_CONCURRENT_LOADS) return;
+    const maxConc = ultraMode ? 14 : MAX_CONCURRENT_LOADS;
+    if (rec.loaded || rec.loading || activeLoads >= maxConc) return;
     rec.loading = true;
     activeLoads++;
 
@@ -199,14 +204,15 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
   }
 
   function evictOldTiles() {
-    if (tileCache.size <= MAX_CACHE_TILES) return;
+    const maxCache = ultraMode ? 280 : MAX_CACHE_TILES;
+    if (tileCache.size <= maxCache) return;
     const candidates = [];
     tileCache.forEach((rec) => {
       if (!rec.wanted && !rec.loading) candidates.push(rec);
     });
     candidates.sort((a, b) => a.lastUsed - b.lastUsed);
 
-    let toRemove = tileCache.size - MAX_CACHE_TILES;
+    let toRemove = tileCache.size - maxCache;
     for (let i = 0; i < candidates.length && toRemove > 0; i++) {
       const rec = candidates[i];
       quadGroup.remove(rec.mesh);
@@ -237,7 +243,9 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     const distToTile = Math.max(0.008, camera.position.distanceTo(bounds.worldCenter) - bounds.boundRadius * 0.45);
     const screenPixels = (bounds.arcSize / distToTile) * fovFactor;
 
-    const shouldSubdivide = z < MAX_STREAM_Z && screenPixels > 230;
+    // Ultra HD mode halves the pixel threshold (forces +1 LOD level = 4x pixel density everywhere!)
+    const splitPx = ultraMode ? 115 : 230;
+    const shouldSubdivide = z < MAX_STREAM_Z && screenPixels > splitPx;
 
     if (shouldSubdivide) {
       // Evaluate 4 children first; keep parent wanted as seamless fallback if any child isn't loaded yet!
@@ -289,19 +297,26 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     });
   }
 
+  function setUltraMode(isUltra) {
+    ultraMode = Boolean(isUltra);
+    forceEval = true;
+  }
+
   function update(camera) {
     frameCounter++;
     const camDist = camera.position.length();
     const surfaceAlt = camDist - moonRadius;
 
-    // Only stream z=4..8 when zoomed close enough that 4K base (z=3) benefits from sharper tiles
-    const needStreaming = surfaceAlt < 6.8;
+    // Standard mode streams z=4..8 when zoomed in (< 6.8); Ultra HD mode streams IMMEDIATELY from global orbit (< 24.0)!
+    const needStreaming = surfaceAlt < (ultraMode ? 24.0 : 6.8);
 
     const camMoved =
+      forceEval ||
       camera.position.distanceToSquared(lastCamPos) > 1e-5 ||
       Math.abs(camera.quaternion.dot(lastCamQuat)) < 0.99999;
 
     if (camMoved || frameCounter % 10 === 0) {
+      forceEval = false;
       lastCamPos.copy(camera.position);
       lastCamQuat.copy(camera.quaternion);
 
@@ -337,7 +352,8 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     }
 
     // Drain concurrent load queue
-    while (activeLoads < MAX_CONCURRENT_LOADS && pendingQueue.length > 0) {
+    const maxConc = ultraMode ? 14 : MAX_CONCURRENT_LOADS;
+    while (activeLoads < maxConc && pendingQueue.length > 0) {
       const item = pendingQueue.shift();
       if (item && item.rec.wanted && !item.rec.loaded && !item.rec.loading) {
         startLoad(item.rec);
@@ -364,14 +380,17 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     maxVisibleZ = highestZ;
     return {
       maxZoom: maxVisibleZ,
-      resolutionLabel: RESOLUTION_LABELS[maxVisibleZ] || RESOLUTION_LABELS[3],
+      resolutionLabel: (ultraMode ? 'ULTRA · ' : '') + (RESOLUTION_LABELS[maxVisibleZ] || RESOLUTION_LABELS[3]),
       visibleCount,
       loadingCount: activeLoads,
+      ultraMode,
     };
   }
 
   return {
     update,
     setAtlasMode,
+    setUltraMode,
+    isUltraMode: () => ultraMode,
   };
 }

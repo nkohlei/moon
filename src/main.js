@@ -115,16 +115,19 @@ function loadMoon() {
         roughness: 0.96,
         metalness: 0.0,
       });
-      // Analytic screen-space derivative AA on grazing silhouette rim:
-      // prevents sub-pixel stippled pixel dots on razor-thin backlit lunar crescents!
+      // Analytic screen-space derivative AA strictly on dim grazing backlit crescents:
+      // Eliminates stippled pixel dots on razor-thin backlit crescents WITHOUT darkening
+      // the bright sunlit lunar limb (zero black border when Earth rises behind the Moon!).
       shadedMaterial.onBeforeCompile = (shader) => {
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <opaque_fragment>',
           `
           float _limbNV = clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 );
-          float _limbFW = max( fwidth( _limbNV ), 0.009 );
-          float _limbAA = smoothstep( 0.0, _limbFW * 2.1, _limbNV );
-          outgoingLight *= _limbAA;
+          float _limbFW = max( fwidth( _limbNV ), 0.008 );
+          float _limbAA = smoothstep( 0.0, _limbFW * 1.9, _limbNV );
+          float _peakLuma = max( outgoingLight.r, max( outgoingLight.g, outgoingLight.b ) );
+          float _backlitMask = 1.0 - smoothstep( 0.06, 0.30, _peakLuma );
+          outgoingLight *= mix( 1.0, _limbAA, _backlitMask );
           #include <opaque_fragment>
           `
         );
@@ -787,9 +790,9 @@ function setupUI() {
 
   const ultraBtn = document.getElementById('ultramap-toggle');
   ultraBtn.addEventListener('click', () => {
-    if (!ultraMaps) return;
-    const next = !ultraMaps.isEnabled();
-    ultraMaps.setEnabled(next);
+    const next = !(moonQuadtree && moonQuadtree.isUltraMode());
+    if (moonQuadtree) moonQuadtree.setUltraMode(next);
+    if (ultraMaps) ultraMaps.setEnabled(next);
     ultraBtn.classList.toggle('active', next);
   });
 
@@ -1115,9 +1118,12 @@ function init() {
     lensFlare = createLensFlareSystem(document.getElementById('lens-flare-canvas'), MOON_RADIUS);
     spaceEnv = createSpaceEnvironment(scene, currentEphemeris);
     photoExposure = createPhotoExposureController({
+      scene,
+      camera,
       renderer,
       lensFlare,
       spaceEnv,
+      getSunWorldPos: (t) => sunSystem.getSunWorldPosition(t),
       getLang: () => currentLang,
     });
     timeController = createTimeController({
