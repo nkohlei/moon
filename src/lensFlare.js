@@ -1,18 +1,20 @@
 import * as THREE from 'three';
 
 /**
- * Ultra-Realistic Physical Orbital Camera Optics & Off-Axis Solar Glare Engine.
- * Simulates authentic wide-angle space-camera (ISS Nikon / Zeiss) and human-eye optical physics:
+ * Photorealistic Space-Camera Optical Sun & Off-Axis Lens Glare Engine.
+ * Built with pre-rendered Gaussian-blurred photographic optical stamps (zero hard vector lines!)
+ * to reproduce authentic ISS / IMAX wide-angle camera & human-eye optical physics:
  *
- * 1. Exact Angular Solar-Disc Occultation against the Moon's horizon (including Diamond Ring limb surge).
- * 2. Perspective Wide-Angle Elongation & Optical Coma: as the Sun moves from optical center toward the
- *    frame border, its corona, bloom, and diffraction beams stretch radially and curve subtly along lens curvature.
- * 3. View-Angle Dynamic Diffraction Starburst: dense ISS-style razor-fine aperture rays & needles whose
- *    orientation, shimmer, and inward/outward asymmetry evolve organically as you rotate the camera.
- * 4. Lateral Chromatic Dispersion near frame edges (subtle warm-outer / cool-inner refractive split).
- * 5. Off-Frame Veiling Glare & Grazing Light Spill: even AFTER the Sun exits the viewport (up to ~70° off-axis),
- *    luminous directional glare, curved grazing shafts, and warm-silver rim haze persist along the exact exit edge!
- * 6. Curved Lens-Barrel Caustic Arcs (hoop rainbow reflections) & Cat's-Eye Vignetted Coated-Glass Iris Ghosts.
+ * 1. Crisp blazing pure-white photosphere core + smooth inverse-power optical halation.
+ * 2. Photographic multi-blade aperture starburst (razor-fine tapered straight needles + subtle
+ *    spectral diffraction shimmer that dynamically evolves with camera angle and limb grazing).
+ * 3. Subtle wide-angle edge optics: smooth radial coma tail, gentle lateral chromatic bloom
+ *    dispersion, and inward/outward lens-hood vignetting as the Sun approaches the frame edge.
+ * 4. Silky Off-Frame Veiling Glare: even AFTER the Sun exits the frame (up to ~65° off-axis),
+ *    a pure, luminous directional wash of sunlight continues bleeding softly from the exact
+ *    exit point on the frame edge—just like real cinema cameras and human vision.
+ * 5. Soft Gaussian-blurred coated-glass lens reflections (cat's-eye deformed near edges) and
+ *    a delicate out-of-focus curved lens-barrel spectral caustic arc (matching real ISS Sun photos).
  */
 export function createLensFlareSystem(canvasElement, moonRadius = 5) {
   const ctx = canvasElement.getContext('2d');
@@ -23,43 +25,177 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
 
   let smoothedOcc = 0;
   let smoothedLimb = 0;
-  let smoothedEdgeSpill = 0;
 
-  // Deterministic aperture ray tables (18 primary aperture diffraction rays + 72 micro-needles)
-  const PRIMARY_RAYS = [];
-  for (let i = 0; i < 18; i++) {
-    const baseAngle = (i / 18) * Math.PI * 2 + 0.08;
-    const isMajor = i % 3 === 0;
-    const isMid = i % 3 === 1;
-    PRIMARY_RAYS.push({
-      angle: baseAngle,
-      lenMul: isMajor ? 1.0 : isMid ? 0.68 : 0.46,
-      width: isMajor ? 2.4 : isMid ? 1.5 : 1.0,
-      alpha: isMajor ? 0.56 : isMid ? 0.34 : 0.22,
-      phase: i * 1.73 + 0.4,
-    });
+  // =========================================================================
+  // PRE-RENDERED PHOTOGRAPHIC OPTICAL STAMPS (Built once at startup!)
+  // Zero hard vector strokes per frame -> silky photographic realism at 60fps
+  // =========================================================================
+
+  // Stamp A: Primary Photographic Aperture Starburst (1024x1024)
+  // Razor-fine straight tapered needles (real multi-blade camera diaphragm diffraction)
+  function buildStarburstStamp(rayCount, fineCount, seedOffset) {
+    const size = 1024;
+    const mid = size / 2;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const g = c.getContext('2d');
+
+    g.save();
+    g.translate(mid, mid);
+    g.globalCompositeOperation = 'lighter';
+
+    // Ultra-smooth velvety radial base glow (inverse-power optical scatter)
+    const baseG = g.createRadialGradient(0, 0, 0, 0, 0, mid * 0.92);
+    baseG.addColorStop(0.000, 'rgba(255, 255, 255, 0.92)');
+    baseG.addColorStop(0.055, 'rgba(252, 254, 255, 0.68)');
+    baseG.addColorStop(0.130, 'rgba(226, 240, 255, 0.28)');
+    baseG.addColorStop(0.280, 'rgba(186, 214, 248, 0.085)');
+    baseG.addColorStop(0.540, 'rgba(150, 188, 238, 0.022)');
+    baseG.addColorStop(1.000, 'rgba(0, 0, 0, 0.000)');
+    g.fillStyle = baseG;
+    g.beginPath();
+    g.arc(0, 0, mid * 0.92, 0, Math.PI * 2);
+    g.fill();
+
+    // Helper to paint one razor-tapered photographic diffraction needle (filled wedge, NOT uniform stroke!)
+    const drawTaperedRay = (angle, length, baseWidth, alpha, tint) => {
+      g.save();
+      g.rotate(angle);
+      const rg = g.createLinearGradient(0, 0, length, 0);
+      rg.addColorStop(0.00, `rgba(255, 255, 255, ${alpha})`);
+      rg.addColorStop(0.14, `rgba(${tint}, ${alpha * 0.72})`);
+      rg.addColorStop(0.42, `rgba(${tint}, ${alpha * 0.22})`);
+      rg.addColorStop(0.75, `rgba(${tint}, ${alpha * 0.045})`);
+      rg.addColorStop(1.00, `rgba(${tint}, 0)`);
+
+      g.fillStyle = rg;
+      g.beginPath();
+      g.moveTo(0, -baseWidth * 0.5);
+      g.lineTo(length, 0);
+      g.lineTo(0, baseWidth * 0.5);
+      g.closePath();
+      g.fill();
+      g.restore();
+    };
+
+    // Primary multi-blade aperture spikes (crisp symmetrical pairs with gentle variation)
+    for (let i = 0; i < rayCount; i++) {
+      const a = (i / rayCount) * Math.PI * 2 + seedOffset;
+      const isMajor = i % 2 === 0;
+      const len = mid * (isMajor ? 0.94 : 0.64) * (0.9 + 0.1 * Math.sin(i * 4.7));
+      const bw = isMajor ? 8.5 : 5.2;
+      const al = isMajor ? 0.42 : 0.24;
+      // Soft outer glow wedge + razor inner core wedge
+      drawTaperedRay(a, len, bw * 1.9, al * 0.36, '200, 226, 255');
+      drawTaperedRay(a, len * 0.96, bw * 0.72, al * 0.95, '246, 250, 255');
+    }
+
+    // Dense feathery photographic micro-needles (exact ISS photo corona texture!)
+    for (let i = 0; i < fineCount; i++) {
+      const jitter = Math.sin(i * 19.3 + seedOffset * 10) * 0.022;
+      const a = (i / fineCount) * Math.PI * 2 + jitter;
+      const h = ((Math.sin(i * 12.9898 + seedOffset * 78.233) * 43758.5453) % 1 + 1) % 1;
+      const len = mid * (0.18 + h * 0.48);
+      const bw = 2.0 + h * 2.8;
+      const al = 0.08 + h * 0.14;
+      drawTaperedRay(a, len, bw, al, '228, 240, 255');
+    }
+
+    g.restore();
+    return c;
   }
 
-  const FINE_NEEDLES = [];
-  for (let i = 0; i < 72; i++) {
-    const jitter = Math.sin(i * 13.7) * 0.028;
-    FINE_NEEDLES.push({
-      angle: (i / 72) * Math.PI * 2 + jitter,
-      lenMul: 0.22 + ((i * 37) % 58) / 100,
-      alpha: 0.09 + ((i * 19) % 14) * 0.015,
-      phase: i * 2.31,
-    });
+  // Stamp B: Delicate Curved Lens-Barrel Spectral Caustic Arc (512x512, softly blurred!)
+  // Slender, graceful warm-to-spectral glass reflection matching Image 3's bottom lens arc
+  function buildCausticArcStamp() {
+    const size = 512;
+    const mid = size / 2;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const g = c.getContext('2d');
+
+    g.save();
+    g.filter = 'blur(3.5px)';
+    g.globalCompositeOperation = 'lighter';
+
+    const rBase = mid * 0.84;
+    const bands = [
+      { dr: 4.5,  col: '255, 142, 72',  w: 4.2, a: 0.34 },
+      { dr: 0.0,  col: '255, 224, 156', w: 3.0, a: 0.20 },
+      { dr: -4.2, col: '142, 186, 255', w: 3.4, a: 0.16 },
+    ];
+
+    const span = 0.48; // graceful slender arc centered at angle 0 (+X)
+    for (const b of bands) {
+      const r = rBase + b.dr;
+      const p0y = mid - Math.sin(span) * r;
+      const p1y = mid + Math.sin(span) * r;
+      const ag = g.createLinearGradient(mid, p0y, mid, p1y);
+      ag.addColorStop(0.00, `rgba(${b.col}, 0)`);
+      ag.addColorStop(0.24, `rgba(${b.col}, ${b.a * 0.50})`);
+      ag.addColorStop(0.50, `rgba(${b.col}, ${b.a})`);
+      ag.addColorStop(0.76, `rgba(${b.col}, ${b.a * 0.50})`);
+      ag.addColorStop(1.00, `rgba(${b.col}, 0)`);
+
+      g.strokeStyle = ag;
+      g.lineWidth = b.w;
+      g.lineCap = 'round';
+      g.beginPath();
+      g.arc(mid, mid, r, -span, span);
+      g.stroke();
+    }
+
+    g.restore();
+    return c;
   }
 
-  // Coated-glass optical axis lens ghost elements (calibrated from real ISS Sun photography)
+  // Stamp C: Soft Feathered Optical Bokeh Ring (256x256, pre-blurred for genuine camera iris optics)
+  function buildSoftIrisStamp(rgb, isRing) {
+    const size = 256;
+    const mid = size / 2;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const g = c.getContext('2d');
+
+    g.save();
+    g.filter = isRing ? 'blur(7px)' : 'blur(4px)';
+    const r = mid * 0.72;
+    const grad = g.createRadialGradient(mid, mid, 0, mid, mid, r);
+    if (isRing) {
+      grad.addColorStop(0.00, `rgba(${rgb}, 0.16)`);
+      grad.addColorStop(0.55, `rgba(${rgb}, 0.22)`);
+      grad.addColorStop(0.84, `rgba(${rgb}, 0.62)`);
+      grad.addColorStop(0.95, `rgba(${rgb}, 0.35)`);
+      grad.addColorStop(1.00, `rgba(${rgb}, 0.00)`);
+    } else {
+      grad.addColorStop(0.00, `rgba(255, 255, 255, 0.85)`);
+      grad.addColorStop(0.30, `rgba(${rgb}, 0.70)`);
+      grad.addColorStop(0.75, `rgba(${rgb}, 0.22)`);
+      grad.addColorStop(1.00, `rgba(${rgb}, 0.00)`);
+    }
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(mid, mid, r, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+    return c;
+  }
+
+  const starburstA = buildStarburstStamp(16, 96, 0.11);
+  const starburstB = buildStarburstStamp(12, 64, 0.42);
+  const causticArcStamp = buildCausticArcStamp();
+
+  // Authentic ISS multi-coated lens reflection chain (pre-blurred soft bokeh stamps)
   const GHOST_ELEMENTS = [
-    { t: 0.22, r: 6.5,  col: '140, 235, 175', a: 0.28, ring: false, chroma: 0.2 }, // tiny crisp emerald spot
-    { t: 0.41, r: 22.0, col: '185, 215, 225', a: 0.14, ring: true,  chroma: 0.5 }, // translucent iris ring
-    { t: 0.64, r: 9.0,  col: '255, 226, 170', a: 0.22, ring: false, chroma: 0.3 }, // warm amber spot
-    { t: 0.84, r: 7.5,  col: '205, 145, 255', a: 0.26, ring: false, chroma: 0.4 }, // signature violet coating glint
-    { t: 0.92, r: 26.0, col: '155, 220, 195', a: 0.12, ring: true,  chroma: 0.7 }, // soft emerald-cyan halo
-    { t: 1.24, r: 14.0, col: '255, 198, 138', a: 0.16, ring: false, chroma: 0.4 }, // secondary warm disc
-    { t: 1.56, r: 34.0, col: '165, 205, 240', a: 0.085, ring: true, chroma: 0.6 }, // broad cool aperture ring
+    { t: 0.20, size: 22,  a: 0.32, stamp: buildSoftIrisStamp('125, 232, 170', false) }, // crisp emerald reflection
+    { t: 0.40, size: 62,  a: 0.16, stamp: buildSoftIrisStamp('182, 210, 224', true)  }, // soft translucent iris disc
+    { t: 0.72, size: 24,  a: 0.28, stamp: buildSoftIrisStamp('198, 136, 255', false) }, // signature violet coating spot
+    { t: 0.86, size: 78,  a: 0.12, stamp: buildSoftIrisStamp('145, 212, 188', true)  }, // faint emerald-cyan bokeh
+    { t: 1.22, size: 42,  a: 0.14, stamp: buildSoftIrisStamp('255, 202, 148', false) }, // warm amber optical spot
+    { t: 1.54, size: 112, a: 0.09, stamp: buildSoftIrisStamp('160, 198, 235', true)  }, // large soft peripheral halo
   ];
 
   const resize = () => {
@@ -74,7 +210,6 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
   };
   resize();
 
-  // Pre-allocated scratch vectors/quaternions (zero GC pressure per frame)
   const _camToSun = new THREE.Vector3();
   const _camToMoon = new THREE.Vector3();
   const _localDir = new THREE.Vector3();
@@ -82,7 +217,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
   const _camRight = new THREE.Vector3();
   const _camUp = new THREE.Vector3();
 
-  // Exact angular solar-disc occultation by the Moon sphere (accurate from 40,000 km down to 700 m!)
+  // Exact angular solar-disc occultation by the Moon sphere (works from 40,000 km down to 700 m)
   function computeAngularOcclusion(camera, sunWorldPos) {
     const camPos = camera.position;
     const camDist = camPos.length();
@@ -91,11 +226,11 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
 
     const moonAngR = Math.asin(THREE.MathUtils.clamp(moonRadius / Math.max(camDist, moonRadius + 0.0001), 0, 1));
     const sepAngle = Math.acos(THREE.MathUtils.clamp(_camToMoon.dot(_camToSun), -1, 1));
-    const sunAngR = 0.009; // physical solar disc + immediate inner photosphere edge
+    const sunAngR = 0.0085;
 
-    const visibility = THREE.MathUtils.smoothstep(sepAngle, moonAngR - sunAngR * 0.55, moonAngR + sunAngR * 1.65);
-    const limbDelta = sepAngle - (moonAngR + sunAngR * 0.12);
-    const limbGlint = Math.exp(-Math.pow(limbDelta / (sunAngR * 1.65), 2));
+    const visibility = THREE.MathUtils.smoothstep(sepAngle, moonAngR - sunAngR * 0.55, moonAngR + sunAngR * 1.55);
+    const limbDelta = sepAngle - (moonAngR + sunAngR * 0.10);
+    const limbGlint = Math.exp(-Math.pow(limbDelta / (sunAngR * 1.5), 2));
     return { visibility, limbGlint };
   }
 
@@ -105,22 +240,19 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
 
     const { visibility: rawOcc, limbGlint: rawLimb } = computeAngularOcclusion(camera, sunWorldPos);
 
-    // Transform Sun direction into camera local optical coordinates (camera looks down -Z, +X right, +Y up)
+    // Transform Sun unit direction into camera local space (-Z forward, +X right, +Y up)
     _invCamQuat.copy(camera.quaternion).invert();
     _localDir.copy(_camToSun).applyQuaternion(_invCamQuat);
 
-    const vz = -_localDir.z; // exact cos(theta) from optical axis
+    const vz = -_localDir.z; // cos(theta)
     const vx = _localDir.x;
     const vy = _localDir.y;
-
-    // Off-axis optical angle theta in [0, PI]
     const theta = Math.acos(THREE.MathUtils.clamp(vz, -1, 1));
 
-    // Once Sun is beyond ~78 degrees off-axis, stray light no longer enters the front element
-    if (theta > 1.38) {
-      smoothedOcc *= 0.82;
-      smoothedLimb *= 0.82;
-      smoothedEdgeSpill *= 0.82;
+    // Beyond ~74° off-axis, sunlight no longer strikes the recessed front lens glass
+    if (theta > 1.30) {
+      smoothedOcc *= 0.80;
+      smoothedLimb *= 0.80;
       return;
     }
 
@@ -129,408 +261,276 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     const minDim = Math.min(width, height);
     const maxDim = Math.max(width, height);
 
-    // Camera optical half-FOV tangents
     const tanHalfY = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
     const tanHalfX = tanHalfY * (width / Math.max(1, height));
 
-    // Exact screen-space unit direction vector from center (cx, cy) toward the Sun (always finite!)
     const dirLen = Math.hypot(vx, vy);
     const ux = dirLen > 1e-6 ? vx / dirLen : 0;
-    const uy = dirLen > 1e-6 ? -vy / dirLen : -1; // screen Y points down
+    const uy = dirLen > 1e-6 ? -vy / dirLen : -1;
     const radialAngle = Math.atan2(uy, ux);
 
-    // Exact angle from optical center to viewport border along direction (ux, uy)
+    // Exact angle to viewport border along direction (ux, uy)
     const bx = Math.abs(ux) > 1e-5 ? tanHalfX / Math.abs(ux) : 1e6;
     const by = Math.abs(uy) > 1e-5 ? tanHalfY / Math.abs(uy) : 1e6;
     const tanBorder = Math.min(bx, by);
     const borderTheta = Math.atan(tanBorder);
 
-    // edgeRatio: 0 = center, 1.0 = exactly on screen border, >1.0 = outside frame!
+    // edgeRatio: 0.0 = center, 1.0 = exact frame border, >1.0 = outside frame!
     const edgeRatio = theta / Math.max(borderTheta, 0.05);
 
-    // Exact pixel on the screen border closest to the Sun (for off-frame edge veiling glare!)
+    // Exact border exit pixel (always finite & smooth even at 70° off-axis)
     const edgeX = cx + ux * (tanBorder / tanHalfX) * (width * 0.5);
     const edgeY = cy + uy * (tanBorder / tanHalfY) * (height * 0.5);
 
-    // True projected screen position (clamped safely when near 90° so grazing rays remain rock-stable)
-    const safeVz = Math.max(0.12, vz);
-    const ndcX = (vx / safeVz) / tanHalfX;
-    const ndcY = (vy / safeVz) / tanHalfY;
-    const sx = (ndcX * 0.5 + 0.5) * width;
-    const sy = (-ndcY * 0.5 + 0.5) * height;
+    // Projected screen position (only used while Sun is on-screen or just crossing the rim)
+    const safeVz = Math.max(0.15, vz);
+    const sx = (((vx / safeVz) / tanHalfX) * 0.5 + 0.5) * width;
+    const sy = (-((vy / safeVz) / tanHalfY) * 0.5 + 0.5) * height;
 
-    // Smooth temporal response (mimics camera auto-iris / human eye persistence)
+    // Temporal optical smoothing (camera auto-exposure / eye adaptation)
     smoothedOcc += (rawOcc - smoothedOcc) * 0.28;
-    const targetLimb = rawLimb * (0.28 + rawOcc * 0.72);
+    const targetLimb = rawLimb * (0.25 + rawOcc * 0.75);
     smoothedLimb += (targetLimb - smoothedLimb) * 0.30;
 
-    // Wide off-frame persistence envelope (lingers smoothly from edgeRatio 1.0 out to ~2.55!)
-    const offFrameFade =
-      THREE.MathUtils.smoothstep(2.55 - edgeRatio, 0.0, 1.55) *
-      THREE.MathUtils.smoothstep(1.34 - theta, 0.0, 0.62);
-    const targetSpill = offFrameFade * (smoothedOcc + smoothedLimb * 0.35);
-    smoothedEdgeSpill += (targetSpill - smoothedEdgeSpill) * 0.24;
+    // Smooth off-axis envelope persisting richly after the Sun leaves the viewport (up to edgeRatio ~2.25)
+    const offAxisEnv =
+      THREE.MathUtils.smoothstep(2.28 - edgeRatio, 0.0, 1.28) *
+      THREE.MathUtils.smoothstep(1.26 - theta, 0.0, 0.56);
 
-    if (smoothedEdgeSpill < 0.004 && smoothedOcc < 0.004) return;
+    const occBoost = Math.min(1.22, smoothedOcc + smoothedLimb * 0.42);
+    const totalI = occBoost * offAxisEnv;
+    if (totalI < 0.005) return;
 
-    // Wide-angle edge distortion factor: 0 near center -> 1.0 at border -> 1.35 just outside
-    const distort = THREE.MathUtils.smoothstep(edgeRatio, 0.22, 1.18);
-    const inFrameMask = THREE.MathUtils.smoothstep(1.36 - edgeRatio, 0.0, 0.44);
+    // Realistic wide-angle optical edge distortion factor (subtle & physical: 0 at center -> 1 at border)
+    const edgeDistort = THREE.MathUtils.smoothstep(edgeRatio, 0.32, 1.08);
+    const inFrameMask = THREE.MathUtils.smoothstep(1.32 - edgeRatio, 0.0, 0.38);
+    const directI = occBoost * inFrameMask;
 
-    // View-angle camera orientation phase (makes diffraction rays shimmer & rotate organically as camera orbits!)
+    // Dynamic camera-orientation angle for organic diffraction shimmer & micro-rotation
     _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
     _camUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
-    const rollAngle = Math.atan2(_camRight.y, _camUp.y);
-    const viewPhase = rollAngle * 0.55 + Math.atan2(_camToSun.x, _camToSun.z) * 0.35 + theta * 1.4;
-
-    const I = Math.min(1.25, (smoothedOcc + smoothedLimb * 0.48) * offFrameFade);
-    const directI = Math.min(1.28, (smoothedOcc + smoothedLimb * 0.55) * inFrameMask);
+    const camRoll = Math.atan2(_camRight.y, _camUp.y);
+    const viewAngle = camRoll * 0.45 + theta * 0.85 + Math.atan2(_camToSun.x, _camToSun.z) * 0.25;
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
     // =========================================================================
-    // LAYER 1: SUBTLE GLOBAL SENSOR / CORNEAL VEILING HAZE (When looking near Sun)
+    // LAYER 1: SILKY OFF-FRAME VEILING GLARE & EDGE LIGHT SPILL (Zero lines!)
+    // Seamlessly takes over RIGHT as the Sun crosses the frame border (edgeRatio >= 0.86)
+    // so there is never a twin glow blob while the Sun is still clearly inside the frame,
+    // and lingers richly along the exit edge up to ~68° off-axis!
     // =========================================================================
-    if (I > 0.02) {
-      const veilX = edgeRatio <= 1.0 ? sx : edgeX;
-      const veilY = edgeRatio <= 1.0 ? sy : edgeY;
-      const veilR = maxDim * (0.68 + distort * 0.25);
-      const veilAlpha = 0.042 * I * THREE.MathUtils.smoothstep(1.9 - edgeRatio, 0, 1.2);
-      if (veilAlpha > 0.002) {
-        const vg = ctx.createRadialGradient(veilX, veilY, 0, veilX, veilY, veilR);
-        vg.addColorStop(0.0, `rgba(225, 238, 255, ${veilAlpha})`);
-        vg.addColorStop(0.45, `rgba(180, 206, 240, ${veilAlpha * 0.38})`);
-        vg.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = vg;
-        ctx.fillRect(0, 0, width, height);
-      }
-    }
+    const spillEnv =
+      THREE.MathUtils.smoothstep(edgeRatio, 0.84, 1.04) *
+      THREE.MathUtils.smoothstep(2.35 - edgeRatio, 0.0, 1.30) *
+      THREE.MathUtils.smoothstep(1.28 - theta, 0.0, 0.56) *
+      occBoost;
 
-    // =========================================================================
-    // LAYER 2: OFF-FRAME EDGE VEILING GLARE & GRAZING BORDER SPILL
-    // Persists clearly on the exact frame border even after the Sun leaves view!
-    // =========================================================================
-    const edgeProximity =
-      THREE.MathUtils.smoothstep(edgeRatio, 0.58, 1.04) *
-      THREE.MathUtils.smoothstep(2.48 - edgeRatio, 0.0, 1.42) *
-      THREE.MathUtils.smoothstep(1.32 - theta, 0.0, 0.58);
-    const spillIntensity = edgeProximity * (smoothedOcc + smoothedLimb * 0.42);
-
-    if (spillIntensity > 0.008) {
-      // Push anchor slightly beyond the border as the Sun travels farther off-screen
+    if (spillEnv > 0.006) {
       const extraOff = Math.max(0, edgeRatio - 1.0);
-      const spillPush = extraOff * minDim * 0.14;
-      const anchorX = edgeX + ux * spillPush;
-      const anchorY = edgeY + uy * spillPush;
+      // Anchor slightly outside the border as Sun moves further away -> ultra-smooth wraparound falloff
+      const anchorX = edgeX + ux * (extraOff * minDim * 0.14);
+      const anchorY = edgeY + uy * (extraOff * minDim * 0.14);
 
-      // Tangent elongation along the screen edge (mimics curved glass rim scatter & eye-lid/corneal spill)
-      const spreadTangential = minDim * (0.34 + extraOff * 0.22);
-      const spreadInward = minDim * (0.19 + extraOff * 0.06);
+      // Wide elliptical wash hugging the screen border tangentially (pure soft optical scatter)
+      const rTangential = maxDim * (0.36 + extraOff * 0.18);
+      const rInward = minDim * (0.27 + extraOff * 0.08);
 
       ctx.save();
       ctx.translate(anchorX, anchorY);
       ctx.rotate(radialAngle);
-      ctx.scale(spreadInward / spreadTangential, 1.0);
+      ctx.scale(rInward / rTangential, 1.0);
 
-      // Primary pure-white to cool-silver edge light spill
-      const eg = ctx.createRadialGradient(0, 0, 0, 0, 0, spreadTangential);
-      eg.addColorStop(0.00, `rgba(255, 252, 246, ${Math.min(0.92, 0.62 * spillIntensity)})`);
-      eg.addColorStop(0.18, `rgba(242, 246, 255, ${0.38 * spillIntensity})`);
-      eg.addColorStop(0.46, `rgba(195, 218, 248, ${0.15 * spillIntensity})`);
-      eg.addColorStop(0.78, `rgba(150, 184, 232, ${0.04 * spillIntensity})`);
-      eg.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = eg;
+      // Main luminous white-silver to cool-blue lens/corneal veiling glare
+      const vg = ctx.createRadialGradient(0, 0, 0, 0, 0, rTangential);
+      vg.addColorStop(0.00, `rgba(255, 254, 250, ${Math.min(0.95, 0.82 * spillEnv)})`);
+      vg.addColorStop(0.14, `rgba(246, 250, 255, ${0.52 * spillEnv})`);
+      vg.addColorStop(0.36, `rgba(206, 226, 252, ${0.22 * spillEnv})`);
+      vg.addColorStop(0.66, `rgba(160, 194, 240, ${0.06 * spillEnv})`);
+      vg.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = vg;
       ctx.beginPath();
-      ctx.arc(0, 0, spreadTangential, 0, Math.PI * 2);
+      ctx.arc(0, 0, rTangential, 0, Math.PI * 2);
       ctx.fill();
 
-      // Subtle warm spectral edge refraction right along the rim (glass barrel scatter)
-      const warmOffset = -minDim * 0.035;
-      const wg = ctx.createRadialGradient(warmOffset, 0, 0, warmOffset, 0, spreadTangential * 0.62);
-      wg.addColorStop(0.00, `rgba(255, 215, 168, ${0.22 * spillIntensity})`);
-      wg.addColorStop(0.45, `rgba(255, 190, 130, ${0.07 * spillIntensity})`);
+      // Secondary tighter warm-ivory front-element rim scatter (subtle human-eye / coated-glass warmth)
+      const wr = rTangential * 0.50;
+      const wg = ctx.createRadialGradient(-minDim * 0.012, 0, 0, -minDim * 0.012, 0, wr);
+      wg.addColorStop(0.00, `rgba(255, 236, 208, ${0.38 * spillEnv})`);
+      wg.addColorStop(0.42, `rgba(255, 212, 168, ${0.12 * spillEnv})`);
       wg.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = wg;
       ctx.beginPath();
-      ctx.arc(warmOffset, 0, spreadTangential * 0.62, 0, Math.PI * 2);
+      ctx.arc(-minDim * 0.012, 0, wr, 0, Math.PI * 2);
       ctx.fill();
+
       ctx.restore();
 
-      // Grazing Curved Stray Beams sweeping inward across the dark frame from the off-screen Sun!
-      const beamCount = 9;
-      const inwardBaseAngle = radialAngle + Math.PI; // pointing from Sun back into frame center
-      const beamReach = minDim * (0.42 + (1.0 - Math.min(1, extraOff)) * 0.24);
-      for (let b = 0; b < beamCount; b++) {
-        const norm = (b / (beamCount - 1)) * 2 - 1; // -1 .. +1
-        const fanAngle = inwardBaseAngle + norm * 0.68 + Math.sin(viewPhase + b * 1.4) * 0.04;
-        const bLen = beamReach * (0.62 + 0.38 * Math.cos(norm * Math.PI * 0.5)) * (0.85 + 0.15 * Math.sin(viewPhase * 1.6 + b));
-        const endX = edgeX + Math.cos(fanAngle) * bLen;
-        const endY = edgeY + Math.sin(fanAngle) * bLen;
-
-        // Subtle optical curvature bending rays gently inward
-        const bend = norm * bLen * 0.14;
-        const ctrlX = (edgeX + endX) * 0.5 - Math.sin(fanAngle) * bend;
-        const ctrlY = (edgeY + endY) * 0.5 + Math.cos(fanAngle) * bend;
-
-        const bAlpha = (0.13 + (1 - Math.abs(norm)) * 0.14) * spillIntensity;
-        const bg = ctx.createLinearGradient(edgeX, edgeY, endX, endY);
-        bg.addColorStop(0.00, `rgba(255, 252, 248, ${bAlpha})`);
-        bg.addColorStop(0.35, `rgba(218, 234, 255, ${bAlpha * 0.45})`);
-        bg.addColorStop(1.00, 'rgba(180, 210, 250, 0)');
-
-        ctx.strokeStyle = bg;
-        ctx.lineWidth = 1.6 + (1 - Math.abs(norm)) * 2.4;
-        ctx.beginPath();
-        ctx.moveTo(edgeX + ux * 8, edgeY + uy * 8);
-        ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
-        ctx.stroke();
-      }
+      // Subtle broad lens-flare wash reaching softly toward the frame interior
+      const broadR = maxDim * 0.65;
+      const bg = ctx.createRadialGradient(edgeX, edgeY, 0, edgeX, edgeY, broadR);
+      bg.addColorStop(0.00, `rgba(225, 238, 255, ${0.11 * spillEnv})`);
+      bg.addColorStop(0.45, `rgba(178, 206, 245, ${0.036 * spillEnv})`);
+      bg.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, width, height);
     }
 
     // =========================================================================
-    // LAYER 3: DIRECT PERSPECTIVE-DISTORTED SOLAR CORONA & OPTICAL COMA
-    // Circular at center; radially stretched with chromatic edge split near borders!
+    // LAYER 2: PHOTOREALISTIC ISS SOLAR CORE, COMA HALO & APERTURE STARBURST
+    // Crisp round blazing photosphere + silky straight tapered diffraction +
+    // physically accurate wide-angle perspective coma near the edges!
     // =========================================================================
-    if (directI > 0.008) {
-      const baseBloomR = minDim * (0.165 + smoothedLimb * 0.085);
-      // Real wide-angle rectilinear elongation + comatic stretch toward frame edge
-      const stretchR = 1.0 + distort * distort * 0.52;
-      const squashT = 1.0 - distort * 0.13;
-      const comaShift = distort * distort * minDim * 0.022;
+    if (directI > 0.006) {
+      // 2a. Subtle Wide-Angle Optical Coma & Lateral Chromatic Halo (ONLY stretches the soft outer mist!)
+      // Real 44° lens edge stretch is gentle (~1.16x), with a soft comatic sweep pointing inward!
+      const haloR = minDim * (0.28 + smoothedLimb * 0.10);
+      const comaStretch = 1.0 + edgeDistort * 0.24;
+      const comaSquash = 1.0 - edgeDistort * 0.06;
+      const comaOffset = -edgeDistort * minDim * 0.028; // sweeps softly inward toward optical center
 
       ctx.save();
       ctx.translate(sx, sy);
       ctx.rotate(radialAngle);
+      ctx.scale(comaStretch, comaSquash);
 
-      // Lateral Chromatic Aberration (subtle edge prism split: warm outer, cool inner)
-      if (distort > 0.18) {
-        const caShift = distort * 7.5;
-        const caAlpha = distort * 0.24 * directI;
+      // Subtle chromatic edge prism split in the outer halation (barely-there photorealistic glass physics)
+      if (edgeDistort > 0.2) {
+        const ca = edgeDistort * 0.14 * directI;
+        const shift = edgeDistort * 5.5;
 
-        // Warm outer fringe
-        ctx.save();
-        ctx.scale(stretchR * 1.06, squashT);
-        const warmG = ctx.createRadialGradient(caShift, 0, 0, caShift, 0, baseBloomR * 0.82);
-        warmG.addColorStop(0.00, `rgba(255, 224, 182, ${caAlpha})`);
-        warmG.addColorStop(0.35, `rgba(255, 190, 128, ${caAlpha * 0.42})`);
-        warmG.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = warmG;
+        const wHalo = ctx.createRadialGradient(shift, 0, 0, shift, 0, haloR * 0.68);
+        wHalo.addColorStop(0.00, `rgba(255, 224, 188, ${ca})`);
+        wHalo.addColorStop(0.40, `rgba(255, 195, 142, ${ca * 0.32})`);
+        wHalo.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = wHalo;
         ctx.beginPath();
-        ctx.arc(caShift, 0, baseBloomR * 0.82, 0, Math.PI * 2);
+        ctx.arc(shift, 0, haloR * 0.68, 0, Math.PI * 2);
         ctx.fill();
 
-        // Cool cyan-blue inner fringe
-        const coolG = ctx.createRadialGradient(-caShift, 0, 0, -caShift, 0, baseBloomR * 0.88);
-        coolG.addColorStop(0.00, `rgba(182, 226, 255, ${caAlpha * 0.95})`);
-        coolG.addColorStop(0.38, `rgba(135, 192, 255, ${caAlpha * 0.36})`);
-        coolG.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = coolG;
+        const cHalo = ctx.createRadialGradient(-shift, 0, 0, -shift, 0, haloR * 0.72);
+        cHalo.addColorStop(0.00, `rgba(178, 222, 255, ${ca})`);
+        cHalo.addColorStop(0.42, `rgba(135, 190, 252, ${ca * 0.30})`);
+        cHalo.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = cHalo;
         ctx.beginPath();
-        ctx.arc(-caShift, 0, baseBloomR * 0.88, 0, Math.PI * 2);
+        ctx.arc(-shift, 0, haloR * 0.72, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
       }
 
-      // Main perspective-stretched optical halation corona
-      ctx.save();
-      ctx.scale(stretchR, squashT);
-      const outerG = ctx.createRadialGradient(-comaShift * 0.35, 0, 0, -comaShift * 0.35, 0, baseBloomR * 1.45);
-      outerG.addColorStop(0.00, `rgba(255, 255, 255, ${Math.min(1, 0.88 * directI)})`);
-      outerG.addColorStop(0.11, `rgba(252, 254, 255, ${0.70 * directI})`);
-      outerG.addColorStop(0.24, `rgba(224, 240, 255, ${0.30 * directI})`);
-      outerG.addColorStop(0.50, `rgba(176, 210, 252, ${0.095 * directI})`);
-      outerG.addColorStop(0.80, `rgba(140, 180, 238, ${0.022 * directI})`);
-      outerG.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = outerG;
+      // Main velvety optical halation mist
+      const mistG = ctx.createRadialGradient(comaOffset, 0, 0, comaOffset, 0, haloR);
+      mistG.addColorStop(0.00, `rgba(255, 255, 255, ${Math.min(1, 0.72 * directI)})`);
+      mistG.addColorStop(0.14, `rgba(240, 248, 255, ${0.38 * directI})`);
+      mistG.addColorStop(0.36, `rgba(196, 222, 252, ${0.12 * directI})`);
+      mistG.addColorStop(0.68, `rgba(155, 192, 240, ${0.03 * directI})`);
+      mistG.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = mistG;
       ctx.beginPath();
-      ctx.arc(-comaShift * 0.35, 0, baseBloomR * 1.45, 0, Math.PI * 2);
+      ctx.arc(comaOffset, 0, haloR, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
 
-      // Blinding overexposed photosphere center (Image 3 crisp white disc)
-      const discR = minDim * (0.046 + smoothedLimb * 0.016);
-      const coreG = ctx.createRadialGradient(0, 0, 0, 0, 0, discR);
-      coreG.addColorStop(0.00, `rgba(255, 255, 255, ${Math.min(1, 1.0 * directI)})`);
-      coreG.addColorStop(0.48, `rgba(255, 255, 255, ${Math.min(1, 0.96 * directI)})`);
-      coreG.addColorStop(0.76, `rgba(242, 249, 255, ${0.55 * directI})`);
-      coreG.addColorStop(1.00, 'rgba(220, 238, 255, 0)');
+      // 2b. Layered Photographic Multi-Blade Aperture Starburst (Image 3 style — straight tapered needles!)
+      // Subtle counter-rotation & breathing with view angle + gentle rectilinear edge perspective!
+      const starSize = minDim * (0.68 + smoothedLimb * 0.28);
+      const starStretch = 1.0 + edgeDistort * 0.18;
+      const starSquash = 1.0 - edgeDistort * 0.05;
+      const breathA = 0.88 + 0.12 * Math.sin(viewAngle * 2.1);
+      const breathB = 0.84 + 0.16 * Math.cos(viewAngle * 3.0 + 1.1);
+
+      // Layer A: Primary crisp ISS aperture starburst
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(radialAngle);
+      ctx.scale(starStretch, starSquash);
+      ctx.rotate(-radialAngle + viewAngle * 0.14);
+      ctx.globalAlpha = Math.min(1, directI * 0.92 * breathA);
+      ctx.drawImage(starburstA, -starSize * 0.5, -starSize * 0.5, starSize, starSize);
+      ctx.restore();
+
+      // Layer B: Secondary fine shimmer diffraction layer (subtle counter-phase twist!)
+      const fineSize = starSize * 0.74;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(radialAngle);
+      ctx.scale(starStretch, starSquash);
+      ctx.rotate(-radialAngle - viewAngle * 0.09);
+      ctx.globalAlpha = Math.min(1, directI * 0.58 * breathB);
+      ctx.drawImage(starburstB, -fineSize * 0.5, -fineSize * 0.5, fineSize, fineSize);
+      ctx.restore();
+
+      // 2c. Blinding Crisp Round Solar Photosphere Core (ALWAYS round & jewel-bright, never a giant egg!)
+      const coreR = minDim * (0.036 + smoothedLimb * 0.012);
+      const coreG = ctx.createRadialGradient(sx, sy, 0, sx, sy, coreR);
+      coreG.addColorStop(0.00, `rgba(255, 255, 255, ${Math.min(1, directI)})`);
+      coreG.addColorStop(0.42, `rgba(255, 255, 255, ${Math.min(1, 0.98 * directI)})`);
+      coreG.addColorStop(0.68, `rgba(244, 250, 255, ${0.62 * directI})`);
+      coreG.addColorStop(1.00, 'rgba(215, 236, 255, 0)');
       ctx.fillStyle = coreG;
       ctx.beginPath();
-      ctx.arc(0, 0, discR, 0, Math.PI * 2);
+      ctx.arc(sx, sy, coreR, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
-
-      ctx.restore();
-
-      // =======================================================================
-      // LAYER 4: DYNAMIC BENDING ISS APERTURE DIFFRACTION STARBURST (Image 3!)
-      // Razor-fine rays that shimmer with view angle and bow subtly near edges!
-      // =======================================================================
-      const baseRayLen = minDim * (0.28 + smoothedLimb * 0.16);
-      const apertureTwist = viewPhase * 0.16;
-
-      // 4a. Primary aperture blade diffraction rays (curved Bézier deflection near edges)
-      for (let i = 0; i < PRIMARY_RAYS.length; i++) {
-        const ray = PRIMARY_RAYS[i];
-        const a = ray.angle + apertureTwist;
-        const relAngle = a - radialAngle;
-
-        // Rays pointing inward toward lens center lengthen near border; outward rays clip against hood
-        const inwardBoost = 1.0 - Math.cos(relAngle) * distort * 0.38;
-        // Organic angle-dependent shimmer (no frozen sticker look!)
-        const shimmer = 0.78 + 0.22 * Math.sin(viewPhase * 2.2 + ray.phase);
-        const len = baseRayLen * ray.lenMul * inwardBoost * shimmer;
-
-        const ex = sx + Math.cos(a) * len;
-        const ey = sy + Math.sin(a) * len;
-
-        // Coma/pincushion deflection: zero at optical center, bows smoothly toward frame center at edges!
-        const deflect = Math.sin(relAngle) * distort * distort * len * 0.16;
-        const mx = (sx + ex) * 0.5 - Math.sin(a) * deflect;
-        const my = (sy + ey) * 0.5 + Math.cos(a) * deflect;
-
-        const alpha = ray.alpha * directI * (0.72 + 0.28 * shimmer);
-        const rg = ctx.createLinearGradient(sx, sy, ex, ey);
-        rg.addColorStop(0.00, `rgba(255, 255, 255, ${Math.min(1, alpha * 1.25)})`);
-        rg.addColorStop(0.22, `rgba(240, 248, 255, ${alpha * 0.72})`);
-        rg.addColorStop(0.58, `rgba(196, 224, 255, ${alpha * 0.22})`);
-        rg.addColorStop(1.00, 'rgba(170, 205, 250, 0)');
-
-        ctx.strokeStyle = rg;
-        ctx.lineWidth = ray.width * (0.9 + smoothedLimb * 0.35);
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.quadraticCurveTo(mx, my, ex, ey);
-        ctx.stroke();
-      }
-
-      // 4b. Dense ultra-fine radial optical needles (signature crisp ISS starburst halo from Image 3)
-      for (let i = 0; i < FINE_NEEDLES.length; i++) {
-        const n = FINE_NEEDLES[i];
-        const a = n.angle + apertureTwist * 0.65;
-        const relAngle = a - radialAngle;
-        const inwardBoost = 1.0 - Math.cos(relAngle) * distort * 0.32;
-        const shimmer = 0.68 + 0.32 * Math.sin(viewPhase * 3.1 + n.phase);
-        const len = baseRayLen * 0.82 * n.lenMul * inwardBoost * shimmer;
-
-        const ex = sx + Math.cos(a) * len;
-        const ey = sy + Math.sin(a) * len;
-        const deflect = Math.sin(relAngle) * distort * distort * len * 0.13;
-        const mx = (sx + ex) * 0.5 - Math.sin(a) * deflect;
-        const my = (sy + ey) * 0.5 + Math.cos(a) * deflect;
-
-        const alpha = n.alpha * directI * shimmer;
-        const ng = ctx.createLinearGradient(sx, sy, ex, ey);
-        ng.addColorStop(0.00, `rgba(255, 255, 255, ${alpha})`);
-        ng.addColorStop(0.45, `rgba(218, 236, 255, ${alpha * 0.38})`);
-        ng.addColorStop(1.00, 'rgba(180, 212, 250, 0)');
-
-        ctx.strokeStyle = ng;
-        ctx.lineWidth = 0.85;
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.quadraticCurveTo(mx, my, ex, ey);
-        ctx.stroke();
-      }
     }
 
     // =========================================================================
-    // LAYER 5: CURVED LENS-BARREL CAUSTIC ARCS (Image 3 Bottom Spectral Hoop!)
-    // Appears & bends across the frame as the Sun nears and exits the viewport!
+    // LAYER 3: GAUSSIAN-BLURRED LENS-BARREL CAUSTIC ARC (Image 3 Bottom Hoop!)
+    // Soft, out-of-focus gossamer glass reflection — zero hard vector lines!
     // =========================================================================
     const arcEnv =
-      THREE.MathUtils.smoothstep(edgeRatio, 0.25, 0.92) *
-      THREE.MathUtils.smoothstep(2.30 - edgeRatio, 0.0, 1.15) *
-      I;
+      THREE.MathUtils.smoothstep(edgeRatio, 0.35, 0.95) *
+      THREE.MathUtils.smoothstep(2.15 - edgeRatio, 0.0, 1.05) *
+      totalI;
 
-    if (arcEnv > 0.012) {
-      // Opposite side of the optical center, bowed like a curved front-lens internal barrel reflection
-      const hoopRadius = minDim * (0.44 + Math.min(1.4, edgeRatio) * 0.14);
-      const hoopCenterX = cx + ux * (minDim * 0.12 * Math.min(1.4, edgeRatio));
-      const hoopCenterY = cy + uy * (minDim * 0.12 * Math.min(1.4, edgeRatio));
-      const oppAngle = radialAngle + Math.PI;
-      const arcSpan = 0.42 + distort * 0.24;
+    if (arcEnv > 0.015) {
+      const hoopDiameter = minDim * (1.10 + Math.min(1.2, edgeRatio) * 0.16);
+      const offsetDist = minDim * 0.09 * Math.min(1.3, edgeRatio);
+      const hx = cx + ux * offsetDist;
+      const hy = cy + uy * offsetDist;
 
-      const bands = [
-        { dr: 5.5,  col: '255, 152, 84',  w: 3.4, a: 0.16 }, // warm outer amber/copper caustic (Image 3!)
-        { dr: 0.0,  col: '240, 236, 200', w: 2.2, a: 0.11 }, // pale gold middle dispersion
-        { dr: -5.0, col: '155, 185, 255', w: 2.6, a: 0.10 }, // faint cool spectral inner rim
-      ];
-
-      for (const band of bands) {
-        const r = hoopRadius + band.dr;
-        // Fade smoothly toward arc tips using a linear gradient across the chord
-        const a0 = oppAngle - arcSpan;
-        const a1 = oppAngle + arcSpan;
-        const p0x = hoopCenterX + Math.cos(a0) * r;
-        const p0y = hoopCenterY + Math.sin(a0) * r;
-        const p1x = hoopCenterX + Math.cos(a1) * r;
-        const p1y = hoopCenterY + Math.sin(a1) * r;
-
-        const ag = ctx.createLinearGradient(p0x, p0y, p1x, p1y);
-        ag.addColorStop(0.00, `rgba(${band.col}, 0)`);
-        ag.addColorStop(0.28, `rgba(${band.col}, ${band.a * arcEnv * 0.65})`);
-        ag.addColorStop(0.50, `rgba(${band.col}, ${band.a * arcEnv})`);
-        ag.addColorStop(0.72, `rgba(${band.col}, ${band.a * arcEnv * 0.65})`);
-        ag.addColorStop(1.00, `rgba(${band.col}, 0)`);
-
-        ctx.strokeStyle = ag;
-        ctx.lineWidth = band.w;
-        ctx.beginPath();
-        ctx.arc(hoopCenterX, hoopCenterY, r, a0, a1);
-        ctx.stroke();
-      }
+      ctx.save();
+      ctx.translate(hx, hy);
+      // Point arc opposite the Sun across the optical center (just like Image 3!)
+      ctx.rotate(radialAngle + Math.PI);
+      ctx.globalAlpha = Math.min(0.55, arcEnv * 0.44);
+      ctx.drawImage(causticArcStamp, -hoopDiameter * 0.5, -hoopDiameter * 0.5, hoopDiameter, hoopDiameter);
+      ctx.restore();
     }
 
     // =========================================================================
-    // LAYER 6: CAT'S-EYE VIGNETTED COATED-GLASS IRIS GHOSTS (Image 3 Axis Chain!)
-    // Deforms from circular bokeh into almond/cat's-eye ellipses near frame edges,
-    // and lingers delicately across the opposite frame even while Sun is off-screen!
+    // LAYER 4: SOFT FEATHERED COATED-GLASS IRIS GHOSTS (Cat's-Eye Vignetted!)
+    // Pre-blurred optical bokeh spots matching Image 3's subtle axis chain!
     // =========================================================================
     const ghostEnv =
-      THREE.MathUtils.smoothstep(edgeRatio, 0.05, 0.32) *
-      THREE.MathUtils.smoothstep(2.15 - edgeRatio, 0.0, 1.15) *
-      I;
+      THREE.MathUtils.smoothstep(edgeRatio, 0.08, 0.36) *
+      THREE.MathUtils.smoothstep(1.95 - edgeRatio, 0.0, 0.95) *
+      totalI;
 
     if (ghostEnv > 0.012) {
-      // Anchor axis smoothly (clamped smoothly beyond edgeRatio=1.2 so ghosts drift realistically!)
-      const effectiveSpan = Math.min(edgeRatio, 1.28) * Math.hypot(edgeX - cx, edgeY - cy);
-      const virtualSx = cx + ux * effectiveSpan;
-      const virtualSy = cy + uy * effectiveSpan;
-      const axisX = cx - virtualSx;
-      const axisY = cy - virtualSy;
+      const borderDist = Math.hypot(edgeX - cx, edgeY - cy);
+      const effSpan = Math.min(edgeRatio, 1.20) * borderDist;
+      const vsx = cx + ux * effSpan;
+      const vsy = cy + uy * effSpan;
+      const axisX = cx - vsx;
+      const axisY = cy - vsy;
 
-      // Mechanical aperture vignetting ("cat's-eye bokeh" compression along radial axis)
-      const catEyeRadial = 1.0 - distort * 0.42;
-      const catEyeTangent = 1.0 + distort * 0.16;
+      // Subtle mechanical vignetting ("cat's-eye" compression near frame edge)
+      const catRadial = 1.0 - edgeDistort * 0.28;
+      const catTangent = 1.0 + edgeDistort * 0.08;
 
-      for (const el of GHOST_ELEMENTS) {
-        const gx = virtualSx + axisX * el.t;
-        const gy = virtualSy + axisY * el.t;
-        const a = el.a * ghostEnv;
-        const radius = el.r * (0.85 + Math.min(1.2, edgeRatio) * 0.35);
+      for (let i = 0; i < GHOST_ELEMENTS.length; i++) {
+        const el = GHOST_ELEMENTS[i];
+        const gx = vsx + axisX * el.t;
+        const gy = vsy + axisY * el.t;
+        const sz = el.size * (minDim / 800) * (0.9 + Math.min(1.1, edgeRatio) * 0.22);
 
         ctx.save();
         ctx.translate(gx, gy);
         ctx.rotate(radialAngle);
-        ctx.scale(catEyeRadial, catEyeTangent);
-
-        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
-        if (el.ring) {
-          g.addColorStop(0.00, `rgba(${el.col}, ${a * 0.25})`);
-          g.addColorStop(0.62, `rgba(${el.col}, ${a * 0.42})`);
-          g.addColorStop(0.86, `rgba(${el.col}, ${a * 0.92})`);
-          g.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
-        } else {
-          g.addColorStop(0.00, `rgba(255, 255, 255, ${a * 0.95})`);
-          g.addColorStop(0.42, `rgba(${el.col}, ${a * 0.82})`);
-          g.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
-        }
-
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(0, 0, radius, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.scale(catRadial, catTangent);
+        ctx.globalAlpha = Math.min(0.75, el.a * ghostEnv);
+        ctx.drawImage(el.stamp, -sz * 0.5, -sz * 0.5, sz, sz);
         ctx.restore();
       }
     }
