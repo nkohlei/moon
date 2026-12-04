@@ -16,8 +16,8 @@ import { createCameraController } from './cameraController.js';
 import './style.css';
 
 // --- CONFIGURATION ---
-// 4K base (z=3) stitched directly from NASA Moon Trek's 303ppd (131K) pyramid -> zero seam when quadtree streams z=4..8!
-const MOON_BASE_URL = '/moon_wac_base_4k.webp';
+// 8K (8192x4096) ZERO-SHADOW Natural-Color NASA LRO WAC Albedo — zero baked shadows, authentic warm-taupe lunar color!
+const MOON_BASE_URL = '/moon_8k_lroc.webp';
 const MOON_RADIUS = 5;
 
 // --- ENGINE STATE ---
@@ -111,11 +111,15 @@ function loadMoon() {
 
       const geometry = new THREE.SphereGeometry(MOON_RADIUS, 320, 320);
 
-      // Shared Photorealistic Lunar Regolith + NASA LRO LOLA 3D Elevation & Normal Shader
+      // Register 8K true-color zero-shadow albedo for seamless chromaticity fusion with streaming 262K wac_albedo tiles!
+      lunarSurface.setColorAlbedoTexture(albedoTex);
+
+      // Shared Artemis II Zero-Shadow Physical Lunar Regolith + 8K LOLA Normal + 4K Ray-Marched Shadow Shader
       moonMaterial = lunarSurface.createMaterial(albedoTex, {
         transparent: false,
         opacity: 1.0,
         depthWrite: true,
+        tileKind: 0.0,
       });
       lunarSurface.setAtlasMode(atlasMode);
 
@@ -1112,9 +1116,13 @@ function init() {
       renderer,
       lensFlare,
       spaceEnv,
+      lunarSurface,
       getMoonQuadtree: () => moonQuadtree,
       getSunWorldPos: (t) => sunSystem.getSunWorldPosition(t),
       getLang: () => currentLang,
+      onPhotoModeChange: (active) => {
+        if (moonQuadtree) moonQuadtree.setPhotoMode(active);
+      },
     });
     timeController = createTimeController({
       getLang: () => currentLang,

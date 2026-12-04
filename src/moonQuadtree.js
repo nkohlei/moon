@@ -1,34 +1,33 @@
 import * as THREE from 'three';
 
 /**
- * Dual-Tier Google Earth / LROC QuickMap Spherical Quadtree LOD Streaming Engine
- * + Dedicated Leaf-Only Native 4K UHD LROC Photo Capture Preloader.
+ * Dual-Tier Spherical Quadtree LOD Streaming Engine + Zero-Shadow 4K Physical Capture Preloader.
  *
- * 1. Live Browsing:
- *    - Standard Mode (Default, Ultra Harita OFF): NASA Moon Trek LRO WAC 303ppd (256px, z=4..8)
- *    - Ultra Harita ON: LROC QuickMap `wac_nac_nacroi` (512px, z=3..15, down to 0.33 m/px!)
- *    - Uses the shared `lunarSurface` ShaderMaterial so every tile matches the base sphere's
- *      3D NASA LOLA elevation displacement, LOLA normal map & Lommel-Seeliger photometry seamlessly!
+ * 1. Physical Zero-Shadow Mode (Default Normal Mode & STRICTLY enforced in Photo Mode):
+ *    - Streams NASA/ASU LROC QuickMap `wac_albedo` (512x512, photometrically normalized
+ *      ZERO-SHADOW albedo up to z=8 / 262K / 41 m/px) strictly inside the clean latitude band
+ *      +68°N..-68°S (zero polar dropout black bands; poles render seamlessly via 8K moon_8k_lroc.webp).
+ *    - Fused seamlessly in `lunarMaterial.js` with 8K true-color chromaticity + 8K NASA LOLA LDEM_64
+ *      normals + 4K 12-bit LOLA GPU ray-marched live solar cast shadows!
  *
- * 2. Native 4K UHD Photo Capture (`preloadForCapture`):
- *    - Automatically streams crisp 512x512 LROC QuickMap leaves (+75°N..-90°S) + NASA Moon Trek
- *      North Polar cap (+75°N..+90°N) matched to the EXACT cropped telephoto 4K frustum.
- *    - Fetches ONLY the exact target leaf tiles (zero wasted parent slots!), covers grazing
- *      horizon limbs at full 1:1+ optical density, and reports live download progress.
+ * 2. Ultra Harita Survey Mode (Ultra Harita ON & Photo Mode OFF):
+ *    - Streams LROC QuickMap `wac_nac_nacroi` (512x512, z=3..15, down to 0.33 m/px NAC!).
+ *    - Whenever Photo Mode is enabled or a 4K photo is captured, baked-shadow survey tiles are
+ *      strictly disabled so ALL photos are computed 100% from scratch with live Sun ray-marching.
  */
 
-const TREK_WMTS_BASE =
-  'https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/default/default028mm';
+const QUICKMAP_ALBEDO_BASE =
+  'https://lroc-tiles.quickmap.io/tiles/wac_albedo/lunar-eqc';
 const QUICKMAP_ULTRA_BASE =
   'https://lroc-tiles.quickmap.io/tiles/wac_nac_nacroi/lunar-eqc';
 
-const TREK_LABELS = {
-  3: '4K · 3.2 km/px (z3)',
-  4: '8K · 1.6 km/px (z4)',
-  5: '16K · 800 m/px (z5)',
-  6: '32K · 400 m/px (z6)',
-  7: '65K · 200 m/px (z7)',
-  8: '131K · 100 m/px (z8)',
+const ALBEDO_LABELS = {
+  3: 'LRO 8K · Fiziksel Albedo',
+  4: 'LROC 16K · 660 m/px',
+  5: 'LROC 32K · 330 m/px',
+  6: 'LROC 65K · 165 m/px',
+  7: 'LROC 131K · 83 m/px',
+  8: 'LROC 262K · 41 m/px',
 };
 
 const QUICKMAP_LABELS = {
@@ -47,7 +46,10 @@ const QUICKMAP_LABELS = {
   15: 'LROC NAC · 33M (0.33 m/px)',
 };
 
-// Build spherical patch geometry centered around its own local origin (prevents 32-bit float jitter at z=15!)
+// Clean polar-free colatitude range for `wac_albedo` (+68°N -> theta=22°, -68°S -> theta=158°)
+const ALBEDO_MIN_THETA = THREE.MathUtils.degToRad(22);
+const ALBEDO_MAX_THETA = THREE.MathUtils.degToRad(158);
+
 function buildLocalOriginPatchGeometry(
   r,
   segs,
@@ -118,7 +120,8 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
 
   const tileCache = new Map();
   let activeLoads = 0;
-  let ultraMode = false; // Default OFF: standard Trek WAC; ON: LROC QuickMap 0.33 m/px Ultra HD!
+  let ultraMode = false;
+  let photoMode = false;
   let forceEval = false;
   let frameCounter = 0;
   let lastCamPos = new THREE.Vector3(999, 999, 999);
@@ -130,22 +133,27 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
   const _projScreenMatrix = new THREE.Matrix4();
   const _camDir = new THREE.Vector3();
 
-  function computeTileBounds(z, y, x, isUltra) {
+  // Active live stream mode: Photo Mode ALWAYS forces zero-shadow `wac_albedo`!
+  const isSurveyUltraActive = () => ultraMode && !photoMode;
+
+  function computeTileBounds(z, y, x, isSurveyUltra) {
     const cols = 2 * (1 << z);
     const rows = 1 << z;
     const phiStart = (x / cols) * Math.PI * 2;
     const phiLen = (1 / cols) * Math.PI * 2;
     const fullThetaLen = (1 / rows) * Math.PI;
 
-    // CRITICAL GEOREFERENCING:
-    // - NASA Moon Trek 303ppd starts at +90°N (theta = 0).
-    // - LROC QuickMap `lunar-eqc` tile matrix starts at EXACTLY +75.0°N (theta = PI/12)
-    //   and steps down by 180°/rows per tile to -90°S (theta = PI).
-    const thetaOrigin = isUltra ? Math.PI / 12 : 0;
+    // Both QuickMap `wac_albedo` and `wac_nac_nacroi` lunar-eqc matrices start at +75.0°N (theta = PI/12)!
+    const thetaOrigin = Math.PI / 12;
     const rawThetaStart = thetaOrigin + (y / rows) * Math.PI;
     const rawThetaEnd = rawThetaStart + fullThetaLen;
 
     if (rawThetaStart >= Math.PI - 1e-6) return null;
+
+    // For shadow-free `wac_albedo`, strictly stay inside the clean +68°N..-68°S band (zero polar black dropouts!)
+    if (!isSurveyUltra && (rawThetaStart < ALBEDO_MIN_THETA || rawThetaEnd > ALBEDO_MAX_THETA)) {
+      return null;
+    }
 
     const thetaStart = rawThetaStart;
     const thetaEnd = Math.min(Math.PI, rawThetaEnd);
@@ -181,7 +189,12 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
     };
   }
 
-  function createTileMaterial(z, bounds, opacity = 0.0, detailBoost = 1.0) {
+  function tileShellRadius(z) {
+    // Strictly above base sphere sagitta & strictly monotonic per zoom level -> ZERO poke-through!
+    return moonRadius + (z <= 9 ? 0.00042 + (z - 2) * 0.000032 : 0.00066 + (z - 9) * 0.000010);
+  }
+
+  function createTileMaterial(z, bounds, opacity = 0.0, isSurveyUltra = false) {
     const tileBoundsVec = new THREE.Vector4(
       bounds.phiStart / (Math.PI * 2),
       bounds.phiLen / (Math.PI * 2),
@@ -196,9 +209,9 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
         polygonOffset: true,
         polygonOffsetFactor: -(z * 2),
         polygonOffsetUnits: -(z * 2),
-        detailBoost,
         tileBounds: tileBoundsVec,
         tileVBottom: bounds.vBottom,
+        tileKind: isSurveyUltra ? 2.0 : 1.0,
       });
     }
     return new THREE.MeshStandardMaterial({
@@ -208,9 +221,6 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
       transparent: true,
       opacity,
       depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -(z * 2),
-      polygonOffsetUnits: -(z * 2),
     });
   }
 
@@ -238,13 +248,13 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
     }
   }
 
-  function tileShellRadius(z) {
-    // Strictly above base sphere sagitta & strictly monotonic per zoom level -> ZERO poke-through!
-    return moonRadius + (z <= 9 ? 0.00042 + (z - 2) * 0.000032 : 0.00066 + (z - 9) * 0.000010);
+  function buildTileUrl(isSurveyUltra, z, y, x) {
+    const base = isSurveyUltra ? QUICKMAP_ULTRA_BASE : QUICKMAP_ALBEDO_BASE;
+    return `${base}/${z + 1}/${x}/${y}.jpg`;
   }
 
-  function createTileRecord(z, y, x, bounds) {
-    const key = `${ultraMode ? 'q' : 't'}:${z}/${y}/${x}`;
+  function createTileRecord(z, y, x, bounds, isSurveyUltra) {
+    const key = `${isSurveyUltra ? 'u' : 'a'}:${z}/${y}/${x}`;
     const r = tileShellRadius(z);
     const segs = z <= 3 ? 28 : z === 4 ? 18 : z === 5 ? 14 : z <= 8 ? 10 : 8;
     const geo = buildLocalOriginPatchGeometry(
@@ -258,7 +268,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
       bounds.vBottom
     );
 
-    const mat = createTileMaterial(z, bounds, 0.0, 1.0);
+    const mat = createTileMaterial(z, bounds, 0.0, isSurveyUltra);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(bounds.localCenter);
     mesh.visible = false;
@@ -267,7 +277,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
 
     const rec = {
       key,
-      isUltra: ultraMode,
+      isSurveyUltra,
       z,
       y,
       x,
@@ -286,20 +296,13 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
     return rec;
   }
 
-  function buildTileUrl(isUltra, z, y, x) {
-    if (isUltra) {
-      return `${QUICKMAP_ULTRA_BASE}/${z + 1}/${x}/${y}.jpg`;
-    }
-    return `${TREK_WMTS_BASE}/${z}/${y}/${x}.jpg`;
-  }
-
   function startLoad(rec) {
-    const maxConc = ultraMode ? 14 : 8;
+    const maxConc = 14;
     if (rec.loaded || rec.loading || rec.failed || activeLoads >= maxConc) return;
     rec.loading = true;
     activeLoads++;
 
-    const url = buildTileUrl(rec.isUltra, rec.z, rec.y, rec.x);
+    const url = buildTileUrl(rec.isSurveyUltra, rec.z, rec.y, rec.x);
     textureLoader.load(
       url,
       (tex) => {
@@ -343,7 +346,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
   }
 
   function evictOldTiles() {
-    const maxCache = ultraMode ? 260 : 165;
+    const maxCache = 240;
     if (tileCache.size <= maxCache) return;
     const candidates = [];
     tileCache.forEach((rec) => {
@@ -358,28 +361,62 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
     }
   }
 
-  function evaluateNode(z, y, x, camera, fovFactor, horizonCos, minZ, maxZ, splitPx) {
-    const key = `${ultraMode ? 'q' : 't'}:${z}/${y}/${x}`;
+  function evaluateNode(z, y, x, camera, fovFactor, horizonCos, minZ, maxZ, splitPx, isSurveyUltra) {
+    const key = `${isSurveyUltra ? 'u' : 'a'}:${z}/${y}/${x}`;
     const existing = tileCache.get(key);
-    const bounds = existing ? existing.bounds : computeTileBounds(z, y, x, ultraMode);
-    if (!bounds) return true;
 
-    // 1. Backface horizon culling (generous angular pad so horizon limb tiles always stream cleanly!)
-    const angPad = Math.min(0.72, bounds.boundRadius / moonRadius + 0.06);
-    const dot = bounds.worldNormal.dot(_camDir);
-    if (dot < horizonCos - angPad) return false;
+    // Check full unclipped parent traversal bounds so a z=2/3 tile spanning polar edge still traverses children inside +68..-68!
+    const rawRows = 1 << z;
+    const rawThetaStart = Math.PI / 12 + (y / rawRows) * Math.PI;
+    const rawThetaEnd = rawThetaStart + Math.PI / rawRows;
+    if (rawThetaStart >= Math.PI - 1e-6) return true;
+    if (!isSurveyUltra && (rawThetaEnd <= ALBEDO_MIN_THETA || rawThetaStart >= ALBEDO_MAX_THETA)) {
+      return true;
+    }
+
+    const bounds = existing ? existing.bounds : computeTileBounds(z, y, x, isSurveyUltra);
+
+    // For parent traversal when tile partially crosses +68/-68, compute a quick rough sphere for frustum/subdivide
+    let testSphere, testCenter, testNormal, testBoundR, testArcSize;
+    if (bounds) {
+      testSphere = bounds.sphere;
+      testCenter = bounds.worldCenter;
+      testNormal = bounds.worldNormal;
+      testBoundR = bounds.boundRadius;
+      testArcSize = bounds.arcSize;
+    } else {
+      const cols = 2 * (1 << z);
+      const phiStart = (x / cols) * Math.PI * 2;
+      const phiLen = (1 / cols) * Math.PI * 2;
+      const thetaLen = Math.min(Math.PI, rawThetaEnd) - rawThetaStart;
+      const midPhi = phiStart + phiLen * 0.5;
+      const midTheta = rawThetaStart + thetaLen * 0.5;
+      const lc = new THREE.Vector3(
+        -Math.cos(midPhi) * Math.sin(midTheta),
+        Math.cos(midTheta),
+        Math.sin(midPhi) * Math.sin(midTheta)
+      ).multiplyScalar(moonRadius);
+      testCenter = lc.clone().applyQuaternion(moonRotQuat);
+      testNormal = testCenter.clone().normalize();
+      const ah = moonRadius * thetaLen;
+      const aw = moonRadius * Math.sin(midTheta) * phiLen;
+      testBoundR = Math.hypot(aw, ah) * 0.62;
+      testArcSize = Math.max(ah, aw);
+      testSphere = new THREE.Sphere(testCenter, testBoundR);
+    }
+
+    // 1. Backface horizon culling
+    const angPad = Math.min(0.72, testBoundR / moonRadius + 0.06);
+    if (testNormal.dot(_camDir) < horizonCos - angPad) return false;
 
     // 2. View frustum culling
-    if (!_frustum.intersectsSphere(bounds.sphere)) return false;
+    if (!_frustum.intersectsSphere(testSphere)) return false;
 
     // 3. Screen-space pixel coverage estimation
-    const distToTile = Math.max(
-      0.00015,
-      camera.position.distanceTo(bounds.worldCenter) - bounds.boundRadius * 0.55
-    );
-    const screenPixels = (bounds.arcSize / distToTile) * fovFactor;
+    const distToTile = Math.max(0.00015, camera.position.distanceTo(testCenter) - testBoundR * 0.55);
+    const screenPixels = (testArcSize / distToTile) * fovFactor;
 
-    const shouldSubdivide = z < maxZ && screenPixels > splitPx;
+    const shouldSubdivide = z < maxZ && (z < minZ || screenPixels > splitPx);
 
     if (shouldSubdivide) {
       let allChildrenReady = true;
@@ -394,14 +431,15 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
             horizonCos,
             minZ,
             maxZ,
-            splitPx
+            splitPx,
+            isSurveyUltra
           );
           if (!childReady) allChildrenReady = false;
         }
       }
 
-      if (z >= minZ && !allChildrenReady) {
-        const rec = existing || createTileRecord(z, y, x, bounds);
+      if (bounds && z >= minZ && !allChildrenReady) {
+        const rec = existing || createTileRecord(z, y, x, bounds, isSurveyUltra);
         rec.wanted = true;
         rec.lastUsed = frameCounter;
         if (!rec.loaded && !rec.loading && !rec.failed) {
@@ -412,8 +450,8 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
       return allChildrenReady;
     }
 
-    if (z >= minZ) {
-      const rec = existing || createTileRecord(z, y, x, bounds);
+    if (bounds && z >= minZ) {
+      const rec = existing || createTileRecord(z, y, x, bounds, isSurveyUltra);
       rec.wanted = true;
       rec.lastUsed = frameCounter;
       if (!rec.loaded && !rec.loading && !rec.failed) {
@@ -439,14 +477,27 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
     forceEval = true;
   }
 
+  function setPhotoMode(isPhoto) {
+    const next = Boolean(isPhoto);
+    if (next === photoMode) return;
+    const prevSurvey = isSurveyUltraActive();
+    photoMode = next;
+    if (isSurveyUltraActive() !== prevSurvey) {
+      clearAllTiles();
+      forceEval = true;
+    }
+  }
+
   function update(camera) {
     frameCounter++;
     const camDist = camera.position.length();
     const surfaceAlt = camDist - moonRadius;
+    const surveyUltra = isSurveyUltraActive();
 
-    // Standard mode streams z=4..8 from orbital view (< 12.0 -> ~24,000 km);
-    // LROC QuickMap Ultra HD mode streams z=3..15 immediately (< 32.0)!
-    const needStreaming = surfaceAlt < (ultraMode ? 32.0 : 12.0);
+    // Base sphere is ALREADY crisp 8K zero-shadow NASA color albedo + 8K LOLA normals!
+    // Stream 512px `wac_albedo` tiles (z=4..8, up to 262K) when zoomed closer (< 8.5),
+    // or `wac_nac_nacroi` (z=3..15) immediately when Ultra Harita survey mode is ON (< 30.0).
+    const needStreaming = surfaceAlt < (surveyUltra ? 30.0 : 8.5);
 
     const camMoved =
       forceEval ||
@@ -472,13 +523,13 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
         const horizonCos = Math.min(0.9995, moonRadius / Math.max(moonRadius + 0.00005, camDist));
         const fovFactor = window.innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
 
-        const minZ = ultraMode ? 3 : 4;
-        const maxZ = ultraMode ? 15 : 8;
-        const splitPx = ultraMode ? 220 : 225;
+        const minZ = surveyUltra ? 3 : 4;
+        const maxZ = surveyUltra ? 15 : 8;
+        const splitPx = surveyUltra ? 220 : 280;
 
         for (let y = 0; y < 4; y++) {
           for (let x = 0; x < 8; x++) {
-            evaluateNode(2, y, x, camera, fovFactor, horizonCos, minZ, maxZ, splitPx);
+            evaluateNode(2, y, x, camera, fovFactor, horizonCos, minZ, maxZ, splitPx, surveyUltra);
           }
         }
 
@@ -488,7 +539,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
       evictOldTiles();
     }
 
-    const maxConc = ultraMode ? 14 : 8;
+    const maxConc = 14;
     while (activeLoads < maxConc && pendingQueue.length > 0) {
       const item = pendingQueue.shift();
       if (item && item.rec.wanted && !item.rec.loaded && !item.rec.loading && !item.rec.failed) {
@@ -514,23 +565,31 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
     });
 
     maxVisibleZ = highestZ;
-    const labelTable = ultraMode ? QUICKMAP_LABELS : TREK_LABELS;
+    const labelTable = surveyUltra ? QUICKMAP_LABELS : ALBEDO_LABELS;
     return {
       maxZoom: maxVisibleZ,
       resolutionLabel: labelTable[maxVisibleZ] || labelTable[3],
       visibleCount,
       loadingCount: activeLoads,
-      ultraMode,
+      ultraMode: surveyUltra,
     };
   }
 
   // =========================================================================
-  // DEDICATED LEAF-ONLY 4K ULTRA HD PHOTO CAPTURE PRELOADER
-  // Automatically pulls crisp 512x512 LROC QuickMap optical leaves (+75°N..-90°S)
-  // + NASA Moon Trek North Polar cap (+75°N..+90°N) matched 1:1+ to the EXACT
-  // cropped 4K telephoto frustum — zero wasted parent fetches, zero limb starvation!
+  // ZERO-SHADOW 4K ULTRA HD PHOTO CAPTURE PRELOADER
+  // Strictly uses shadow-free `wac_albedo` (512x512, +68°N..-68°S) + 8K true-color
+  // base + 8K LOLA LDEM_64 normals + 4K 12-bit GPU ray-marched live solar shadows!
+  // NEVER loads baked-shadow survey maps during 4K photo capture!
   // =========================================================================
-  async function preloadForCapture(camera, effectiveFullHeightPx, { onProgress = null, timeoutMs = 16000 } = {}) {
+  async function preloadForCapture(camera, effectiveFullHeightPx, { onProgress = null, timeoutMs = 15000 } = {}) {
+    // Ensure 8K LOLA normals & 4K 12-bit ray-march heightmap finished loading before rendering 4K!
+    if (lunarSurface && !lunarSurface.isLolaReady()) {
+      const waitStart = performance.now();
+      while (!lunarSurface.isLolaReady() && performance.now() - waitStart < 4000) {
+        await new Promise((r) => setTimeout(r, 80));
+      }
+    }
+
     camera.updateMatrixWorld();
     _projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_projScreenMatrix);
@@ -540,38 +599,60 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
     const horizonCos = Math.min(0.9995, moonRadius / Math.max(moonRadius + 0.00005, camDist));
     const fovFactor = effectiveFullHeightPx / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
 
-    // Collect ONLY exact leaf tiles for a given splitPx threshold (no intermediate parent waste!)
-    function collectLeaves(isUltra, minZ, maxZ, splitPx, northCapOnly = false) {
+    function collectZeroShadowLeaves(splitPx) {
       const leaves = [];
 
       function walk(z, y, x) {
-        const bounds = computeTileBounds(z, y, x, isUltra);
-        if (!bounds) return;
+        const rawRows = 1 << z;
+        const rawThetaStart = Math.PI / 12 + (y / rawRows) * Math.PI;
+        const rawThetaEnd = rawThetaStart + Math.PI / rawRows;
+        if (rawThetaStart >= Math.PI - 1e-6) return;
+        if (rawThetaEnd <= ALBEDO_MIN_THETA || rawThetaStart >= ALBEDO_MAX_THETA) return;
 
-        // If collecting North Polar cap fallback (Trek only above +75°N = theta < PI/12), skip lower tiles
-        if (northCapOnly && bounds.thetaStart >= Math.PI / 12 + 0.005) return;
+        const bounds = computeTileBounds(z, y, x, false);
+        let testSphere, testCenter, testNormal, testBoundR, testArcSize;
+        if (bounds) {
+          testSphere = bounds.sphere;
+          testCenter = bounds.worldCenter;
+          testNormal = bounds.worldNormal;
+          testBoundR = bounds.boundRadius;
+          testArcSize = bounds.arcSize;
+        } else {
+          const cols = 2 * (1 << z);
+          const phiStart = (x / cols) * Math.PI * 2;
+          const phiLen = (1 / cols) * Math.PI * 2;
+          const thetaLen = Math.min(Math.PI, rawThetaEnd) - rawThetaStart;
+          const midPhi = phiStart + phiLen * 0.5;
+          const midTheta = rawThetaStart + thetaLen * 0.5;
+          const lc = new THREE.Vector3(
+            -Math.cos(midPhi) * Math.sin(midTheta),
+            Math.cos(midTheta),
+            Math.sin(midPhi) * Math.sin(midTheta)
+          ).multiplyScalar(moonRadius);
+          testCenter = lc.clone().applyQuaternion(moonRotQuat);
+          testNormal = testCenter.clone().normalize();
+          const ah = moonRadius * thetaLen;
+          const aw = moonRadius * Math.sin(midTheta) * phiLen;
+          testBoundR = Math.hypot(aw, ah) * 0.62;
+          testArcSize = Math.max(ah, aw);
+          testSphere = new THREE.Sphere(testCenter, testBoundR);
+        }
 
-        // Generous horizon angular pad so grazing Earthrise limb tiles are ALWAYS included!
-        const angPad = Math.min(0.75, bounds.boundRadius / moonRadius + 0.08);
-        const dot = bounds.worldNormal.dot(_camDir);
-        if (dot < horizonCos - angPad) return;
+        const angPad = Math.min(0.75, testBoundR / moonRadius + 0.08);
+        if (testNormal.dot(_camDir) < horizonCos - angPad) return;
+        if (!_frustum.intersectsSphere(testSphere)) return;
 
-        if (!_frustum.intersectsSphere(bounds.sphere)) return;
+        const distToTile = Math.max(0.00015, camera.position.distanceTo(testCenter) - testBoundR * 0.55);
+        const screenPixels = (testArcSize / distToTile) * fovFactor;
 
-        const distToTile = Math.max(
-          0.00015,
-          camera.position.distanceTo(bounds.worldCenter) - bounds.boundRadius * 0.55
-        );
-        const screenPixels = (bounds.arcSize / distToTile) * fovFactor;
-
-        if (z < maxZ && (z < minZ || screenPixels > splitPx)) {
+        if (z < 8 && (z < 4 || screenPixels > splitPx)) {
           for (let dy = 0; dy < 2; dy++) {
             for (let dx = 0; dx < 2; dx++) {
               walk(z + 1, y * 2 + dy, x * 2 + dx);
             }
           }
-        } else if (z >= minZ) {
-          leaves.push({ isUltra, z, y, x, bounds, distToTile });
+        } else if (bounds && z >= 4) {
+          leaves.push({ z, y, x, bounds });
         }
       }
 
@@ -583,29 +664,25 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
       return leaves;
     }
 
-    // Adaptive target density: aim for <= 96 crisp 512px LROC QuickMap leaves (supersampled 1.35x -> 512px per ~360px)
-    // If a wide globe shot produces > 96 leaves, step splitPx gently so 100% of the visible Moon loads cleanly!
     let splitPx = 360;
-    let qLeaves = collectLeaves(true, 3, 13, splitPx, false);
-    while (qLeaves.length > 96 && splitPx < 900) {
+    let leaves = collectZeroShadowLeaves(splitPx);
+    while (leaves.length > 88 && splitPx < 950) {
       splitPx = Math.round(splitPx * 1.25);
-      qLeaves = collectLeaves(true, 3, 13, splitPx, false);
+      leaves = collectZeroShadowLeaves(splitPx);
     }
 
-    // Add NASA Moon Trek tiles ONLY if the North Polar cap (+75°N..+90°N) is visible in this crop
-    let nCapLeaves = collectLeaves(false, 4, 8, Math.round(splitPx * 0.58), true);
-    if (nCapLeaves.length > 24) {
-      nCapLeaves = collectLeaves(false, 4, 7, Math.round(splitPx * 0.85), true);
-    }
+    const total = leaves.length;
+    const prevQuadVisible = quadGroup.visible;
+    quadGroup.visible = false;
 
-    const allLeaves = [...qLeaves, ...nCapLeaves];
-    const total = allLeaves.length;
     if (total === 0) {
-      return () => {};
+      return () => {
+        quadGroup.visible = prevQuadVisible;
+      };
     }
 
     const captureGroup = new THREE.Group();
-    captureGroup.name = 'Capture_4K_LROC_Leaves';
+    captureGroup.name = 'Capture_4K_ZeroShadow_Albedo';
     moonMesh.add(captureGroup);
 
     const createdMeshes = [];
@@ -621,12 +698,11 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
           resolve();
           return;
         }
-        // Check if this exact tile is ALREADY loaded in live tileCache -> reuse texture instantly!
-        const cacheKey = `${leaf.isUltra ? 'q' : 't'}:${leaf.z}/${leaf.y}/${leaf.x}`;
+        const cacheKey = `a:${leaf.z}/${leaf.y}/${leaf.x}`;
         const cached = tileCache.get(cacheKey);
         const attachTexture = (tex, owned) => {
           const r = tileShellRadius(leaf.z) + 0.00004;
-          const segs = leaf.z <= 3 ? 32 : leaf.z === 4 ? 22 : leaf.z === 5 ? 16 : 12;
+          const segs = leaf.z <= 4 ? 22 : leaf.z === 5 ? 16 : 12;
           const geo = buildLocalOriginPatchGeometry(
             r,
             segs,
@@ -637,7 +713,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
             leaf.bounds.localCenter,
             leaf.bounds.vBottom
           );
-          const mat = createTileMaterial(leaf.z, leaf.bounds, 1.0, 1.0);
+          const mat = createTileMaterial(leaf.z, leaf.bounds, 1.0, false);
           setMatTexture(mat, tex);
 
           const mesh = new THREE.Mesh(geo, mat);
@@ -656,7 +732,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
           return;
         }
 
-        const url = buildTileUrl(leaf.isUltra, leaf.z, leaf.y, leaf.x);
+        const url = buildTileUrl(false, leaf.z, leaf.y, leaf.x);
         textureLoader.load(
           url,
           (tex) => {
@@ -666,9 +742,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
             tex.wrapT = THREE.ClampToEdgeWrapping;
             tex.generateMipmaps = true;
             tex.minFilter = THREE.LinearMipmapLinearFilter;
-            if (renderer && renderer.initTexture) {
-              renderer.initTexture(tex);
-            }
+            if (renderer && renderer.initTexture) renderer.initTexture(tex);
             attachTexture(tex, true);
             completed++;
             if (onProgress) onProgress(completed, total);
@@ -683,23 +757,18 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
         );
       });
 
-    // Concurrency pool (16 parallel downloads so network saturates cleanly without browser stalls)
     const CONCURRENCY = 16;
     let cursor = 0;
     const worker = async () => {
-      while (cursor < allLeaves.length && performance.now() < deadline) {
+      while (cursor < leaves.length && performance.now() < deadline) {
         const idx = cursor++;
-        await loadLeaf(allLeaves[idx]);
+        await loadLeaf(leaves[idx]);
       }
     };
     await Promise.race([
-      Promise.all(Array.from({ length: Math.min(CONCURRENCY, allLeaves.length) }, worker)),
+      Promise.all(Array.from({ length: Math.min(CONCURRENCY, leaves.length) }, worker)),
       new Promise((r) => setTimeout(r, timeoutMs)),
     ]);
-
-    // Temporarily hide live quadGroup so ONLY our crisp full-opacity 4K capture leaves render!
-    const prevQuadVisible = quadGroup.visible;
-    quadGroup.visible = false;
 
     return function cleanupCaptureTiles() {
       quadGroup.visible = prevQuadVisible;
@@ -719,6 +788,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
     preloadForCapture,
     setAtlasMode,
     setUltraMode,
+    setPhotoMode,
     isUltraMode: () => ultraMode,
   };
 }

@@ -46,9 +46,11 @@ export function createPhotoExposureController({
   renderer,
   lensFlare,
   spaceEnv,
+  lunarSurface,
   getMoonQuadtree,
   getSunWorldPos,
   getLang,
+  onPhotoModeChange,
 }) {
   let photoMode = false;
   let shutterIdx = NOMINAL_SHUTTER_IDX;
@@ -169,6 +171,7 @@ export function createPhotoExposureController({
     photoMode = Boolean(active);
     if (!photoMode && cropActive) exitCropMode();
     document.body.classList.toggle('photo-mode-open', photoMode);
+    if (onPhotoModeChange) onPhotoModeChange(photoMode);
     applyOptics();
   }
 
@@ -234,7 +237,10 @@ export function createPhotoExposureController({
           : `Preparing 4K LROC orbital data (${outW} × ${outH})...`
       );
 
-      // 1. Pre-stream dedicated high-resolution 512px LROC QuickMap leaves matched 1:1+ to the 4K frustum!
+      // 1. Pre-stream dedicated zero-shadow 512px LROC albedo leaves + enable 40-step ray-marched solar shadows!
+      if (lunarSurface && lunarSurface.setCaptureQuality) {
+        lunarSurface.setCaptureQuality(true);
+      }
       camera.setViewOffset(winW, winH, safeRx, safeRy, safeRw, safeRh);
       camera.updateProjectionMatrix();
       const qt = getMoonQuadtree ? getMoonQuadtree() : null;
@@ -245,8 +251,8 @@ export function createPhotoExposureController({
           onProgress: (done, total) => {
             showToast(
               lang === 'tr'
-                ? `4K LROC yüzey verileri indiriliyor (${done}/${total})...`
-                : `Streaming 4K LROC surface tiles (${done}/${total})...`
+                ? `4K fiziksel yüzey & gölge hesaplanıyor (${done}/${total})...`
+                : `Streaming 4K physical albedo & shadows (${done}/${total})...`
             );
           },
         });
@@ -287,6 +293,9 @@ export function createPhotoExposureController({
       }
 
       // 5. Dispose temporary capture leaves & restore live star scale, camera & WebGL viewport
+      if (lunarSurface && lunarSurface.setCaptureQuality) {
+        lunarSurface.setCaptureQuality(false);
+      }
       if (cleanupCaptureTiles) {
         cleanupCaptureTiles();
         cleanupCaptureTiles = null;
@@ -324,6 +333,9 @@ export function createPhotoExposureController({
       );
     } catch (err) {
       console.error('4K capture error:', err);
+      if (lunarSurface && lunarSurface.setCaptureQuality) {
+        lunarSurface.setCaptureQuality(false);
+      }
       if (cleanupCaptureTiles) {
         cleanupCaptureTiles();
         cleanupCaptureTiles = null;
