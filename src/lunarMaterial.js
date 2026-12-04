@@ -19,20 +19,12 @@ import * as THREE from 'three';
  *     extreme telephoto 4K crops crisp and granular with zero UV seams or tiling.
  */
 
-const LOLA_DEM_URL = '/moon_lola_dem_2k.webp';
 const LOLA_NORMAL_URL = '/moon_lola_normal_4k.webp';
-
-// Exact 1:1 physical lunar elevation half-range: ±11.0 km on 1737.4 km mean radius
-const REAL_ELEV_RATIO = 11.0 / 1737.4;
 
 const LUNAR_VERTEX_SHADER = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
 
-uniform sampler2D uLolaDem;
-uniform float uHasLola;
-uniform float uMoonRadius;
-uniform float uDispScale;
 uniform vec4 uTileBounds;
 uniform float uTileVBottom;
 
@@ -58,14 +50,10 @@ void main() {
   );
   vGlobalUv = globalUv;
 
-  // Real physical LOLA 3D elevation displacement (smoothly attenuated below ~300 km alt
-  // so sub-km NAC landing-site flyovers and site markers stay flush on the surface)
-  float camDist = length(cameraPosition);
-  float dispFade = smoothstep(uMoonRadius + 0.05, uMoonRadius + 0.78, camDist);
-  float demH = uHasLola > 0.5 ? (texture2D(uLolaDem, globalUv).r - 0.5) * 2.0 : 0.0;
-  vec3 displacedPos = position + nObj * (demH * uDispScale * dispFade);
-
-  vec4 worldPos4 = modelMatrix * vec4(displacedPos, 1.0);
+  // Keep exact mathematical spherical geometry (zero dual-mesh vertex interpenetration between
+  // the 320x320 base sphere and streaming quadtree patches -> 0% blurry base-sphere poke-through!).
+  // All 3D crater & mountain topographic relief is rendered per-pixel via the 4K NASA LOLA Normal Map.
+  vec4 worldPos4 = modelMatrix * vec4(position, 1.0);
   vWorldPos = worldPos4.xyz;
 
   mat3 normalMatWorld = mat3(modelMatrix);
@@ -186,6 +174,9 @@ void main() {
   vec3 L = normalize(uSunDir);
 
   // 1. Macro NASA LRO LOLA 4K Scientific Normal Map (true 3D craters, ridges & mountain massifs)
+  // Smoothly dial back macro 1.9km LOLA normal weight on extreme close-ups so sub-km LROC crater
+  // details stay razor-crisp while orbital & Earthrise views keep full dramatic 3D topographic relief.
+  float lolaStrength = mix(0.62, 1.05, smoothstep(5.2, 7.5, length(cameraPosition)));
   vec3 nLola = uHasLola > 0.5
     ? (texture2D(uLolaNormal, vGlobalUv).xyz * 2.0 - 1.0)
     : vec3(0.0, 0.0, 1.0);
@@ -208,8 +199,8 @@ void main() {
   float opticalWeight = 0.022 * smoothstep(0.06, 0.32, max(dot(N_sphere, V), 0.0));
 
   vec3 N_surf = normalize(
-    T_east * (nLola.x * 1.12 + microSlopeX) +
-    B_north * (nLola.y * 1.12 + microSlopeY) +
+    T_east * (nLola.x * lolaStrength + microSlopeX) +
+    B_north * (nLola.y * lolaStrength + microSlopeY) +
     N_sphere * max(nLola.z, 0.18) -
     surfGrad * opticalWeight
   );
@@ -262,45 +253,20 @@ export function createLunarSurfaceSystem(renderer, moonRadius = 5) {
   const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 8;
   const loader = new THREE.TextureLoader();
 
-  // 1x1 neutral fallback textures until LOLA 2K DEM & 4K Normal finish loading (<150ms)
-  const neutralDem = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
-  neutralDem.needsUpdate = true;
+  const neutralFallback = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+  neutralFallback.needsUpdate = true;
   const neutralNorm = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
   neutralNorm.needsUpdate = true;
 
   const shared = {
-    uLolaDem: { value: neutralDem },
     uLolaNormal: { value: neutralNorm },
     uHasLola: { value: 0.0 },
     uSunDir: { value: new THREE.Vector3(1, 0, 0) },
     uEarthDir: { value: new THREE.Vector3(0, 0, 1) },
     uEarthshine: { value: 0.03 },
-    uMoonRadius: { value: moonRadius },
-    uDispScale: { value: moonRadius * REAL_ELEV_RATIO },
     uSunIrradiance: { value: 2.58 },
     uAtlasMode: { value: 0.0 },
   };
-
-  let demLoaded = false;
-  let normLoaded = false;
-  const checkLolaReady = () => {
-    if (demLoaded && normLoaded) {
-      shared.uHasLola.value = 1.0;
-    }
-  };
-
-  loader.load(LOLA_DEM_URL, (tex) => {
-    tex.colorSpace = THREE.NoColorSpace;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.minFilter = THREE.LinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    tex.generateMipmaps = false;
-    tex.needsUpdate = true;
-    shared.uLolaDem.value = tex;
-    demLoaded = true;
-    checkLolaReady();
-  });
 
   loader.load(LOLA_NORMAL_URL, (tex) => {
     tex.colorSpace = THREE.NoColorSpace;
@@ -312,8 +278,7 @@ export function createLunarSurfaceSystem(renderer, moonRadius = 5) {
     tex.generateMipmaps = true;
     tex.needsUpdate = true;
     shared.uLolaNormal.value = tex;
-    normLoaded = true;
-    checkLolaReady();
+    shared.uHasLola.value = 1.0;
   });
 
   function createMaterial(
@@ -333,20 +298,17 @@ export function createLunarSurfaceSystem(renderer, moonRadius = 5) {
     const tb = tileBounds || new THREE.Vector4(0, 1, 0, 1);
     return new THREE.ShaderMaterial({
       uniforms: {
-        uMap: { value: albedoTex || neutralDem },
+        uMap: { value: albedoTex || neutralFallback },
         uOpacity: { value: opacity },
         uDetailBoost: { value: detailBoost },
         uTileBounds: { value: tb },
         uTileVBottom: { value: tileVBottom },
         // Shared references — updating shared.* updates base sphere & every tile instantly!
-        uLolaDem: shared.uLolaDem,
         uLolaNormal: shared.uLolaNormal,
         uHasLola: shared.uHasLola,
         uSunDir: shared.uSunDir,
         uEarthDir: shared.uEarthDir,
         uEarthshine: shared.uEarthshine,
-        uMoonRadius: shared.uMoonRadius,
-        uDispScale: shared.uDispScale,
         uSunIrradiance: shared.uSunIrradiance,
         uAtlasMode: shared.uAtlasMode,
       },

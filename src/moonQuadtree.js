@@ -238,9 +238,14 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
     }
   }
 
+  function tileShellRadius(z) {
+    // Strictly above base sphere sagitta & strictly monotonic per zoom level -> ZERO poke-through!
+    return moonRadius + (z <= 9 ? 0.00042 + (z - 2) * 0.000032 : 0.00066 + (z - 9) * 0.000010);
+  }
+
   function createTileRecord(z, y, x, bounds) {
     const key = `${ultraMode ? 'q' : 't'}:${z}/${y}/${x}`;
-    const r = moonRadius + 0.00010 + (z - 2) * 0.000018;
+    const r = tileShellRadius(z);
     const segs = z <= 3 ? 28 : z === 4 ? 18 : z === 5 ? 14 : z <= 8 ? 10 : 8;
     const geo = buildLocalOriginPatchGeometry(
       r,
@@ -620,8 +625,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
         const cacheKey = `${leaf.isUltra ? 'q' : 't'}:${leaf.z}/${leaf.y}/${leaf.x}`;
         const cached = tileCache.get(cacheKey);
         const attachTexture = (tex, owned) => {
-          const r = moonRadius + 0.00014 + (leaf.z - 2) * 0.000018;
-          // High vertex density on capture tiles so 3D LOLA mountain horizon is ultra-smooth at 4K!
+          const r = tileShellRadius(leaf.z) + 0.00004;
           const segs = leaf.z <= 3 ? 32 : leaf.z === 4 ? 22 : leaf.z === 5 ? 16 : 12;
           const geo = buildLocalOriginPatchGeometry(
             r,
