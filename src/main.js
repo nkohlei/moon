@@ -9,6 +9,7 @@ import { createTimeController } from './timeController.js';
 import { createPhotoExposureController } from './photoExposure.js';
 import { createLensFlareSystem } from './lensFlare.js';
 import { createSpaceEnvironment } from './spaceEnvironment.js';
+import { createLunarSurfaceSystem } from './lunarMaterial.js';
 import { createMoonQuadtree } from './moonQuadtree.js';
 import { createUltraZoomMapSystem } from './lrocSurfaceOverlay.js';
 import { createCameraController } from './cameraController.js';
@@ -21,10 +22,10 @@ const MOON_RADIUS = 5;
 
 // --- ENGINE STATE ---
 let scene, camera, renderer, labelRenderer, controls, moon;
-let sunSystem, lensFlare, spaceEnv, moonQuadtree, ultraMaps, camController, timeController, photoExposure;
+let sunSystem, lensFlare, spaceEnv, lunarSurface, moonQuadtree, ultraMaps, camController, timeController, photoExposure;
 let currentEphemeris = null;
 let lastEphemerisMs = 0;
-let shadedMaterial, atlasMaterial;
+let moonMaterial = null;
 let atlasMode = false;
 let hudVisible = true;
 let markersVisible = true;
@@ -110,42 +111,20 @@ function loadMoon() {
 
       const geometry = new THREE.SphereGeometry(MOON_RADIUS, 320, 320);
 
-      shadedMaterial = new THREE.MeshStandardMaterial({
-        map: albedoTex,
-        roughness: 0.96,
-        metalness: 0.0,
+      // Shared Photorealistic Lunar Regolith + NASA LRO LOLA 3D Elevation & Normal Shader
+      moonMaterial = lunarSurface.createMaterial(albedoTex, {
+        transparent: false,
+        opacity: 1.0,
+        depthWrite: true,
       });
-      // Analytic screen-space derivative AA strictly on dim grazing backlit crescents:
-      // Eliminates stippled pixel dots on razor-thin backlit crescents WITHOUT darkening
-      // the bright sunlit lunar limb (zero black border when Earth rises behind the Moon!).
-      shadedMaterial.onBeforeCompile = (shader) => {
-        shader.fragmentShader = shader.fragmentShader.replace(
-          '#include <opaque_fragment>',
-          `
-          float _limbNV = clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 );
-          float _limbFW = max( fwidth( _limbNV ), 0.008 );
-          float _limbAA = smoothstep( 0.0, _limbFW * 1.9, _limbNV );
-          float _peakLuma = max( outgoingLight.r, max( outgoingLight.g, outgoingLight.b ) );
-          float _backlitMask = 1.0 - smoothstep( 0.06, 0.30, _peakLuma );
-          outgoingLight *= mix( 1.0, _limbAA, _backlitMask );
-          #include <opaque_fragment>
-          `
-        );
-      };
+      lunarSurface.setAtlasMode(atlasMode);
 
-      // Match exact sunlit physical radiance of MeshStandardMaterial (sunLight 8.2 / PI ≈ 2.61, tint 0xfffdf8)
-      // so Atlas mode renders the entire Moon (including the dark hemisphere) at authentic sunlit brightness!
-      atlasMaterial = new THREE.MeshBasicMaterial({
-        map: albedoTex,
-        color: new THREE.Color(2.55, 2.51, 2.42),
-      });
-
-      moon = new THREE.Mesh(geometry, atlasMode ? atlasMaterial : shadedMaterial);
+      moon = new THREE.Mesh(geometry, moonMaterial);
       moon.rotation.y = -Math.PI / 2;
       scene.add(moon);
 
-      // 1. Live Google Earth-style 131K (100 m/px, z=4..8) NASA Moon Trek Spherical Quadtree!
-      moonQuadtree = createMoonQuadtree(moon, MOON_RADIUS, renderer);
+      // 1. Live Google Earth-style 131K (100 m/px) / LROC QuickMap 0.33 m/px Spherical Quadtree!
+      moonQuadtree = createMoonQuadtree(moon, MOON_RADIUS, renderer, lunarSurface);
 
       // 2. Sub-meter 0.5 m/px Apollo LROC NAC ultra-zoom overlays stacked on top of z=8!
       ultraMaps = createUltraZoomMapSystem(moon, MOON_RADIUS, renderer);
@@ -802,9 +781,7 @@ function setupUI() {
   atlasBtn.addEventListener('click', () => {
     atlasMode = !atlasMode;
     atlasBtn.classList.toggle('active', atlasMode);
-    if (moon && shadedMaterial && atlasMaterial) {
-      moon.material = atlasMode ? atlasMaterial : shadedMaterial;
-    }
+    if (lunarSurface) lunarSurface.setAtlasMode(atlasMode);
     if (moonQuadtree) moonQuadtree.setAtlasMode(atlasMode);
     if (ultraMaps) ultraMaps.setAtlasMode(atlasMode);
   });
@@ -1045,12 +1022,17 @@ function applySimulationDate(dateObj) {
   currentEphemeris = computeRealTimeEphemeris(dateObj, MOON_RADIUS);
   sunSystem.update(currentEphemeris);
   spaceEnv.update(currentEphemeris);
+  if (lunarSurface) lunarSurface.updateLighting(currentEphemeris);
   updateEphemerisReadouts();
 }
 
 // --- MAIN LOOP ---
 function animate() {
   requestAnimationFrame(animate);
+
+  // CRITICAL: Pause live quadtree & WebGL viewport loop while native 4K UHD capture is preloading/rendering
+  // so live framing never clobbers the cropped 4K viewOffset or evicts freshly preloaded LROC tiles!
+  if (photoExposure && photoExposure.isCapturing()) return;
 
   const now = performance.now();
   const camState = camController.update(now);
@@ -1122,6 +1104,8 @@ function init() {
     sunSystem = createSunSystem(scene, currentEphemeris);
     lensFlare = createLensFlareSystem(document.getElementById('lens-flare-canvas'), MOON_RADIUS);
     spaceEnv = createSpaceEnvironment(scene, currentEphemeris, renderer);
+    lunarSurface = createLunarSurfaceSystem(renderer, MOON_RADIUS);
+    lunarSurface.updateLighting(currentEphemeris);
     photoExposure = createPhotoExposureController({
       scene,
       camera,

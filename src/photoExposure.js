@@ -226,20 +226,30 @@ export function createPhotoExposureController({
     const prevSize = new THREE.Vector2();
     renderer.getSize(prevSize);
 
+    let cleanupCaptureTiles = null;
     try {
       showToast(
         lang === 'tr'
-          ? `4K Ultra HD işleniyor (${outW} × ${outH})...`
-          : `Rendering 4K Ultra HD (${outW} × ${outH})...`
+          ? `4K LROC uydu verileri hazırlanıyor (${outW} × ${outH})...`
+          : `Preparing 4K LROC orbital data (${outW} × ${outH})...`
       );
 
-      // 1. Pre-stream high-resolution NASA LRO / LROC QuickMap tiles matched to the exact 4K telephoto frustum!
+      // 1. Pre-stream dedicated high-resolution 512px LROC QuickMap leaves matched 1:1+ to the 4K frustum!
       camera.setViewOffset(winW, winH, safeRx, safeRy, safeRw, safeRh);
       camera.updateProjectionMatrix();
       const qt = getMoonQuadtree ? getMoonQuadtree() : null;
       if (qt && qt.preloadForCapture) {
         const effectiveFullH = outH * (winH / safeRh);
-        await qt.preloadForCapture(camera, effectiveFullH, 4500);
+        cleanupCaptureTiles = await qt.preloadForCapture(camera, effectiveFullH, {
+          timeoutMs: 16000,
+          onProgress: (done, total) => {
+            showToast(
+              lang === 'tr'
+                ? `4K LROC yüzey verileri indiriliyor (${done}/${total})...`
+                : `Streaming 4K LROC surface tiles (${done}/${total})...`
+            );
+          },
+        });
       }
 
       // 2. Scale fixed-pixel star sprites to match 4K output density & apply exact current Shutter/ISO + Stars toggle
@@ -248,7 +258,7 @@ export function createPhotoExposureController({
       spaceEnv.setStarExposure(photoMode ? evDelta : 0, lensFlare.getSunGlare(), photoMode, true);
       spaceEnv.setCapturePointScale(starScale4k);
 
-      // 3. Render selected frustum natively at true 4K Ultra HD resolution
+      // 3. Render selected frustum natively at true 4K Ultra HD resolution (hardware 4x MSAA backbuffer)
       renderer.setPixelRatio(1);
       renderer.setSize(outW, outH, false);
       camera.setViewOffset(winW, winH, safeRx, safeRy, safeRw, safeRh);
@@ -276,7 +286,11 @@ export function createPhotoExposureController({
         });
       }
 
-      // 5. Restore live star scale, camera & WebGL viewport immediately
+      // 5. Dispose temporary capture leaves & restore live star scale, camera & WebGL viewport
+      if (cleanupCaptureTiles) {
+        cleanupCaptureTiles();
+        cleanupCaptureTiles = null;
+      }
       spaceEnv.setCapturePointScale(1.0);
       camera.clearViewOffset();
       camera.updateProjectionMatrix();
@@ -310,6 +324,10 @@ export function createPhotoExposureController({
       );
     } catch (err) {
       console.error('4K capture error:', err);
+      if (cleanupCaptureTiles) {
+        cleanupCaptureTiles();
+        cleanupCaptureTiles = null;
+      }
       spaceEnv.setCapturePointScale(1.0);
       camera.clearViewOffset();
       camera.updateProjectionMatrix();
@@ -506,6 +524,7 @@ export function createPhotoExposureController({
     setPhotoMode,
     isPhotoMode: () => photoMode,
     isCropActive: () => cropActive,
+    isCapturing: () => capturing,
     refreshLang: syncUI,
   };
 }

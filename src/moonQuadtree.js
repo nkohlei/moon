@@ -1,18 +1,20 @@
 import * as THREE from 'three';
 
 /**
- * Dual-Tier Google Earth / LROC QuickMap Spherical Quadtree LOD Streaming Engine.
+ * Dual-Tier Google Earth / LROC QuickMap Spherical Quadtree LOD Streaming Engine
+ * + Dedicated Leaf-Only Native 4K UHD LROC Photo Capture Preloader.
  *
- * 1. Standard Mode (Default, Ultra Harita OFF):
- *    Streams NASA Moon Trek's global LRO WAC 303ppd (256px tiles, z=4..8, up to 131K / 100 m/px).
+ * 1. Live Browsing:
+ *    - Standard Mode (Default, Ultra Harita OFF): NASA Moon Trek LRO WAC 303ppd (256px, z=4..8)
+ *    - Ultra Harita ON: LROC QuickMap `wac_nac_nacroi` (512px, z=3..15, down to 0.33 m/px!)
+ *    - Uses the shared `lunarSurface` ShaderMaterial so every tile matches the base sphere's
+ *      3D NASA LOLA elevation displacement, LOLA normal map & Lommel-Seeliger photometry seamlessly!
  *
- * 2. Ultra HD Mode (Ultra Harita ON):
- *    Streams LROC QuickMap's official live `wac_nac_nacroi` global-to-submeter pyramid:
- *      https://lroc-tiles.quickmap.io/tiles/wac_nac_nacroi/lunar-eqc/{z+1}/{x}/{y}.jpg
- *    - 512x512 tiles (4x pixel density at every zoom level!)
- *    - Seamless continuous zoom from z=3 (8K) -> z=8 (262K · 50 m/px) -> z=11 (2M · 6 m/px)
- *      -> z=13 (8M · 1.5 m/px NAC) -> z=15 (33M · 0.33 m/px LROC NAC!)
- *    - Local-origin tile vertex geometry eliminates 32-bit float jitter down to 75m altitude!
+ * 2. Native 4K UHD Photo Capture (`preloadForCapture`):
+ *    - Automatically streams crisp 512x512 LROC QuickMap leaves (+75°N..-90°S) + NASA Moon Trek
+ *      North Polar cap (+75°N..+90°N) matched to the EXACT cropped telephoto 4K frustum.
+ *    - Fetches ONLY the exact target leaf tiles (zero wasted parent slots!), covers grazing
+ *      horizon limbs at full 1:1+ optical density, and reports live download progress.
  */
 
 const TREK_WMTS_BASE =
@@ -46,7 +48,6 @@ const QUICKMAP_LABELS = {
 };
 
 // Build spherical patch geometry centered around its own local origin (prevents 32-bit float jitter at z=15!)
-// Supports vMin UV clipping so QuickMap lunar-eqc South Pole tiles stop cleanly at -90°S with zero black padding!
 function buildLocalOriginPatchGeometry(
   r,
   segs,
@@ -103,7 +104,7 @@ function buildLocalOriginPatchGeometry(
   return geo;
 }
 
-export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
+export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurface = null) {
   const quadGroup = new THREE.Group();
   quadGroup.name = 'NASA_LROC_Quadtree';
   moonMesh.add(quadGroup);
@@ -117,8 +118,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
 
   const tileCache = new Map();
   let activeLoads = 0;
-  let atlasMode = false;
-  let ultraMode = false; // Default OFF: fast standard Trek WAC; ON: LROC QuickMap 0.33 m/px Ultra HD!
+  let ultraMode = false; // Default OFF: standard Trek WAC; ON: LROC QuickMap 0.33 m/px Ultra HD!
   let forceEval = false;
   let frameCounter = 0;
   let lastCamPos = new THREE.Vector3(999, 999, 999);
@@ -139,19 +139,17 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
 
     // CRITICAL GEOREFERENCING:
     // - NASA Moon Trek 303ppd starts at +90°N (theta = 0).
-    // - LROC QuickMap `lunar-eqc` tile matrix starts at EXACTLY +75.0°N (theta = 15° = PI/12)
-    //   and steps down by 180°/rows per tile to -90°S (theta = PI)!
+    // - LROC QuickMap `lunar-eqc` tile matrix starts at EXACTLY +75.0°N (theta = PI/12)
+    //   and steps down by 180°/rows per tile to -90°S (theta = PI).
     const thetaOrigin = isUltra ? Math.PI / 12 : 0;
     const rawThetaStart = thetaOrigin + (y / rows) * Math.PI;
     const rawThetaEnd = rawThetaStart + fullThetaLen;
 
-    // Skip tiles completely past the South Pole (-90°S)
     if (rawThetaStart >= Math.PI - 1e-6) return null;
 
     const thetaStart = rawThetaStart;
     const thetaEnd = Math.min(Math.PI, rawThetaEnd);
     const thetaLen = thetaEnd - thetaStart;
-    // Exact bottom UV inside the 512x512 JPEG so clipped South Pole tiles never show black padding!
     const vBottom = 1.0 - thetaLen / fullThetaLen;
 
     const midPhi = phiStart + phiLen * 0.5;
@@ -166,7 +164,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     const worldCenter = localCenter.clone().applyQuaternion(moonRotQuat);
     const arcHeight = moonRadius * thetaLen;
     const arcWidth = moonRadius * Math.sin(midTheta) * phiLen;
-    const boundRadius = Math.hypot(arcWidth, arcHeight) * 0.60;
+    const boundRadius = Math.hypot(arcWidth, arcHeight) * 0.62;
 
     return {
       phiStart,
@@ -183,12 +181,67 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     };
   }
 
+  function createTileMaterial(z, bounds, opacity = 0.0, detailBoost = 1.0) {
+    const tileBoundsVec = new THREE.Vector4(
+      bounds.phiStart / (Math.PI * 2),
+      bounds.phiLen / (Math.PI * 2),
+      bounds.thetaStart / Math.PI,
+      bounds.thetaLen / Math.PI
+    );
+    if (lunarSurface) {
+      return lunarSurface.createMaterial(null, {
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -(z * 2),
+        polygonOffsetUnits: -(z * 2),
+        detailBoost,
+        tileBounds: tileBoundsVec,
+        tileVBottom: bounds.vBottom,
+      });
+    }
+    return new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.96,
+      metalness: 0.0,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -(z * 2),
+      polygonOffsetUnits: -(z * 2),
+    });
+  }
+
+  function setMatOpacity(mat, op) {
+    if (mat.uniforms && mat.uniforms.uOpacity) {
+      mat.uniforms.uOpacity.value = op;
+    } else {
+      mat.opacity = op;
+    }
+  }
+
+  function getMatOpacity(mat) {
+    if (mat.uniforms && mat.uniforms.uOpacity) {
+      return mat.uniforms.uOpacity.value;
+    }
+    return mat.opacity;
+  }
+
+  function setMatTexture(mat, tex) {
+    if (mat.uniforms && mat.uniforms.uMap) {
+      mat.uniforms.uMap.value = tex;
+    } else {
+      mat.map = tex;
+      mat.needsUpdate = true;
+    }
+  }
+
   function createTileRecord(z, y, x, bounds) {
     const key = `${ultraMode ? 'q' : 't'}:${z}/${y}/${x}`;
-    // Strictly monotonic radius above base 320x320 sphere + strictly higher curvature segments ->
-    // ZERO diamond checkerboard z-fighting at z=3..5 AND well below 180m min altitude at z=15!
-    const r = moonRadius + 0.00008 + (z - 2) * 0.000018;
-    const segs = z <= 3 ? 24 : z === 4 ? 14 : z === 5 ? 10 : z <= 8 ? 8 : 6;
+    const r = moonRadius + 0.00010 + (z - 2) * 0.000018;
+    const segs = z <= 3 ? 28 : z === 4 ? 18 : z === 5 ? 14 : z <= 8 ? 10 : 8;
     const geo = buildLocalOriginPatchGeometry(
       r,
       segs,
@@ -200,43 +253,8 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
       bounds.vBottom
     );
 
-    const shadedMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.96,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -(z * 2),
-      polygonOffsetUnits: -(z * 2),
-    });
-    shadedMat.onBeforeCompile = (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <opaque_fragment>',
-        `
-        float _limbNV = clamp( dot( geometryNormal, geometryViewDir ), 0.0, 1.0 );
-        float _limbFW = max( fwidth( _limbNV ), 0.008 );
-        float _limbAA = smoothstep( 0.0, _limbFW * 1.9, _limbNV );
-        float _peakLuma = max( outgoingLight.r, max( outgoingLight.g, outgoingLight.b ) );
-        float _backlitMask = 1.0 - smoothstep( 0.06, 0.30, _peakLuma );
-        outgoingLight *= mix( 1.0, _limbAA, _backlitMask );
-        #include <opaque_fragment>
-        `
-      );
-    };
-
-    const atlasMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(2.55, 2.51, 2.42),
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -(z * 2),
-      polygonOffsetUnits: -(z * 2),
-    });
-
-    const mesh = new THREE.Mesh(geo, atlasMode ? atlasMat : shadedMat);
+    const mat = createTileMaterial(z, bounds, 0.0, 1.0);
+    const mesh = new THREE.Mesh(geo, mat);
     mesh.position.copy(bounds.localCenter);
     mesh.visible = false;
     mesh.renderOrder = z;
@@ -251,8 +269,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
       bounds,
       mesh,
       geo,
-      shadedMat,
-      atlasMat,
+      mat,
       texture: null,
       loaded: false,
       loading: false,
@@ -264,12 +281,11 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     return rec;
   }
 
-  function buildTileUrl(rec) {
-    if (rec.isUltra) {
-      // LROC QuickMap `wac_nac_nacroi/lunar-eqc`: qz = z + 1, {qz}/{x}/{y}.jpg (512x512 tiles!)
-      return `${QUICKMAP_ULTRA_BASE}/${rec.z + 1}/${rec.x}/${rec.y}.jpg`;
+  function buildTileUrl(isUltra, z, y, x) {
+    if (isUltra) {
+      return `${QUICKMAP_ULTRA_BASE}/${z + 1}/${x}/${y}.jpg`;
     }
-    return `${TREK_WMTS_BASE}/${rec.z}/${rec.y}/${rec.x}.jpg`;
+    return `${TREK_WMTS_BASE}/${z}/${y}/${x}.jpg`;
   }
 
   function startLoad(rec) {
@@ -278,7 +294,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     rec.loading = true;
     activeLoads++;
 
-    const url = buildTileUrl(rec);
+    const url = buildTileUrl(rec.isUltra, rec.z, rec.y, rec.x);
     textureLoader.load(
       url,
       (tex) => {
@@ -295,10 +311,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
         tex.generateMipmaps = true;
         tex.minFilter = THREE.LinearMipmapLinearFilter;
         rec.texture = tex;
-        rec.shadedMat.map = tex;
-        rec.shadedMat.needsUpdate = true;
-        rec.atlasMat.map = tex;
-        rec.atlasMat.needsUpdate = true;
+        setMatTexture(rec.mat, tex);
         rec.loaded = true;
       },
       undefined,
@@ -313,8 +326,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
   function disposeRecord(rec) {
     quadGroup.remove(rec.mesh);
     rec.geo.dispose();
-    rec.shadedMat.dispose();
-    rec.atlasMat.dispose();
+    rec.mat.dispose();
     if (rec.texture) rec.texture.dispose();
     tileCache.delete(rec.key);
   }
@@ -345,10 +357,10 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     const key = `${ultraMode ? 'q' : 't'}:${z}/${y}/${x}`;
     const existing = tileCache.get(key);
     const bounds = existing ? existing.bounds : computeTileBounds(z, y, x, ultraMode);
-    if (!bounds) return true; // Past South Pole (-90°S), nothing to render here
+    if (!bounds) return true;
 
-    // 1. Backface horizon culling
-    const angPad = Math.min(0.68, bounds.boundRadius / moonRadius + 0.04);
+    // 1. Backface horizon culling (generous angular pad so horizon limb tiles always stream cleanly!)
+    const angPad = Math.min(0.72, bounds.boundRadius / moonRadius + 0.06);
     const dot = bounds.worldNormal.dot(_camDir);
     if (dot < horizonCos - angPad) return false;
 
@@ -388,7 +400,6 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
         rec.wanted = true;
         rec.lastUsed = frameCounter;
         if (!rec.loaded && !rec.loading && !rec.failed) {
-          // Parents always load before deeper children for seamless progressive sharpening
           pendingQueue.push({ rec, priority: distToTile * 0.35 + z * 0.001 });
         }
         return rec.loaded;
@@ -410,12 +421,9 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
   }
 
   function setAtlasMode(isAtlas) {
-    atlasMode = Boolean(isAtlas);
-    tileCache.forEach((rec) => {
-      const op = rec.mesh.material.opacity;
-      rec.mesh.material = atlasMode ? rec.atlasMat : rec.shadedMat;
-      rec.mesh.material.opacity = op;
-    });
+    if (lunarSurface) {
+      lunarSurface.setAtlasMode(isAtlas);
+    }
   }
 
   function setUltraMode(isUltra) {
@@ -431,9 +439,9 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     const camDist = camera.position.length();
     const surfaceAlt = camDist - moonRadius;
 
-    // Standard mode streams z=4..8 when zoomed closer (< 6.8);
-    // LROC QuickMap Ultra HD mode streams z=3..15 (0.33 m/px!) immediately from global orbit (< 28.0)!
-    const needStreaming = surfaceAlt < (ultraMode ? 28.0 : 6.8);
+    // Standard mode streams z=4..8 from orbital view (< 12.0 -> ~24,000 km);
+    // LROC QuickMap Ultra HD mode streams z=3..15 immediately (< 32.0)!
+    const needStreaming = surfaceAlt < (ultraMode ? 32.0 : 12.0);
 
     const camMoved =
       forceEval ||
@@ -461,10 +469,8 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
 
         const minZ = ultraMode ? 3 : 4;
         const maxZ = ultraMode ? 15 : 8;
-        // QuickMap tiles are 512px -> splitting at 220 screen px keeps ~2.3x supersampled Ultra HD density!
-        const splitPx = ultraMode ? 220 : 230;
+        const splitPx = ultraMode ? 220 : 225;
 
-        // Start traversal at z=2 root grid (8x4 = 32 lightweight roots)
         for (let y = 0; y < 4; y++) {
           for (let x = 0; x < 8; x++) {
             evaluateNode(2, y, x, camera, fovFactor, horizonCos, minZ, maxZ, splitPx);
@@ -490,12 +496,13 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     tileCache.forEach((rec) => {
       if (rec.wanted && rec.loaded) {
         rec.mesh.visible = true;
-        rec.mesh.material.opacity = Math.min(1.0, rec.mesh.material.opacity + 0.18);
+        setMatOpacity(rec.mat, Math.min(1.0, getMatOpacity(rec.mat) + 0.18));
         if (rec.z > highestZ) highestZ = rec.z;
         visibleCount++;
       } else if (rec.mesh.visible) {
-        rec.mesh.material.opacity = Math.max(0.0, rec.mesh.material.opacity - 0.22);
-        if (rec.mesh.material.opacity <= 0.01) {
+        const nextOp = Math.max(0.0, getMatOpacity(rec.mat) - 0.22);
+        setMatOpacity(rec.mat, nextOp);
+        if (nextOp <= 0.01) {
           rec.mesh.visible = false;
         }
       }
@@ -512,10 +519,13 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     };
   }
 
-  // Async high-res tile preloader for native 4K UHD (3840px) telephoto photo captures:
-  // Evaluates the exact cropped camera frustum at effective 4K pixel density, fetches all needed
-  // high-resolution lunar tiles in parallel (zero square pixels on tight 4K crops!), and snaps them to opacity 1.0.
-  async function preloadForCapture(camera, effectiveFullHeightPx, timeoutMs = 4500) {
+  // =========================================================================
+  // DEDICATED LEAF-ONLY 4K ULTRA HD PHOTO CAPTURE PRELOADER
+  // Automatically pulls crisp 512x512 LROC QuickMap optical leaves (+75°N..-90°S)
+  // + NASA Moon Trek North Polar cap (+75°N..+90°N) matched 1:1+ to the EXACT
+  // cropped 4K telephoto frustum — zero wasted parent fetches, zero limb starvation!
+  // =========================================================================
+  async function preloadForCapture(camera, effectiveFullHeightPx, { onProgress = null, timeoutMs = 16000 } = {}) {
     camera.updateMatrixWorld();
     _projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_projScreenMatrix);
@@ -525,92 +535,179 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     const horizonCos = Math.min(0.9995, moonRadius / Math.max(moonRadius + 0.00005, camDist));
     const fovFactor = effectiveFullHeightPx / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
 
-    const minZ = ultraMode ? 3 : 4;
-    // Cap maxZ cleanly so a tight orbital crop fetches crisp 1:1 4K tiles (up to 131K Trek or 0.33m QuickMap)
-    const maxZ = ultraMode ? 14 : 8;
-    const splitPx = ultraMode ? 360 : 210;
+    // Collect ONLY exact leaf tiles for a given splitPx threshold (no intermediate parent waste!)
+    function collectLeaves(isUltra, minZ, maxZ, splitPx, northCapOnly = false) {
+      const leaves = [];
 
-    tileCache.forEach((rec) => {
-      rec.wanted = false;
-    });
-    pendingQueue = [];
+      function walk(z, y, x) {
+        const bounds = computeTileBounds(z, y, x, isUltra);
+        if (!bounds) return;
 
-    for (let y = 0; y < 4; y++) {
-      for (let x = 0; x < 8; x++) {
-        evaluateNode(2, y, x, camera, fovFactor, horizonCos, minZ, maxZ, splitPx);
-      }
-    }
+        // If collecting North Polar cap fallback (Trek only above +75°N = theta < PI/12), skip lower tiles
+        if (northCapOnly && bounds.thetaStart >= Math.PI / 12 + 0.005) return;
 
-    // Collect all wanted tiles that still need loading (cap at 24 closest tiles so capture stays snappy!)
-    const toLoad = [];
-    tileCache.forEach((rec) => {
-      if (rec.wanted && !rec.loaded && !rec.failed) {
-        toLoad.push(rec);
-      }
-    });
-    toLoad.sort(
-      (a, b) =>
-        camera.position.distanceToSquared(a.bounds.worldCenter) -
-        camera.position.distanceToSquared(b.bounds.worldCenter)
-    );
-    const batch = toLoad.slice(0, 24);
+        // Generous horizon angular pad so grazing Earthrise limb tiles are ALWAYS included!
+        const angPad = Math.min(0.75, bounds.boundRadius / moonRadius + 0.08);
+        const dot = bounds.worldNormal.dot(_camDir);
+        if (dot < horizonCos - angPad) return;
 
-    if (batch.length > 0) {
-      const loadOne = (rec) =>
-        new Promise((resolve) => {
-          if (rec.loaded || rec.failed) {
-            resolve();
-            return;
-          }
-          const url = buildTileUrl(rec);
-          textureLoader.load(
-            url,
-            (tex) => {
-              if (!tileCache.has(rec.key)) {
-                tex.dispose();
-                resolve();
-                return;
-              }
-              tex.colorSpace = THREE.SRGBColorSpace;
-              tex.anisotropy = maxAniso;
-              tex.wrapS = THREE.ClampToEdgeWrapping;
-              tex.wrapT = THREE.ClampToEdgeWrapping;
-              tex.generateMipmaps = true;
-              tex.minFilter = THREE.LinearMipmapLinearFilter;
-              rec.texture = tex;
-              rec.shadedMat.map = tex;
-              rec.shadedMat.needsUpdate = true;
-              rec.atlasMat.map = tex;
-              rec.atlasMat.needsUpdate = true;
-              rec.loaded = true;
-              rec.loading = false;
-              resolve();
-            },
-            undefined,
-            () => {
-              rec.failed = true;
-              rec.loading = false;
-              resolve();
+        if (!_frustum.intersectsSphere(bounds.sphere)) return;
+
+        const distToTile = Math.max(
+          0.00015,
+          camera.position.distanceTo(bounds.worldCenter) - bounds.boundRadius * 0.55
+        );
+        const screenPixels = (bounds.arcSize / distToTile) * fovFactor;
+
+        if (z < maxZ && (z < minZ || screenPixels > splitPx)) {
+          for (let dy = 0; dy < 2; dy++) {
+            for (let dx = 0; dx < 2; dx++) {
+              walk(z + 1, y * 2 + dy, x * 2 + dx);
             }
-          );
-        });
+          }
+        } else if (z >= minZ) {
+          leaves.push({ isUltra, z, y, x, bounds, distToTile });
+        }
+      }
 
-      await Promise.race([
-        Promise.all(batch.map(loadOne)),
-        new Promise((r) => setTimeout(r, timeoutMs)),
-      ]);
+      for (let y = 0; y < 4; y++) {
+        for (let x = 0; x < 8; x++) {
+          walk(2, y, x);
+        }
+      }
+      return leaves;
     }
 
-    // Snap all loaded tiles needed for this 4K frame directly to full opacity!
-    tileCache.forEach((rec) => {
-      if (rec.wanted && rec.loaded) {
-        rec.mesh.visible = true;
-        rec.mesh.material.opacity = 1.0;
-      } else if (!rec.wanted) {
-        rec.mesh.visible = false;
-        rec.mesh.material.opacity = 0.0;
+    // Adaptive target density: aim for <= 96 crisp 512px LROC QuickMap leaves (supersampled 1.35x -> 512px per ~360px)
+    // If a wide globe shot produces > 96 leaves, step splitPx gently so 100% of the visible Moon loads cleanly!
+    let splitPx = 360;
+    let qLeaves = collectLeaves(true, 3, 13, splitPx, false);
+    while (qLeaves.length > 96 && splitPx < 900) {
+      splitPx = Math.round(splitPx * 1.25);
+      qLeaves = collectLeaves(true, 3, 13, splitPx, false);
+    }
+
+    // Add NASA Moon Trek tiles ONLY if the North Polar cap (+75°N..+90°N) is visible in this crop
+    let nCapLeaves = collectLeaves(false, 4, 8, Math.round(splitPx * 0.58), true);
+    if (nCapLeaves.length > 24) {
+      nCapLeaves = collectLeaves(false, 4, 7, Math.round(splitPx * 0.85), true);
+    }
+
+    const allLeaves = [...qLeaves, ...nCapLeaves];
+    const total = allLeaves.length;
+    if (total === 0) {
+      return () => {};
+    }
+
+    const captureGroup = new THREE.Group();
+    captureGroup.name = 'Capture_4K_LROC_Leaves';
+    moonMesh.add(captureGroup);
+
+    const createdMeshes = [];
+    const createdTextures = [];
+    let completed = 0;
+    const deadline = performance.now() + timeoutMs;
+
+    if (onProgress) onProgress(0, total);
+
+    const loadLeaf = (leaf) =>
+      new Promise((resolve) => {
+        if (performance.now() > deadline) {
+          resolve();
+          return;
+        }
+        // Check if this exact tile is ALREADY loaded in live tileCache -> reuse texture instantly!
+        const cacheKey = `${leaf.isUltra ? 'q' : 't'}:${leaf.z}/${leaf.y}/${leaf.x}`;
+        const cached = tileCache.get(cacheKey);
+        const attachTexture = (tex, owned) => {
+          const r = moonRadius + 0.00014 + (leaf.z - 2) * 0.000018;
+          // High vertex density on capture tiles so 3D LOLA mountain horizon is ultra-smooth at 4K!
+          const segs = leaf.z <= 3 ? 32 : leaf.z === 4 ? 22 : leaf.z === 5 ? 16 : 12;
+          const geo = buildLocalOriginPatchGeometry(
+            r,
+            segs,
+            leaf.bounds.phiStart,
+            leaf.bounds.phiLen,
+            leaf.bounds.thetaStart,
+            leaf.bounds.thetaLen,
+            leaf.bounds.localCenter,
+            leaf.bounds.vBottom
+          );
+          const mat = createTileMaterial(leaf.z, leaf.bounds, 1.0, 1.0);
+          setMatTexture(mat, tex);
+
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.position.copy(leaf.bounds.localCenter);
+          mesh.renderOrder = 20 + leaf.z;
+          captureGroup.add(mesh);
+          createdMeshes.push({ mesh, geo, mat });
+          if (owned) createdTextures.push(tex);
+        };
+
+        if (cached && cached.loaded && cached.texture) {
+          attachTexture(cached.texture, false);
+          completed++;
+          if (onProgress) onProgress(completed, total);
+          resolve();
+          return;
+        }
+
+        const url = buildTileUrl(leaf.isUltra, leaf.z, leaf.y, leaf.x);
+        textureLoader.load(
+          url,
+          (tex) => {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.anisotropy = maxAniso;
+            tex.wrapS = THREE.ClampToEdgeWrapping;
+            tex.wrapT = THREE.ClampToEdgeWrapping;
+            tex.generateMipmaps = true;
+            tex.minFilter = THREE.LinearMipmapLinearFilter;
+            if (renderer && renderer.initTexture) {
+              renderer.initTexture(tex);
+            }
+            attachTexture(tex, true);
+            completed++;
+            if (onProgress) onProgress(completed, total);
+            resolve();
+          },
+          undefined,
+          () => {
+            completed++;
+            if (onProgress) onProgress(completed, total);
+            resolve();
+          }
+        );
+      });
+
+    // Concurrency pool (16 parallel downloads so network saturates cleanly without browser stalls)
+    const CONCURRENCY = 16;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < allLeaves.length && performance.now() < deadline) {
+        const idx = cursor++;
+        await loadLeaf(allLeaves[idx]);
       }
-    });
+    };
+    await Promise.race([
+      Promise.all(Array.from({ length: Math.min(CONCURRENCY, allLeaves.length) }, worker)),
+      new Promise((r) => setTimeout(r, timeoutMs)),
+    ]);
+
+    // Temporarily hide live quadGroup so ONLY our crisp full-opacity 4K capture leaves render!
+    const prevQuadVisible = quadGroup.visible;
+    quadGroup.visible = false;
+
+    return function cleanupCaptureTiles() {
+      quadGroup.visible = prevQuadVisible;
+      moonMesh.remove(captureGroup);
+      for (const item of createdMeshes) {
+        item.geo.dispose();
+        item.mat.dispose();
+      }
+      for (const tex of createdTextures) {
+        tex.dispose();
+      }
+    };
   }
 
   return {
