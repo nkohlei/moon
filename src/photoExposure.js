@@ -36,7 +36,7 @@ const SHUTTER_STOPS = [
 
 const ISO_STOPS = [50, 100, 200, 400, 800, 1600, 3200, 6400, 12800];
 
-const BASE_EXPOSURE = 0.92;
+const BASE_EXPOSURE = 0.62;
 const NOMINAL_SHUTTER_IDX = 4; // 1/250 s
 const NOMINAL_ISO_IDX = 1;     // ISO 100
 

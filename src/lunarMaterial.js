@@ -440,7 +440,7 @@ void main() {
 
   // Uniform deep-space starlight + Milky Way + zodiacal glow (gentle crater cavity depth, no harsh directional cutoff)
   float nightCavity = 0.82 + 0.18 * max(nLola.z, 0.25);
-  vec3 starlightFloor = artemisAlbedo * vec3(0.92, 0.94, 0.98) * (0.000022 * nightCavity);
+  vec3 starlightFloor = artemisAlbedo * vec3(0.92, 0.94, 0.98) * (0.000032 * nightCavity);
 
   vec3 outgoingLight = directLight + earthLight + starlightFloor;
 
@@ -582,7 +582,7 @@ export function createLunarSurfaceSystem(renderer, moonRadius = 5) {
     const distScale = Math.pow(384400 / Math.max(350000, ephemeris.earthMoonDistKm), 2);
     // True physical Earthshine irradiance (~1/24,000 of direct sunlight at Full Earth, 0 at Full Moon):
     // Pure space-black at nominal exposure (0 EV); emerges smoothly across +10..+17 EV long exposures!
-    shared.uEarthshine.value = (0.000032 * ephemeris.earthIllumination) * distScale;
+    shared.uEarthshine.value = (0.000046 * ephemeris.earthIllumination) * distScale;
   }
 
   function setAtlasMode(isAtlas) {
