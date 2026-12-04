@@ -47,6 +47,7 @@ export function createPhotoExposureController({
   lensFlare,
   spaceEnv,
   lunarSurface,
+  camController,
   getMoonQuadtree,
   getSunWorldPos,
   getLang,
@@ -79,6 +80,9 @@ export function createPhotoExposureController({
   const surfMeterEl = document.getElementById('meter-surface');
   const reflBtn = document.getElementById('lens-refl-toggle');
   const starsBtn = document.getElementById('stars-vis-toggle');
+  const pan2dBtn = document.getElementById('pan-2d-toggle');
+  const pan2dResetBtn = document.getElementById('pan-2d-reset');
+  const pan2dZoomEl = document.getElementById('pan-2d-zoom');
 
   const cropBtn = document.getElementById('photo-crop-btn');
   const fullBtn = document.getElementById('photo-full-btn');
@@ -159,6 +163,8 @@ export function createPhotoExposureController({
         : (lang === 'tr' ? 'KAPALI' : 'OFF');
     }
 
+    syncPan2DUI();
+
     // Live physical response meters (matched to calibrated sparser star reference curve!)
     const glare = lensFlare.getSunGlare();
     const starEff = starsVisible
@@ -172,9 +178,36 @@ export function createPhotoExposureController({
     if (surfMeterEl) surfMeterEl.style.width = `${Math.round(surfEff * 100)}%`;
   }
 
+  function syncPan2DUI() {
+    const lang = getLang();
+    const panOn = Boolean(camController && camController.is2DPanMode());
+    const rect = camController ? camController.get2DViewRect() : { zoom: 1.0, isShifted: false };
+
+    if (pan2dBtn) {
+      pan2dBtn.classList.toggle('active', panOn);
+      pan2dBtn.textContent = panOn
+        ? (lang === 'tr' ? 'AÇIK' : 'ON')
+        : (lang === 'tr' ? 'KAPALI' : 'OFF');
+    }
+    if (pan2dZoomEl) {
+      pan2dZoomEl.textContent = `${rect.zoom.toFixed(1)}x`;
+      pan2dZoomEl.classList.toggle('visible', panOn || rect.isShifted);
+    }
+    if (pan2dResetBtn) {
+      pan2dResetBtn.disabled = !rect.isShifted;
+      pan2dResetBtn.classList.toggle('visible', panOn || rect.isShifted);
+    }
+  }
+
   function setPhotoMode(active) {
     photoMode = Boolean(active);
-    if (!photoMode && cropActive) exitCropMode();
+    if (!photoMode) {
+      if (cropActive) exitCropMode();
+      if (camController) {
+        camController.set2DPanMode(false);
+        camController.reset2DFrame(true);
+      }
+    }
     document.body.classList.toggle('photo-mode-open', photoMode);
     if (onPhotoModeChange) onPhotoModeChange(photoMode);
     applyOptics();
@@ -242,15 +275,24 @@ export function createPhotoExposureController({
           : `Preparing 4K LROC orbital data (${outW} × ${outH})...`
       );
 
-      // 1. Pre-stream dedicated zero-shadow 512px LROC albedo leaves + enable 40-step ray-marched solar shadows!
+      // Compose the active 2D optical sensor-shift & zoom with the selected crop/full-frame rectangle!
+      const liveView = camController
+        ? camController.get2DViewRect(winW, winH)
+        : { x: 0, y: 0, w: winW, h: winH };
+      const sensorRx = liveView.x + (safeRx / winW) * liveView.w;
+      const sensorRy = liveView.y + (safeRy / winH) * liveView.h;
+      const sensorRw = (safeRw / winW) * liveView.w;
+      const sensorRh = (safeRh / winH) * liveView.h;
+
+      // 1. Pre-stream dedicated zero-shadow 512px LROC albedo leaves + enable 128-step ray-marched solar shadows!
       if (lunarSurface && lunarSurface.setCaptureQuality) {
         lunarSurface.setCaptureQuality(true);
       }
-      camera.setViewOffset(winW, winH, safeRx, safeRy, safeRw, safeRh);
+      camera.setViewOffset(winW, winH, sensorRx, sensorRy, sensorRw, sensorRh);
       camera.updateProjectionMatrix();
       const qt = getMoonQuadtree ? getMoonQuadtree() : null;
       if (qt && qt.preloadForCapture) {
-        const effectiveFullH = outH * (winH / safeRh);
+        const effectiveFullH = outH * (winH / Math.max(1, sensorRh));
         cleanupCaptureTiles = await qt.preloadForCapture(camera, effectiveFullH, {
           timeoutMs: 16000,
           onProgress: (done, total) => {
@@ -272,7 +314,7 @@ export function createPhotoExposureController({
       // 3. Render selected frustum natively at true 4K Ultra HD resolution (hardware 4x MSAA backbuffer)
       renderer.setPixelRatio(1);
       renderer.setSize(outW, outH, false);
-      camera.setViewOffset(winW, winH, safeRx, safeRy, safeRw, safeRh);
+      camera.setViewOffset(winW, winH, sensorRx, sensorRy, sensorRw, sensorRh);
       camera.updateProjectionMatrix();
       renderer.render(scene, camera);
 
@@ -290,14 +332,14 @@ export function createPhotoExposureController({
         lensFlare.renderToContext(outCtx, outW, outH, camera, _sunPosScratch, {
           fullW: winW,
           fullH: winH,
-          rx: safeRx,
-          ry: safeRy,
-          rw: safeRw,
-          rh: safeRh,
+          rx: sensorRx,
+          ry: sensorRy,
+          rw: sensorRw,
+          rh: sensorRh,
         });
       }
 
-      // 5. Dispose temporary capture leaves & restore live star scale, camera & WebGL viewport
+      // 5. Dispose temporary capture leaves & restore live star scale, 2D framing, camera & WebGL viewport
       if (lunarSurface && lunarSurface.setCaptureQuality) {
         lunarSurface.setCaptureQuality(false);
       }
@@ -306,7 +348,11 @@ export function createPhotoExposureController({
         cleanupCaptureTiles = null;
       }
       spaceEnv.setCapturePointScale(1.0);
-      camera.clearViewOffset();
+      if (camController) {
+        camController.reapply2DFrame();
+      } else {
+        camera.clearViewOffset();
+      }
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(prevDpr);
       renderer.setSize(prevSize.x, prevSize.y, false);
@@ -346,7 +392,11 @@ export function createPhotoExposureController({
         cleanupCaptureTiles = null;
       }
       spaceEnv.setCapturePointScale(1.0);
-      camera.clearViewOffset();
+      if (camController) {
+        camController.reapply2DFrame();
+      } else {
+        camera.clearViewOffset();
+      }
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(prevDpr);
       renderer.setSize(prevSize.x, prevSize.y, false);
@@ -529,6 +579,18 @@ export function createPhotoExposureController({
     applyOptics();
   });
 
+  pan2dBtn?.addEventListener('click', () => {
+    if (!camController) return;
+    camController.set2DPanMode(!camController.is2DPanMode());
+    syncPan2DUI();
+  });
+
+  pan2dResetBtn?.addEventListener('click', () => {
+    if (!camController) return;
+    camController.reset2DFrame(false);
+    syncPan2DUI();
+  });
+
   document.getElementById('photo-presets')?.addEventListener('click', (e) => {
     const btn = e.target.closest('.photo-preset-btn');
     if (!btn) return;
@@ -555,5 +617,6 @@ export function createPhotoExposureController({
     isCropActive: () => cropActive,
     isCapturing: () => capturing,
     refreshLang: syncUI,
+    syncPan2DUI,
   };
 }

@@ -373,9 +373,10 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     const sx = (((vx / safeVz) / tanHalfX) * 0.5 + 0.5) * fullW;
     const sy = (-((vy / safeVz) / tanHalfY) * 0.5 + 0.5) * fullH;
 
+    const isStaticCapture = Boolean(cropRect && !cropRect.isLive);
     let occ = smoothedOcc;
     let limb = smoothedLimb;
-    if (!cropRect) {
+    if (!isStaticCapture) {
       smoothedOcc += (rawOcc - smoothedOcc) * 0.28;
       const targetLimb = rawLimb * (0.25 + rawOcc * 0.75);
       smoothedLimb += (targetLimb - smoothedLimb) * 0.30;
@@ -393,7 +394,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     const occBoost = Math.min(1.22, occ + limb * 0.42);
     const totalI = occBoost * offAxisEnv;
 
-    if (!cropRect) {
+    if (!isStaticCapture) {
       lastSunGlare = THREE.MathUtils.clamp(
         occ * THREE.MathUtils.smoothstep(1.95 - edgeRatio, 0.0, 1.35),
         0,
@@ -650,7 +651,19 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
 
   function update(camera, sunWorldPos) {
     ctx.clearRect(0, 0, width, height);
-    return renderOptics(ctx, width, height, camera, sunWorldPos, null);
+    const liveViewRect =
+      camera.view && camera.view.enabled
+        ? {
+            fullW: camera.view.fullWidth,
+            fullH: camera.view.fullHeight,
+            rx: camera.view.offsetX,
+            ry: camera.view.offsetY,
+            rw: camera.view.width,
+            rh: camera.view.height,
+            isLive: true,
+          }
+        : null;
+    return renderOptics(ctx, width, height, camera, sunWorldPos, liveViewRect);
   }
 
   function setEnabled(val) {

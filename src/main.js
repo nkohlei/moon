@@ -403,8 +403,19 @@ function flyToSite(site, mode = 'orbital') {
 
 function updateFlightStatusText() {
   const el = document.getElementById('flight-mode-text');
-  if (!el) return;
-  el.textContent = activeSite ? t().modeFocus(activeSite.mission) : t().modeGlobal;
+  const hintEl = document.querySelector('.status-hint');
+  const panOn = Boolean(camController && camController.is2DPanMode());
+  if (el) {
+    if (panOn) {
+      const z = camController.get2DViewRect().zoom.toFixed(1);
+      el.textContent = t().modePan2d(z);
+    } else {
+      el.textContent = activeSite ? t().modeFocus(activeSite.mission) : t().modeGlobal;
+    }
+  }
+  if (hintEl) {
+    hintEl.textContent = panOn ? t().hintPan2d : t().hintStatus;
+  }
 }
 
 // --- BILINGUAL LANGUAGE APPLICATION (TR / EN) ---
@@ -817,6 +828,9 @@ function setupUI() {
     activeSite = null;
     document.querySelectorAll('.catalog-row').forEach((el) => el.classList.remove('active'));
     siteEntries.forEach((e) => e.labelDiv.classList.remove('active'));
+    camController.set2DPanMode(false);
+    camController.reset2DFrame(true);
+    if (photoExposure && photoExposure.syncPan2DUI) photoExposure.syncPan2DUI();
     updateFlightStatusText();
     syncMobileChrome();
     camController.resetToGlobalOrbit();
@@ -939,6 +953,7 @@ function onPointerUp(e) {
   const maxMove = e.pointerType === 'touch' ? 14 : 5;
   if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > maxMove) return;
   if (e.target !== renderer.domElement) return;
+  if (camController && camController.is2DPanMode()) return;
   if (!markersVisible || !hudVisible) return;
 
   const pad = e.pointerType === 'touch' ? 18 : 5;
@@ -1033,6 +1048,7 @@ function updateReadouts(quadStats, ultraStatus, altitudeKm) {
 
 function onWindowResize() {
   camera.aspect = window.innerWidth / window.innerHeight;
+  if (camController) camController.reapply2DFrame();
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
   labelRenderer.setSize(window.innerWidth, window.innerHeight);
@@ -1135,6 +1151,7 @@ function init() {
       lensFlare,
       spaceEnv,
       lunarSurface,
+      camController,
       getMoonQuadtree: () => moonQuadtree,
       getSunWorldPos: (t) => sunSystem.getSunWorldPosition(t),
       getLang: () => currentLang,
@@ -1146,8 +1163,13 @@ function init() {
           document.getElementById('info-panel')?.classList.remove('active');
           if (timeController && timeController.isOpen()) timeController.setOpen(false);
         }
+        updateFlightStatusText();
         syncMobileChrome();
       },
+    });
+    camController.setOn2DFrameChange(() => {
+      if (photoExposure && photoExposure.syncPan2DUI) photoExposure.syncPan2DUI();
+      updateFlightStatusText();
     });
     timeController = createTimeController({
       getLang: () => currentLang,

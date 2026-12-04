@@ -43,6 +43,190 @@ export function createCameraController(camera, controls, domElement, moonRadius 
   const _tmpDir = new THREE.Vector3();
   const _simCam = new THREE.PerspectiveCamera();
 
+  // --- 2D OPTICAL FRAMING / PAN MODE (PHOTO MODE) ---
+  // Shifts & zooms the virtual camera sensor via camera.setViewOffset() with 0.000° 3D rotation
+  // and 0.000 km distance change, preserving exact Moon, Earthrise & terminator alignments!
+  let pan2dActive = false;
+  let panZoom = 1.0;
+  let targetPanZoom = 1.0;
+  let panCenterX = 0.5;
+  let panCenterY = 0.5;
+  let targetPanCenterX = 0.5;
+  let targetPanCenterY = 0.5;
+  const MIN_PAN_ZOOM = 0.55;
+  const MAX_PAN_ZOOM = 12.0;
+  const MIN_PAN_CENTER = -1.25;
+  const MAX_PAN_CENTER = 2.25;
+  let panMouseDragging = false;
+  let panLastMouse = { x: 0, y: 0 };
+  let panTouchDragging = false;
+  let panLastTouch = { x: 0, y: 0 };
+  let panLastPinchMid = { x: 0, y: 0 };
+  let panKeyVelX = 0;
+  let panKeyVelY = 0;
+  let on2DFrameChangeCb = null;
+
+  function is2DShifted() {
+    return (
+      Math.abs(panZoom - 1.0) > 0.0008 ||
+      Math.abs(panCenterX - 0.5) > 0.0004 ||
+      Math.abs(panCenterY - 0.5) > 0.0004 ||
+      Math.abs(targetPanZoom - 1.0) > 0.0008 ||
+      Math.abs(targetPanCenterX - 0.5) > 0.0004 ||
+      Math.abs(targetPanCenterY - 0.5) > 0.0004
+    );
+  }
+
+  function get2DViewRect(fullW = window.innerWidth, fullH = window.innerHeight) {
+    const viewW = fullW / panZoom;
+    const viewH = fullH / panZoom;
+    const viewX = panCenterX * fullW - viewW * 0.5;
+    const viewY = panCenterY * fullH - viewH * 0.5;
+    return {
+      x: viewX,
+      y: viewY,
+      w: viewW,
+      h: viewH,
+      zoom: panZoom,
+      centerX: panCenterX,
+      centerY: panCenterY,
+      isShifted: is2DShifted(),
+    };
+  }
+
+  function notify2DFrameChange() {
+    if (on2DFrameChangeCb) {
+      on2DFrameChangeCb({
+        active: pan2dActive,
+        zoom: panZoom,
+        targetZoom: targetPanZoom,
+        isShifted: is2DShifted(),
+      });
+    }
+  }
+
+  function reapply2DFrame() {
+    const fullW = Math.max(1, window.innerWidth);
+    const fullH = Math.max(1, window.innerHeight);
+    if (
+      Math.abs(panZoom - 1.0) < 0.0005 &&
+      Math.abs(panCenterX - 0.5) < 0.00025 &&
+      Math.abs(panCenterY - 0.5) < 0.00025
+    ) {
+      if (camera.view && camera.view.enabled) {
+        camera.clearViewOffset();
+      }
+      return;
+    }
+    const r = get2DViewRect(fullW, fullH);
+    camera.setViewOffset(fullW, fullH, r.x, r.y, r.w, r.h);
+  }
+
+  function clamp2DTargets() {
+    targetPanZoom = THREE.MathUtils.clamp(targetPanZoom, MIN_PAN_ZOOM, MAX_PAN_ZOOM);
+    targetPanCenterX = THREE.MathUtils.clamp(targetPanCenterX, MIN_PAN_CENTER, MAX_PAN_CENTER);
+    targetPanCenterY = THREE.MathUtils.clamp(targetPanCenterY, MIN_PAN_CENTER, MAX_PAN_CENTER);
+  }
+
+  function apply2DZoomAtPoint(clientX, clientY, zoomMultiplier, immediate = false) {
+    const rect = domElement.getBoundingClientRect();
+    const u = THREE.MathUtils.clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+    const v = THREE.MathUtils.clamp((clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+
+    const baseZoom = immediate ? panZoom : targetPanZoom;
+    const baseCx = immediate ? panCenterX : targetPanCenterX;
+    const baseCy = immediate ? panCenterY : targetPanCenterY;
+
+    const anchorX = baseCx - 0.5 / baseZoom + u / baseZoom;
+    const anchorY = baseCy - 0.5 / baseZoom + v / baseZoom;
+
+    const nextZoom = THREE.MathUtils.clamp(baseZoom * zoomMultiplier, MIN_PAN_ZOOM, MAX_PAN_ZOOM);
+    const nextCx = THREE.MathUtils.clamp(anchorX + (0.5 - u) / nextZoom, MIN_PAN_CENTER, MAX_PAN_CENTER);
+    const nextCy = THREE.MathUtils.clamp(anchorY + (0.5 - v) / nextZoom, MIN_PAN_CENTER, MAX_PAN_CENTER);
+
+    targetPanZoom = nextZoom;
+    targetPanCenterX = nextCx;
+    targetPanCenterY = nextCy;
+
+    if (immediate) {
+      panZoom = nextZoom;
+      panCenterX = nextCx;
+      panCenterY = nextCy;
+      reapply2DFrame();
+    }
+    notify2DFrameChange();
+  }
+
+  function set2DPanMode(enabled) {
+    const next = Boolean(enabled);
+    if (pan2dActive === next) return;
+    pan2dActive = next;
+    activeFlight = null;
+    zoomAnim = null;
+    keyVelAz = 0;
+    keyVelPol = 0;
+    panKeyVelX = 0;
+    panKeyVelY = 0;
+    panMouseDragging = false;
+    panTouchDragging = false;
+    document.body.classList.toggle('pan-2d-active', pan2dActive);
+    document.body.classList.remove('pan-2d-dragging');
+
+    // Lock OrbitControls completely while in 2D Pan Mode so 0.000° rotation occurs!
+    controls.enableRotate = !pan2dActive;
+    controls.enabled = !pan2dActive;
+    notify2DFrameChange();
+  }
+
+  function reset2DFrame(immediate = false) {
+    targetPanZoom = 1.0;
+    targetPanCenterX = 0.5;
+    targetPanCenterY = 0.5;
+    panKeyVelX = 0;
+    panKeyVelY = 0;
+    if (immediate) {
+      panZoom = 1.0;
+      panCenterX = 0.5;
+      panCenterY = 0.5;
+      camera.clearViewOffset();
+    }
+    notify2DFrameChange();
+  }
+
+  function onPanMouseDown(e) {
+    if (!pan2dActive || e.button !== 0) return;
+    e.preventDefault();
+    panMouseDragging = true;
+    panLastMouse = { x: e.clientX, y: e.clientY };
+    document.body.classList.add('pan-2d-dragging');
+  }
+
+  function onPanMouseMove(e) {
+    if (!panMouseDragging || !pan2dActive) return;
+    const dx = e.clientX - panLastMouse.x;
+    const dy = e.clientY - panLastMouse.y;
+    panLastMouse = { x: e.clientX, y: e.clientY };
+
+    const rect = domElement.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    const dcx = -dx / (w * panZoom);
+    const dcy = -dy / (h * panZoom);
+
+    panCenterX = THREE.MathUtils.clamp(panCenterX + dcx, MIN_PAN_CENTER, MAX_PAN_CENTER);
+    panCenterY = THREE.MathUtils.clamp(panCenterY + dcy, MIN_PAN_CENTER, MAX_PAN_CENTER);
+    targetPanCenterX = panCenterX;
+    targetPanCenterY = panCenterY;
+    reapply2DFrame();
+    notify2DFrameChange();
+  }
+
+  function onPanMouseUp() {
+    if (!panMouseDragging) return;
+    panMouseDragging = false;
+    document.body.classList.remove('pan-2d-dragging');
+  }
+
   // --- PINCH & DOUBLE-TAP TOUCH STATE ---
   let isPinching = false;
   let lastPinchDist = 0;
@@ -182,6 +366,12 @@ export function createCameraController(camera, controls, domElement, moonRadius 
   function onWheel(e) {
     e.preventDefault();
     const clampedDelta = THREE.MathUtils.clamp(e.deltaY, -180, 180);
+    if (pan2dActive) {
+      // Pure 2D optical zoom toward cursor (wheel up / negative deltaY => zoom IN!)
+      const zoomMul = Math.exp(-clampedDelta * 0.0022);
+      apply2DZoomAtPoint(e.clientX, e.clientY, zoomMul, false);
+      return;
+    }
     const zoomFactor = Math.exp(clampedDelta * 0.0022);
     applyAnchoredZoom(e.clientX, e.clientY, zoomFactor, false);
   }
@@ -189,6 +379,10 @@ export function createCameraController(camera, controls, domElement, moonRadius 
   // Desktop Double-Click
   function onDoubleClick(e) {
     if (e.target !== domElement) return;
+    if (pan2dActive) {
+      apply2DZoomAtPoint(e.clientX, e.clientY, 1.6, false);
+      return;
+    }
     flyCloserAtScreenPoint(e.clientX, e.clientY);
   }
 
@@ -214,6 +408,26 @@ export function createCameraController(camera, controls, domElement, moonRadius 
   }
 
   function onTouchStart(e) {
+    if (pan2dActive) {
+      e.preventDefault();
+      if (e.touches.length === 2) {
+        isPinching = true;
+        panTouchDragging = false;
+        lastPinchDist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
+        panLastPinchMid = {
+          x: (e.touches[0].clientX + e.touches[1].clientX) * 0.5,
+          y: (e.touches[0].clientY + e.touches[1].clientY) * 0.5,
+        };
+      } else if (e.touches.length === 1) {
+        isPinching = false;
+        panTouchDragging = true;
+        touchMoved = false;
+        touchStartPos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        panLastTouch = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      }
+      return;
+    }
+
     if (e.touches.length === 2) {
       e.preventDefault();
       isPinching = true;
@@ -230,6 +444,56 @@ export function createCameraController(camera, controls, domElement, moonRadius 
   }
 
   function onTouchMove(e) {
+    if (pan2dActive) {
+      e.preventDefault();
+      const rect = domElement.getBoundingClientRect();
+      const w = Math.max(1, rect.width);
+      const h = Math.max(1, rect.height);
+
+      if (e.touches.length === 2) {
+        const dist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
+
+        if (!isPinching) {
+          isPinching = true;
+          panTouchDragging = false;
+          lastPinchDist = dist;
+          panLastPinchMid = { x: midX, y: midY };
+          return;
+        }
+
+        // Simultaneous 2-finger pan + pinch-to-zoom in pure 2D!
+        const mdx = midX - panLastPinchMid.x;
+        const mdy = midY - panLastPinchMid.y;
+        panLastPinchMid = { x: midX, y: midY };
+        panCenterX = THREE.MathUtils.clamp(panCenterX - mdx / (w * panZoom), MIN_PAN_CENTER, MAX_PAN_CENTER);
+        panCenterY = THREE.MathUtils.clamp(panCenterY - mdy / (h * panZoom), MIN_PAN_CENTER, MAX_PAN_CENTER);
+        targetPanCenterX = panCenterX;
+        targetPanCenterY = panCenterY;
+
+        const zoomMul = THREE.MathUtils.clamp(dist / Math.max(10, lastPinchDist), 0.72, 1.38);
+        lastPinchDist = dist;
+        apply2DZoomAtPoint(midX, midY, zoomMul, true);
+      } else if (e.touches.length === 1 && panTouchDragging) {
+        const tx = e.touches[0].clientX;
+        const ty = e.touches[0].clientY;
+        const dx = tx - panLastTouch.x;
+        const dy = ty - panLastTouch.y;
+        panLastTouch = { x: tx, y: ty };
+        if (Math.hypot(tx - touchStartPos.x, ty - touchStartPos.y) > 8) {
+          touchMoved = true;
+        }
+        panCenterX = THREE.MathUtils.clamp(panCenterX - dx / (w * panZoom), MIN_PAN_CENTER, MAX_PAN_CENTER);
+        panCenterY = THREE.MathUtils.clamp(panCenterY - dy / (h * panZoom), MIN_PAN_CENTER, MAX_PAN_CENTER);
+        targetPanCenterX = panCenterX;
+        targetPanCenterY = panCenterY;
+        reapply2DFrame();
+        notify2DFrameChange();
+      }
+      return;
+    }
+
     if (e.touches.length === 2) {
       e.preventDefault();
       if (!isPinching) {
@@ -260,13 +524,41 @@ export function createCameraController(camera, controls, domElement, moonRadius 
   }
 
   function onTouchEnd(e) {
+    if (pan2dActive) {
+      if (e.touches.length < 2) {
+        isPinching = false;
+        lastPinchDist = 0;
+      }
+      if (e.touches.length === 1) {
+        panTouchDragging = true;
+        panLastTouch = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        return;
+      }
+      panTouchDragging = false;
+      if (e.touches.length === 0 && !touchMoved && e.changedTouches.length === 1) {
+        const now = performance.now();
+        const tx = e.changedTouches[0].clientX;
+        const ty = e.changedTouches[0].clientY;
+        const dt = now - lastTapTime;
+        const dist = Math.hypot(tx - lastTapPos.x, ty - lastTapPos.y);
+        if (dt > 40 && dt < 320 && dist < 38) {
+          lastTapTime = 0;
+          apply2DZoomAtPoint(tx, ty, 1.6, false);
+        } else {
+          lastTapTime = now;
+          lastTapPos = { x: tx, y: ty };
+        }
+      }
+      return;
+    }
+
     if (isPinching && e.touches.length < 2) {
       isPinching = false;
       lastPinchDist = 0;
       lastTapTime = 0;
       // Re-enable single-finger orbit cleanly on next tick so lifting 1 finger never causes a jump
       setTimeout(() => {
-        if (!isPinching) controls.enableRotate = true;
+        if (!isPinching && !pan2dActive) controls.enableRotate = true;
       }, 40);
       return;
     }
@@ -289,6 +581,10 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     }
   }
 
+  domElement.addEventListener('mousedown', onPanMouseDown);
+  window.addEventListener('mousemove', onPanMouseMove);
+  window.addEventListener('mouseup', onPanMouseUp);
+  window.addEventListener('blur', onPanMouseUp);
   domElement.addEventListener('wheel', onWheel, { passive: false });
   domElement.addEventListener('dblclick', onDoubleClick);
   domElement.addEventListener('touchstart', onTouchStart, { passive: false });
@@ -299,7 +595,13 @@ export function createCameraController(camera, controls, domElement, moonRadius 
   // One-handed zoom step helper for mobile +/- buttons
   function zoomStep(factor) {
     const rect = domElement.getBoundingClientRect();
-    applyAnchoredZoom(rect.left + rect.width * 0.5, rect.top + rect.height * 0.5, factor, false);
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    if (pan2dActive) {
+      apply2DZoomAtPoint(cx, cy, 1.0 / Math.max(0.1, factor), false);
+      return;
+    }
+    applyAnchoredZoom(cx, cy, factor, false);
   }
 
   function flyToSurfacePoint(surfacePoint, options = {}) {
@@ -393,6 +695,49 @@ export function createCameraController(camera, controls, domElement, moonRadius 
   function update(nowMs) {
     const dt = THREE.MathUtils.clamp((nowMs - lastUpdateMs) / 1000, 0.001, 0.05);
     lastUpdateMs = nowMs;
+
+    // 1. Smooth 2D optical sensor-shift & zoom interpolation (active whenever shifted or in 2D Pan Mode!)
+    if (pan2dActive) {
+      const inX = (pressedArrows.right ? 1 : 0) - (pressedArrows.left ? 1 : 0);
+      const inY = (pressedArrows.down ? 1 : 0) - (pressedArrows.up ? 1 : 0);
+      const panSpeed = (0.42 * arrowSpeedMultiplier) / Math.max(0.5, panZoom);
+      const accel2d = 1 - Math.exp(-dt * (inX || inY ? 10.0 : 7.5));
+      panKeyVelX += (inX * panSpeed - panKeyVelX) * accel2d;
+      panKeyVelY += (inY * panSpeed - panKeyVelY) * accel2d;
+
+      if (Math.abs(panKeyVelX) > 1e-5 || Math.abs(panKeyVelY) > 1e-5) {
+        targetPanCenterX = THREE.MathUtils.clamp(targetPanCenterX + panKeyVelX * dt, MIN_PAN_CENTER, MAX_PAN_CENTER);
+        targetPanCenterY = THREE.MathUtils.clamp(targetPanCenterY + panKeyVelY * dt, MIN_PAN_CENTER, MAX_PAN_CENTER);
+        panCenterX = targetPanCenterX;
+        panCenterY = targetPanCenterY;
+        notify2DFrameChange();
+      }
+    }
+
+    const lerp2d = 1 - Math.exp(-dt * 15.0);
+    const zoomDiff = Math.abs(targetPanZoom - panZoom);
+    const cxDiff = Math.abs(targetPanCenterX - panCenterX);
+    const cyDiff = Math.abs(targetPanCenterY - panCenterY);
+    if (zoomDiff > 0.0002 || cxDiff > 0.00008 || cyDiff > 0.00008) {
+      panZoom = zoomDiff < 0.0008 ? targetPanZoom : THREE.MathUtils.lerp(panZoom, targetPanZoom, lerp2d);
+      panCenterX = cxDiff < 0.0003 ? targetPanCenterX : THREE.MathUtils.lerp(panCenterX, targetPanCenterX, lerp2d);
+      panCenterY = cyDiff < 0.0003 ? targetPanCenterY : THREE.MathUtils.lerp(panCenterY, targetPanCenterY, lerp2d);
+      reapply2DFrame();
+      if (zoomDiff > 0.002) notify2DFrameChange();
+    } else if (is2DShifted()) {
+      reapply2DFrame();
+    }
+
+    // While in 2D Pan Mode, freeze 3D camera position & angle 100.000%!
+    if (pan2dActive) {
+      const camDistFromCenter = camera.position.length();
+      const surfaceAltitude = Math.max(minAlt, camDistFromCenter - moonRadius);
+      return {
+        surfaceAltitude,
+        altitudeKm: Math.max(0.05, (surfaceAltitude / moonRadius) * 1737.4),
+        isFlying: false,
+      };
+    }
 
     if (activeFlight) {
       const f = activeFlight;
@@ -497,6 +842,10 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     minAlt = enabled ? 0.00052 : 0.002; // ~180m altitude (exact 1:1 native LROC NAC sensor limit) vs ~700m standard
   }
 
+  function setOn2DFrameChange(cb) {
+    on2DFrameChangeCb = typeof cb === 'function' ? cb : null;
+  }
+
   return {
     flyToSurfacePoint,
     releaseTargetToCenter,
@@ -505,6 +854,13 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     setArrowInput,
     setArrowSpeedMultiplier,
     setUltraZoomEnabled,
+    set2DPanMode,
+    is2DPanMode: () => pan2dActive,
+    reset2DFrame,
+    reapply2DFrame,
+    get2DViewRect,
+    is2DShifted,
+    setOn2DFrameChange,
     getArrowSpeedMultiplier: () => arrowSpeedMultiplier,
     update,
     isFlying: () => Boolean(activeFlight),

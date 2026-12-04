@@ -1163,6 +1163,56 @@ body.dossier-open .photo-panel {
   border-top: none;
 }
 
+.pp-pan-row {
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+
+.pp-pan-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pp-pan-zoom {
+  font-size: 0.6rem;
+  color: var(--text-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.pp-pan-zoom.visible {
+  opacity: 1;
+}
+
+.pp-pan-reset {
+  padding: 2px 6px;
+  font-size: 0.56rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.pp-pan-reset.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pp-pan-reset:disabled {
+  opacity: 0.34;
+  cursor: default;
+  pointer-events: none;
+}
+
+body.pan-2d-active #lunar-canvas {
+  cursor: grab;
+}
+
+body.pan-2d-dragging #lunar-canvas {
+  cursor: grabbing !important;
+}
+
 .pp-presets {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -2060,14 +2110,14 @@ body.dossier-open .orbit-arrows {
     touch-action: manipulation;
   }
 
-  /* Mobile Pro-Camera Bottom Sheet (leaves top half open to view Moon live!) */
+  /* Mobile Pro-Camera Bottom Sheet (leaves top ~42% open to view Moon live!) */
   .photo-panel {
     top: auto;
     bottom: 0;
     left: 0;
     right: 0;
     width: 100%;
-    max-height: 54dvh;
+    max-height: 58dvh;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     border-left: none;
@@ -2132,6 +2182,11 @@ body.dossier-open .orbit-arrows {
   .pp-toggles-grid .pp-lbl {
     font-size: 0.66rem;
     line-height: 1.2;
+  }
+
+  .pp-toggles-grid .pp-pan-row {
+    grid-column: 1 / -1;
+    padding: 8px 10px;
   }
 
   .photo-preset-btn {
