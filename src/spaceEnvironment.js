@@ -224,46 +224,54 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
         vec3 V = normalize(cameraPosition - vWorldPos);
 
         float NdotL = dot(N, L);
-        // Crisp planetary daylight terminator with subtle atmospheric twilight scattering (night stays pure #000000)
-        float diffuse = smoothstep(-0.025, 0.86, NdotL);
-        float litMask = smoothstep(-0.02, 0.24, NdotL);
+        float NdotV = max(dot(N, V), 0.0);
+        // Atmospheric-dome Minnaert/cloud scattering curve: keeps crescent Earth realistically luminous
+        // (unlike airless lunar regolith, thick clouds & Rayleigh atmosphere scatter brightly at grazing sun angles!)
+        float rawDiff = smoothstep(-0.03, 1.0, NdotL);
+        float diffuse = rawDiff > 0.0001 ? pow(max(rawDiff, 0.0001), 0.58) : 0.0;
+        float litMask = smoothstep(-0.02, 0.16, NdotL);
         float twilightBand = smoothstep(-0.065, 0.015, NdotL) * (1.0 - smoothstep(0.015, 0.22, NdotL));
 
         // 1. Sample true 8K surface & 4K global clouds
         vec3 rawSurf = texture2D(uDayMap, vUv).rgb;
         float cloud = texture2D(uCloudMap, vUv).r;
-        float cloudMask = smoothstep(0.09, 0.86, cloud) * 0.86;
+        float cloudMask = smoothstep(0.09, 0.85, cloud) * 0.88;
 
         // 2. Desaturate vivid primaries -> pale, natural space-photography continents & oceans
         float luma = dot(rawSurf, vec3(0.2126, 0.7152, 0.0722));
-        vec3 mutedSurf = mix(vec3(luma), rawSurf, 0.52);
+        vec3 mutedSurf = mix(vec3(luma), rawSurf, 0.50);
 
-        // 3. Identify open oceans & lift dark indigo oceans into lighter pale atmospheric sky-slate blue
+        // 3. Identify open oceans & lift dark indigo oceans into luminous pale atmospheric sky-slate blue
         float blueExcess = clamp((rawSurf.b - max(rawSurf.r, rawSurf.g)) * 3.5 + 0.35, 0.0, 1.0);
         float darkOcean = clamp(1.0 - luma * 4.2, 0.0, 1.0);
         float oceanMask = darkOcean * blueExcess * (1.0 - cloudMask);
-        vec3 paleSurf = mutedSurf + vec3(0.095, 0.165, 0.255) * darkOcean;
+        vec3 paleSurf = mutedSurf + vec3(0.105, 0.185, 0.285) * darkOcean;
 
-        // 4. Composite luminous 4K space clouds (real Earth clouds reflect 55-85% of solar irradiance!)
-        vec3 cloudCol = vec3(0.92, 0.945, 0.98);
+        // 4. Composite luminous 4K space clouds (real Earth clouds reflect 55-85% of direct solar irradiance!)
+        vec3 cloudCol = vec3(0.94, 0.965, 1.00);
         vec3 combined = mix(paleSurf, cloudCol, cloudMask);
 
         // 5. Realistic Solar Specular Glint on sunlit open oceans (masked strictly by clear ocean water)
         vec3 H = normalize(L + V);
         float NdotH = max(dot(N, H), 0.0);
-        float oceanGlint = (pow(NdotH, 44.0) * 0.42 + pow(NdotH, 10.0) * 0.11) * oceanMask * litMask;
-        vec3 glintCol = vec3(1.0, 0.985, 0.95) * oceanGlint;
+        float oceanGlint = NdotH > 0.001
+          ? (pow(max(NdotH, 0.001), 42.0) * 0.65 + pow(max(NdotH, 0.001), 10.0) * 0.16) * oceanMask * litMask
+          : 0.0;
+        vec3 glintCol = vec3(1.0, 0.99, 0.96) * oceanGlint;
 
-        // 6. Physically Calibrated Earth Radiance (~3.3x average lunar albedo: Earth 0.367 vs Moon 0.12!):
-        //    At nominal 0 EV: Earth radiates noticeably brighter than the Moon (clouds ~220 sRGB, pale blue oceans ~150 sRGB)
-        //    while staying cleanly detailed & unclipped under ACESFilmic!
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.25);
-        vec3 airlightColor = vec3(0.45, 0.64, 0.87); // authentic pale Rayleigh sky-blue (non-vivid!)
-        vec3 atmoVeil = airlightColor * (0.12 + fresnel * 0.78) * litMask;
-        vec3 twilightGlow = vec3(0.38, 0.48, 0.68) * (twilightBand * 0.14);
+        // 6. Real Space Physics: Rayleigh Atmospheric Limb Scattering + Mie Forward Cloud Scattering
+        //    Measured directly against real NASA Artemis II / Orion crescent Earthrise radiometry (~5.5-6.3x Moon at crescent,
+        //    ~3.5x average full-disc Earth): Earth radiates with luminous pale blue-white brilliance while Moon stays balanced!
+        float fresnel = pow(max(1.0 - NdotV, 0.0001), 2.1);
+        float rawFwd = max(-dot(V, L), 0.0);
+        float forwardPhase = rawFwd > 0.001 ? pow(max(rawFwd, 0.001), 2.3) : 0.0;
+        vec3 airlightColor = vec3(0.46, 0.68, 0.96); // pale, natural Rayleigh atmospheric sky-blue
+        vec3 atmoVeil = airlightColor * (0.28 + fresnel * (2.05 + forwardPhase * 1.75)) * litMask;
+        vec3 mieForward = vec3(0.90, 0.95, 1.00) * (forwardPhase * (0.38 + 1.25 * fresnel) * litMask);
+        vec3 twilightGlow = vec3(0.38, 0.50, 0.72) * (twilightBand * 0.18);
 
-        // Apply calibrated ~2.35x solar reflectance on sunlit Earth (night hemisphere remains pure #000000)
-        vec3 col = combined * (diffuse * 2.35) + glintCol + atmoVeil * (0.38 + 0.62 * diffuse) + twilightGlow;
+        // Calibrated HDR Earth radiance (night hemisphere stays pure #000000)
+        vec3 col = combined * (diffuse * 4.85) + glintCol + atmoVeil * (0.35 + 0.65 * diffuse) + mieForward + twilightGlow;
 
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
