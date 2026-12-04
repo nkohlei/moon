@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 
 /**
- * Clean, Crisp Google Earth-Style Deep-Space Sky & Native 8K Ultra-HD Distant Earth:
- * - Pure pitch-black space (#000000) with 11,800 magnitude-tiered pinpoint stars + physical exposure control.
- * - Distant Earth kept far away (12,200 units -> zero parallax when zooming on Moon), rendered directly from
- *   full-resolution native /earth_8k.png (no blur/downscale!) with pale natural shader color grading,
- *   pitch-black night hemisphere, subtle surface-integrated Fresnel haze, and ZERO detached outer rim shell!
+ * Clean, Crisp Google Earth-Style Deep-Space Sky & True 8K Ultra-HD Atmospheric Earth:
+ * - Pure pitch-black space (#000000) with 11,800 magnitude-tiered pinpoint stars + exposure & visibility controls.
+ * - True 8K (8192x4096) NASA Blue Marble surface + 4K (4096x2048) global cloud cover rendered on ONE seamless
+ *   128x128 sphere (ZERO detached outer shell rings, ZERO square pixel blocks even in 4K telephoto crops!).
+ * - Pale, restrained Apollo / DSCOVR space-photography color grading: lighter hazy atmospheric sky-blue oceans,
+ *   muted non-primary continents, soft cloud cover, and 100% pitch-black night hemisphere.
  */
 
 const EARTH_FAR_DISTANCE = 12200;
@@ -95,13 +96,21 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   scene.add(mediumStars);
   scene.add(brightStars);
 
-  // Physical starfield exposure & solar-glare suppression (magnitude-ordered fade!)
+  // Physical starfield exposure, solar-glare suppression & Photo Mode visibility toggle
   let smoothedSunGlare = 0;
   let capturePointScale = 1.0;
   let lastEvDelta = 0;
   let lastIsPhotoMode = false;
+  let starsEnabled = true;
 
   function applyStarMaterials(effEV) {
+    if (!starsEnabled) {
+      faintStars.visible = false;
+      mediumStars.visible = false;
+      brightStars.visible = false;
+      return;
+    }
+
     const faintVis = THREE.MathUtils.clamp(Math.pow(2, (effEV - 1.35) * 0.88), 0, 0.92);
     const medVis = THREE.MathUtils.clamp(Math.pow(2, (effEV - 0.55) * 0.80), 0, 0.96);
     const brightVis = THREE.MathUtils.clamp(Math.pow(2, (effEV + 0.30) * 0.74), 0, 1.0);
@@ -135,17 +144,21 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     applyStarMaterials(evDelta - glareStops);
   }
 
-  // Scales fixed-pixel star sprites during native 4K (3840px) sub-window capture
-  // so stars keep the exact same visual prominence and exposure density as in the live viewfinder!
+  function setStarsVisible(visible) {
+    starsEnabled = Boolean(visible);
+    const glareStops = smoothedSunGlare * (lastIsPhotoMode ? 1.65 : 2.85);
+    applyStarMaterials(lastEvDelta - glareStops);
+  }
+
   function setCapturePointScale(scale) {
     capturePointScale = THREE.MathUtils.clamp(Number(scale) || 1.0, 1.0, 8.5);
     const glareStops = smoothedSunGlare * (lastIsPhotoMode ? 1.65 : 2.85);
     applyStarMaterials(lastEvDelta - glareStops);
   }
 
-  // Native 8K Ultra-HD Distant Earth (kept at EARTH_FAR_DISTANCE = 12,200 -> ZERO parallax on Moon zoom!)
+  // True 8K (8192x4096) Atmospheric Distant Earth (kept at EARTH_FAR_DISTANCE = 12,200 -> ZERO parallax!)
   const earthGroup = new THREE.Group();
-  earthGroup.name = 'DistantUltraHDEarth';
+  earthGroup.name = 'DistantUltraHD8KEarth';
   earthGroup.position.set(-2800, 1400, 11800);
   scene.add(earthGroup);
 
@@ -154,87 +167,104 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   };
 
   const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 8;
+  const texLoader = new THREE.TextureLoader();
 
-  // Load FULL NATIVE RESOLUTION /earth_8k.png directly into GPU (zero downscaling, zero blur!)
-  new THREE.TextureLoader().load('/earth_8k.png', (tex) => {
-    tex.colorSpace = THREE.SRGBColorSpace;
+  const configureTex = (tex, isSrgb) => {
+    if (isSrgb) tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = maxAniso;
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
+    return tex;
+  };
 
-    // Single seamless sphere shader: full 8K sharpness, pale natural color grading,
-    // pitch-black night hemisphere, and delicate surface-integrated atmospheric limb (NO detached outer shell!)
-    const earthMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uMap: { value: tex },
-        uSunDir: sunDirUniform,
-      },
-      vertexShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_vertex>
-        varying vec2 vUv;
-        varying vec3 vWorldNormal;
-        varying vec3 vWorldPos;
-        void main() {
-          vUv = uv;
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldPos = wp.xyz;
-          vWorldNormal = normalize(mat3(modelMatrix) * normal);
-          gl_Position = projectionMatrix * viewMatrix * wp;
-          #include <logdepthbuf_vertex>
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        #include <common>
-        #include <logdepthbuf_pars_fragment>
-        uniform sampler2D uMap;
-        uniform vec3 uSunDir;
-        varying vec2 vUv;
-        varying vec3 vWorldNormal;
-        varying vec3 vWorldPos;
+  const dayTex = configureTex(texLoader.load('/earth_day_8k.webp'), true);
+  const cloudTex = configureTex(texLoader.load('/earth_clouds_4k.webp'), false);
 
-        void main() {
-          #include <logdepthbuf_fragment>
-          vec3 N = normalize(vWorldNormal);
-          vec3 L = normalize(uSunDir);
-          vec3 V = normalize(cameraPosition - vWorldPos);
+  // Single seamless 128x128 sphere shader:
+  // - True 8K surface + 4K cloud layer composited directly (ZERO detached ring/shell!)
+  // - Pale, light atmospheric sky-blue tones & muted non-primary continents (authentic Apollo/DSCOVR look!)
+  // - 100% pure #000000 pitch-black night hemisphere
+  const earthMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uDayMap: { value: dayTex },
+      uCloudMap: { value: cloudTex },
+      uSunDir: sunDirUniform,
+    },
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+        #include <logdepthbuf_vertex>
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
+      uniform sampler2D uDayMap;
+      uniform sampler2D uCloudMap;
+      uniform vec3 uSunDir;
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
 
-          float NdotL = dot(N, L);
-          // Strict pitch-black night hemisphere (zero ambient floor!)
-          float diffuse = smoothstep(0.0, 0.90, NdotL);
-          float litMask = smoothstep(0.02, 0.28, NdotL);
+      void main() {
+        #include <logdepthbuf_fragment>
+        vec3 N = normalize(vWorldNormal);
+        vec3 L = normalize(uSunDir);
+        vec3 V = normalize(cameraPosition - vWorldPos);
 
-          // Sample full native 8K texture (linear color space after automatic sRGB decode)
-          vec3 rawCol = texture2D(uMap, vUv).rgb;
+        float NdotL = dot(N, L);
+        // Pitch-black night hemisphere: zero ambient floor, crisp natural planetary terminator
+        float diffuse = smoothstep(0.0, 0.88, NdotL);
+        float litMask = smoothstep(0.015, 0.28, NdotL);
 
-          // Subtle pale natural space-photography color grading in shader (preserves 100% 8K sharpness!):
-          // 1. Gently desaturate harsh primary colors toward natural pale Apollo tones
-          float luma = dot(rawCol, vec3(0.2126, 0.7152, 0.0722));
-          vec3 muted = mix(vec3(luma), rawCol, 0.72);
+        // 1. Sample true 8K surface & 4K global clouds
+        vec3 rawSurf = texture2D(uDayMap, vUv).rgb;
+        float cloud = texture2D(uCloudMap, vUv).r;
+        float cloudMask = smoothstep(0.10, 0.88, cloud) * 0.84;
 
-          // 2. Lift overly dark navy ocean into natural pale cerulean/slate blue
-          float darkMask = clamp(1.0 - luma * 3.8, 0.0, 1.0);
-          vec3 graded = muted + vec3(0.032, 0.052, 0.082) * darkMask;
+        // 2. Desaturate vivid primaries -> pale, natural space-photography continents & oceans
+        float luma = dot(rawSurf, vec3(0.2126, 0.7152, 0.0722));
+        vec3 mutedSurf = mix(vec3(luma), rawSurf, 0.54);
 
-          // 3. Delicate integrated Rayleigh atmospheric scatter RIGHT ON the sunlit surface edge (no separate shell!)
-          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.4);
-          vec3 atmoScatter = vec3(0.45, 0.62, 0.86) * fresnel * litMask * 0.42;
+        // 3. Lift dark indigo oceans into lighter, pale atmospheric sky-slate blue (NOT dark navy, NOT vivid primary!)
+        float darkOcean = clamp(1.0 - luma * 4.2, 0.0, 1.0);
+        vec3 paleSurf = mutedSurf + vec3(0.085, 0.145, 0.225) * darkOcean;
 
-          vec3 col = graded * (diffuse * 1.65) + atmoScatter;
-          gl_FragColor = vec4(col, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }
-      `,
-    });
+        // 4. Composite crisp 4K clouds (soft natural off-white, slightly tinted by atmospheric haze)
+        vec3 cloudCol = vec3(0.84, 0.87, 0.91);
+        vec3 combined = mix(paleSurf, cloudCol, cloudMask);
 
-    const earthMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(EARTH_FAR_RADIUS, 128, 128),
-      earthMat
-    );
-    earthGroup.add(earthMesh);
+        // 5. Realistic Rayleigh atmospheric airlight across the entire sunlit disc:
+        //    gentle pale light-blue veil in center, building gracefully toward the sunlit horizon!
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.3);
+        vec3 airlightColor = vec3(0.42, 0.60, 0.82); // pale, dusty sky-blue (non-vivid!)
+        vec3 atmoVeil = airlightColor * (0.065 + fresnel * 0.56) * litMask;
+
+        // Apply lighting strictly on the sunlit hemisphere (night stays pure #000000)
+        vec3 col = combined * (diffuse * 1.38) + atmoVeil * (0.35 + 0.65 * diffuse);
+
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
   });
+
+  const earthMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(EARTH_FAR_RADIUS, 128, 128),
+    earthMat
+  );
+  earthGroup.add(earthMesh);
 
   function update(ephemeris) {
     if (ephemeris) {
@@ -246,5 +276,11 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
 
   if (initialEphemeris) update(initialEphemeris);
 
-  return { earthGroup, update, setStarExposure, setCapturePointScale };
+  return {
+    earthGroup,
+    update,
+    setStarExposure,
+    setStarsVisible,
+    setCapturePointScale,
+  };
 }

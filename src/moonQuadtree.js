@@ -512,8 +512,110 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer) {
     };
   }
 
+  // Async high-res tile preloader for native 4K UHD (3840px) telephoto photo captures:
+  // Evaluates the exact cropped camera frustum at effective 4K pixel density, fetches all needed
+  // high-resolution lunar tiles in parallel (zero square pixels on tight 4K crops!), and snaps them to opacity 1.0.
+  async function preloadForCapture(camera, effectiveFullHeightPx, timeoutMs = 4500) {
+    camera.updateMatrixWorld();
+    _projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    _frustum.setFromProjectionMatrix(_projScreenMatrix);
+    _camDir.copy(camera.position).normalize();
+
+    const camDist = camera.position.length();
+    const horizonCos = Math.min(0.9995, moonRadius / Math.max(moonRadius + 0.00005, camDist));
+    const fovFactor = effectiveFullHeightPx / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)));
+
+    const minZ = ultraMode ? 3 : 4;
+    // Cap maxZ cleanly so a tight orbital crop fetches crisp 1:1 4K tiles (up to 131K Trek or 0.33m QuickMap)
+    const maxZ = ultraMode ? 14 : 8;
+    const splitPx = ultraMode ? 360 : 210;
+
+    tileCache.forEach((rec) => {
+      rec.wanted = false;
+    });
+    pendingQueue = [];
+
+    for (let y = 0; y < 4; y++) {
+      for (let x = 0; x < 8; x++) {
+        evaluateNode(2, y, x, camera, fovFactor, horizonCos, minZ, maxZ, splitPx);
+      }
+    }
+
+    // Collect all wanted tiles that still need loading (cap at 24 closest tiles so capture stays snappy!)
+    const toLoad = [];
+    tileCache.forEach((rec) => {
+      if (rec.wanted && !rec.loaded && !rec.failed) {
+        toLoad.push(rec);
+      }
+    });
+    toLoad.sort(
+      (a, b) =>
+        camera.position.distanceToSquared(a.bounds.worldCenter) -
+        camera.position.distanceToSquared(b.bounds.worldCenter)
+    );
+    const batch = toLoad.slice(0, 24);
+
+    if (batch.length > 0) {
+      const loadOne = (rec) =>
+        new Promise((resolve) => {
+          if (rec.loaded || rec.failed) {
+            resolve();
+            return;
+          }
+          const url = buildTileUrl(rec);
+          textureLoader.load(
+            url,
+            (tex) => {
+              if (!tileCache.has(rec.key)) {
+                tex.dispose();
+                resolve();
+                return;
+              }
+              tex.colorSpace = THREE.SRGBColorSpace;
+              tex.anisotropy = maxAniso;
+              tex.wrapS = THREE.ClampToEdgeWrapping;
+              tex.wrapT = THREE.ClampToEdgeWrapping;
+              tex.generateMipmaps = true;
+              tex.minFilter = THREE.LinearMipmapLinearFilter;
+              rec.texture = tex;
+              rec.shadedMat.map = tex;
+              rec.shadedMat.needsUpdate = true;
+              rec.atlasMat.map = tex;
+              rec.atlasMat.needsUpdate = true;
+              rec.loaded = true;
+              rec.loading = false;
+              resolve();
+            },
+            undefined,
+            () => {
+              rec.failed = true;
+              rec.loading = false;
+              resolve();
+            }
+          );
+        });
+
+      await Promise.race([
+        Promise.all(batch.map(loadOne)),
+        new Promise((r) => setTimeout(r, timeoutMs)),
+      ]);
+    }
+
+    // Snap all loaded tiles needed for this 4K frame directly to full opacity!
+    tileCache.forEach((rec) => {
+      if (rec.wanted && rec.loaded) {
+        rec.mesh.visible = true;
+        rec.mesh.material.opacity = 1.0;
+      } else if (!rec.wanted) {
+        rec.mesh.visible = false;
+        rec.mesh.material.opacity = 0.0;
+      }
+    });
+  }
+
   return {
     update,
+    preloadForCapture,
     setAtlasMode,
     setUltraMode,
     isUltraMode: () => ultraMode,

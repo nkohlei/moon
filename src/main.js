@@ -1128,6 +1128,7 @@ function init() {
       renderer,
       lensFlare,
       spaceEnv,
+      getMoonQuadtree: () => moonQuadtree,
       getSunWorldPos: (t) => sunSystem.getSunWorldPosition(t),
       getLang: () => currentLang,
     });

@@ -1152,6 +1152,11 @@ body.dossier-open .photo-panel {
   border-top: 1px solid var(--line);
 }
 
+.pp-toggle-sub {
+  padding-top: 0;
+  border-top: none;
+}
+
 .pp-presets {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1217,6 +1222,27 @@ body.dossier-open .photo-panel {
 
 .photo-crop-overlay.has-box {
   background: transparent;
+}
+
+/* Hide ALL menus, panels, HUD bars & site labels strictly while selecting a photo crop area! */
+body.crop-mode-active .top-bar,
+body.crop-mode-active .catalog-drawer,
+body.crop-mode-active .dossier-drawer,
+body.crop-mode-active .photo-panel,
+body.crop-mode-active .time-console,
+body.crop-mode-active .orbit-arrows,
+body.crop-mode-active .status-rail,
+body.crop-mode-active .mobile-zoom-stack,
+body.crop-mode-active .mobile-site-pill,
+body.crop-mode-active .hud-restore-btn,
+body.crop-mode-active .lunar-label {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
+}
+
+body.crop-mode-active .crop-hint {
+  top: 16px;
 }
 
 .crop-hint {

@@ -46,6 +46,7 @@ export function createPhotoExposureController({
   renderer,
   lensFlare,
   spaceEnv,
+  getMoonQuadtree,
   getSunWorldPos,
   getLang,
 }) {
@@ -53,7 +54,9 @@ export function createPhotoExposureController({
   let shutterIdx = NOMINAL_SHUTTER_IDX;
   let isoIdx = NOMINAL_ISO_IDX;
   let lensReflections = true;
+  let starsVisible = true;
   let evDelta = 0;
+  let capturing = false;
 
   // Crop viewfinder state
   let cropActive = false;
@@ -73,6 +76,7 @@ export function createPhotoExposureController({
   const sunMeterEl = document.getElementById('meter-sun');
   const surfMeterEl = document.getElementById('meter-surface');
   const reflBtn = document.getElementById('lens-refl-toggle');
+  const starsBtn = document.getElementById('stars-vis-toggle');
 
   const cropBtn = document.getElementById('photo-crop-btn');
   const fullBtn = document.getElementById('photo-full-btn');
@@ -107,12 +111,13 @@ export function createPhotoExposureController({
       renderer.toneMappingExposure = BASE_EXPOSURE;
     }
 
-    // 2. Solar optical bloom & diffraction scale + lens reflections toggle
+    // 2. Solar optical bloom & diffraction scale + lens reflections + stars visibility toggles
     const sunBloomScale = photoMode
       ? THREE.MathUtils.clamp(Math.pow(2, evDelta * 0.22), 0.34, 2.35)
       : 1.0;
     lensFlare.setExposureScale(sunBloomScale);
     lensFlare.setEnabled(photoMode ? lensReflections : true);
+    spaceEnv.setStarsVisible(photoMode ? starsVisible : true);
 
     syncUI();
   }
@@ -140,9 +145,18 @@ export function createPhotoExposureController({
         : (lang === 'tr' ? 'KAPALI' : 'OFF');
     }
 
+    if (starsBtn) {
+      starsBtn.classList.toggle('active', starsVisible);
+      starsBtn.textContent = starsVisible
+        ? (lang === 'tr' ? 'AÇIK' : 'ON')
+        : (lang === 'tr' ? 'KAPALI' : 'OFF');
+    }
+
     // Live physical response meters (matched to calibrated sparser star reference curve!)
     const glare = lensFlare.getSunGlare();
-    const starEff = THREE.MathUtils.clamp(((curEV - glare * 1.65) + 1.85) / 6.8, 0, 1);
+    const starEff = starsVisible
+      ? THREE.MathUtils.clamp(((curEV - glare * 1.65) + 1.85) / 6.8, 0, 1)
+      : 0;
     const sunEff = THREE.MathUtils.clamp((curEV + 3.5) / 8.5, 0.12, 1);
     const surfEff = THREE.MathUtils.clamp((curEV + 3.2) / 7.5, 0.08, 1);
 
@@ -194,7 +208,10 @@ export function createPhotoExposureController({
     });
   }
 
-  function captureRegion4K(rx, ry, rw, rh) {
+  async function captureRegion4K(rx, ry, rw, rh) {
+    if (capturing) return;
+    capturing = true;
+
     const winW = window.innerWidth;
     const winH = window.innerHeight;
     const safeRw = Math.max(16, Math.min(winW, rw));
@@ -203,25 +220,42 @@ export function createPhotoExposureController({
     const safeRy = THREE.MathUtils.clamp(ry, 0, winH - safeRh);
 
     const { outW, outH } = compute4KDims(safeRw, safeRh);
+    const lang = getLang();
 
     const prevDpr = renderer.getPixelRatio();
     const prevSize = new THREE.Vector2();
     renderer.getSize(prevSize);
 
     try {
-      // 1. Scale fixed-pixel star sprites to match 4K output density & apply exact current Shutter/ISO exposure
+      showToast(
+        lang === 'tr'
+          ? `4K Ultra HD işleniyor (${outW} × ${outH})...`
+          : `Rendering 4K Ultra HD (${outW} × ${outH})...`
+      );
+
+      // 1. Pre-stream high-resolution NASA LRO / LROC QuickMap tiles matched to the exact 4K telephoto frustum!
+      camera.setViewOffset(winW, winH, safeRx, safeRy, safeRw, safeRh);
+      camera.updateProjectionMatrix();
+      const qt = getMoonQuadtree ? getMoonQuadtree() : null;
+      if (qt && qt.preloadForCapture) {
+        const effectiveFullH = outH * (winH / safeRh);
+        await qt.preloadForCapture(camera, effectiveFullH, 4500);
+      }
+
+      // 2. Scale fixed-pixel star sprites to match 4K output density & apply exact current Shutter/ISO + Stars toggle
       const starScale4k = THREE.MathUtils.clamp(outW / safeRw, 1.0, 8.5);
+      spaceEnv.setStarsVisible(photoMode ? starsVisible : true);
       spaceEnv.setStarExposure(photoMode ? evDelta : 0, lensFlare.getSunGlare(), photoMode, true);
       spaceEnv.setCapturePointScale(starScale4k);
 
-      // 2. Render selected frustum natively at true 4K Ultra HD resolution
+      // 3. Render selected frustum natively at true 4K Ultra HD resolution
       renderer.setPixelRatio(1);
       renderer.setSize(outW, outH, false);
       camera.setViewOffset(winW, winH, safeRx, safeRy, safeRw, safeRh);
       camera.updateProjectionMatrix();
       renderer.render(scene, camera);
 
-      // 3. Composite 4K WebGL frame + vector-sharp 4K Sun / lens optics
+      // 4. Composite 4K WebGL frame + vector-sharp 4K Sun / lens optics
       const outCanvas = document.createElement('canvas');
       outCanvas.width = outW;
       outCanvas.height = outH;
@@ -242,7 +276,7 @@ export function createPhotoExposureController({
         });
       }
 
-      // 4. Restore live star scale, camera & WebGL viewport immediately
+      // 5. Restore live star scale, camera & WebGL viewport immediately
       spaceEnv.setCapturePointScale(1.0);
       camera.clearViewOffset();
       camera.updateProjectionMatrix();
@@ -250,7 +284,7 @@ export function createPhotoExposureController({
       renderer.setSize(prevSize.x, prevSize.y, false);
       renderer.render(scene, camera);
 
-      // 4. Download lossless 4K PNG
+      // 6. Download lossless 4K PNG
       triggerShutterFlash();
       const now = new Date();
       const pad = (n) => String(n).padStart(2, '0');
@@ -269,7 +303,6 @@ export function createPhotoExposureController({
         setTimeout(() => URL.revokeObjectURL(url), 4000);
       }, 'image/png');
 
-      const lang = getLang();
       showToast(
         lang === 'tr'
           ? `4K Ultra HD kaydedildi · ${outW} × ${outH} px`
@@ -282,6 +315,8 @@ export function createPhotoExposureController({
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(prevDpr);
       renderer.setSize(prevSize.x, prevSize.y, false);
+    } finally {
+      capturing = false;
     }
   }
 
@@ -325,6 +360,7 @@ export function createPhotoExposureController({
   function enterCropMode() {
     cropActive = true;
     resetCropBox();
+    document.body.classList.add('crop-mode-active');
     cropOverlay?.classList.add('active');
     cropOverlay?.setAttribute('aria-hidden', 'false');
   }
@@ -332,6 +368,7 @@ export function createPhotoExposureController({
   function exitCropMode() {
     cropActive = false;
     resetCropBox();
+    document.body.classList.remove('crop-mode-active');
     cropOverlay?.classList.remove('active');
     cropOverlay?.setAttribute('aria-hidden', 'true');
   }
@@ -440,6 +477,11 @@ export function createPhotoExposureController({
     applyOptics();
   });
 
+  starsBtn?.addEventListener('click', () => {
+    starsVisible = !starsVisible;
+    applyOptics();
+  });
+
   document.getElementById('photo-presets')?.addEventListener('click', (e) => {
     const btn = e.target.closest('.photo-preset-btn');
     if (!btn) return;
@@ -450,7 +492,9 @@ export function createPhotoExposureController({
   function update(sunGlareLevel) {
     spaceEnv.setStarExposure(photoMode ? evDelta : 0, sunGlareLevel, photoMode);
     if (photoMode && starMeterEl) {
-      const starEff = THREE.MathUtils.clamp(((evDelta - sunGlareLevel * 1.65) + 1.85) / 6.8, 0, 1);
+      const starEff = starsVisible
+        ? THREE.MathUtils.clamp(((evDelta - sunGlareLevel * 1.65) + 1.85) / 6.8, 0, 1)
+        : 0;
       starMeterEl.style.width = `${Math.round(starEff * 100)}%`;
     }
   }
