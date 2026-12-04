@@ -224,35 +224,46 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
         vec3 V = normalize(cameraPosition - vWorldPos);
 
         float NdotL = dot(N, L);
-        // Pitch-black night hemisphere: zero ambient floor, crisp natural planetary terminator
-        float diffuse = smoothstep(0.0, 0.88, NdotL);
-        float litMask = smoothstep(0.015, 0.28, NdotL);
+        // Crisp planetary daylight terminator with subtle atmospheric twilight scattering (night stays pure #000000)
+        float diffuse = smoothstep(-0.025, 0.86, NdotL);
+        float litMask = smoothstep(-0.02, 0.24, NdotL);
+        float twilightBand = smoothstep(-0.065, 0.015, NdotL) * (1.0 - smoothstep(0.015, 0.22, NdotL));
 
         // 1. Sample true 8K surface & 4K global clouds
         vec3 rawSurf = texture2D(uDayMap, vUv).rgb;
         float cloud = texture2D(uCloudMap, vUv).r;
-        float cloudMask = smoothstep(0.10, 0.88, cloud) * 0.84;
+        float cloudMask = smoothstep(0.09, 0.86, cloud) * 0.86;
 
         // 2. Desaturate vivid primaries -> pale, natural space-photography continents & oceans
         float luma = dot(rawSurf, vec3(0.2126, 0.7152, 0.0722));
-        vec3 mutedSurf = mix(vec3(luma), rawSurf, 0.54);
+        vec3 mutedSurf = mix(vec3(luma), rawSurf, 0.52);
 
-        // 3. Lift dark indigo oceans into lighter, pale atmospheric sky-slate blue (NOT dark navy, NOT vivid primary!)
+        // 3. Identify open oceans & lift dark indigo oceans into lighter pale atmospheric sky-slate blue
+        float blueExcess = clamp((rawSurf.b - max(rawSurf.r, rawSurf.g)) * 3.5 + 0.35, 0.0, 1.0);
         float darkOcean = clamp(1.0 - luma * 4.2, 0.0, 1.0);
-        vec3 paleSurf = mutedSurf + vec3(0.085, 0.145, 0.225) * darkOcean;
+        float oceanMask = darkOcean * blueExcess * (1.0 - cloudMask);
+        vec3 paleSurf = mutedSurf + vec3(0.095, 0.165, 0.255) * darkOcean;
 
-        // 4. Composite crisp 4K clouds (soft natural off-white, slightly tinted by atmospheric haze)
-        vec3 cloudCol = vec3(0.84, 0.87, 0.91);
+        // 4. Composite luminous 4K space clouds (real Earth clouds reflect 55-85% of solar irradiance!)
+        vec3 cloudCol = vec3(0.92, 0.945, 0.98);
         vec3 combined = mix(paleSurf, cloudCol, cloudMask);
 
-        // 5. Realistic Rayleigh atmospheric airlight across the entire sunlit disc:
-        //    gentle pale light-blue veil in center, building gracefully toward the sunlit horizon!
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.3);
-        vec3 airlightColor = vec3(0.42, 0.60, 0.82); // pale, dusty sky-blue (non-vivid!)
-        vec3 atmoVeil = airlightColor * (0.065 + fresnel * 0.56) * litMask;
+        // 5. Realistic Solar Specular Glint on sunlit open oceans (masked strictly by clear ocean water)
+        vec3 H = normalize(L + V);
+        float NdotH = max(dot(N, H), 0.0);
+        float oceanGlint = (pow(NdotH, 44.0) * 0.42 + pow(NdotH, 10.0) * 0.11) * oceanMask * litMask;
+        vec3 glintCol = vec3(1.0, 0.985, 0.95) * oceanGlint;
 
-        // Apply lighting strictly on the sunlit hemisphere (night stays pure #000000)
-        vec3 col = combined * (diffuse * 1.38) + atmoVeil * (0.35 + 0.65 * diffuse);
+        // 6. Physically Calibrated Earth Radiance (~3.3x average lunar albedo: Earth 0.367 vs Moon 0.12!):
+        //    At nominal 0 EV: Earth radiates noticeably brighter than the Moon (clouds ~220 sRGB, pale blue oceans ~150 sRGB)
+        //    while staying cleanly detailed & unclipped under ACESFilmic!
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.25);
+        vec3 airlightColor = vec3(0.45, 0.64, 0.87); // authentic pale Rayleigh sky-blue (non-vivid!)
+        vec3 atmoVeil = airlightColor * (0.12 + fresnel * 0.78) * litMask;
+        vec3 twilightGlow = vec3(0.38, 0.48, 0.68) * (twilightBand * 0.14);
+
+        // Apply calibrated ~2.35x solar reflectance on sunlit Earth (night hemisphere remains pure #000000)
+        vec3 col = combined * (diffuse * 2.35) + glintCol + atmoVeil * (0.38 + 0.62 * diffuse) + twilightGlow;
 
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>

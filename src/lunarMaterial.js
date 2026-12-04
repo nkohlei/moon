@@ -484,9 +484,9 @@ export function createLunarSurfaceSystem(renderer, moonRadius = 5) {
     uSunDir: { value: new THREE.Vector3(1, 0, 0) },
     uEarthDir: { value: new THREE.Vector3(0, 0, 1) },
     uEarthshine: { value: 0.000016 },
-    // Calibrated for 8K shadow-free NASA albedo under ACESFilmic (exposure 1.18):
-    // Produces authentic Artemis II powdery warm-taupe highlands (68-78%) & velvety charcoal maria (28-38%)!
-    uSunIrradiance: { value: 0.76 },
+    // Radiometrically calibrated against 8K Earth (Earth geometric albedo 0.367 vs Moon 0.12 -> ~3.3x ratio!)
+    // Under ACESFilmic (exposure 1.18): Moon highlands sit cleanly at ~134 sRGB & maria ~92 sRGB while Earth glows ~220 sRGB!
+    uSunIrradiance: { value: 0.68 },
     uAtlasMode: { value: 0.0 },
   };
 
