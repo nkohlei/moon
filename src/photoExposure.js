@@ -103,12 +103,16 @@ export function createPhotoExposureController({
   function applyOptics() {
     evDelta = photoMode ? computeEV() : 0;
 
-    // 1. Renderer physical tone-mapping exposure
+    // 1. Renderer physical tone-mapping exposure (true photographic stop math: 2^ΔEV!)
+    //    Allows realistic ~13-stop dynamic range between sunlit lunar highlands and deep nightside Earthshine/starlight.
     if (photoMode) {
+      const expFactor = evDelta >= 0
+        ? Math.pow(2, evDelta)
+        : Math.pow(2, evDelta * 0.72);
       renderer.toneMappingExposure = THREE.MathUtils.clamp(
-        BASE_EXPOSURE * Math.pow(2, evDelta * 0.56),
-        0.18,
-        7.8
+        BASE_EXPOSURE * expFactor,
+        0.08,
+        200000
       );
     } else {
       renderer.toneMappingExposure = BASE_EXPOSURE;

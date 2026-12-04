@@ -40,7 +40,7 @@ export function createSunSystem(scene, initialEphemeris = null) {
   // 1. Blinding pure-white solar photosphere sphere (depth-tested against Moon limb for true eclipses)
   const coreMesh = new THREE.Mesh(
     new THREE.SphereGeometry(SUN_CORE_RADIUS, 32, 32),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(4.5, 4.5, 4.5) })
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 1.0, 1.0), toneMapped: false })
   );
   sunGroup.add(coreMesh);
 
@@ -51,6 +51,7 @@ export function createSunSystem(scene, initialEphemeris = null) {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      toneMapped: false,
     })
   );
   innerCorona.scale.set(1450, 1450, 1);
@@ -80,7 +81,7 @@ export function createSunSystem(scene, initialEphemeris = null) {
     earthshineLight.position.copy(eph.earthDirScene).multiplyScalar(12000);
     // Earthshine scales physically with Earth's illuminated fraction (stronger during crescent Moon, minimal at Full Moon)
     const distScale = Math.pow(384400 / Math.max(350000, eph.earthMoonDistKm), 2);
-    earthshineLight.intensity = (0.008 + 0.052 * eph.earthIllumination) * distScale;
+    earthshineLight.intensity = (0.0001 * eph.earthIllumination) * distScale;
   }
 
   applyEphemeris(currentEphemeris);

@@ -77,6 +77,7 @@ function buildStarLayer(count, pointSize, minLum, maxLum, starTex, bandRatio = 0
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
+    toneMapped: false,
   });
 
   return new THREE.Points(geo, mat);

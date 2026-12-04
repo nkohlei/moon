@@ -425,20 +425,24 @@ void main() {
 
   float sunlitFactor = castShadow * lunarDisk * oppSurge;
 
-  // Subtle physical multiple-scattering bounce light off sunlit crater walls into adjacent dayside shadows
-  float daysideBounce = 0.015 * smoothstep(-0.01, 0.28, sunUp) * (1.0 - castShadow * 0.85);
+  // Subtle physical multiple-scattering bounce light off sunlit crater walls strictly inside sunlit hemisphere
+  float daysideBounce = 0.008 * smoothstep(0.015, 0.32, sunUp) * (1.0 - castShadow * 0.88);
 
   vec3 sunColor = vec3(1.0, 0.994, 0.980);
   vec3 directLight = artemisAlbedo * sunColor * (uSunIrradiance * (sunlitFactor + daysideBounce));
 
-  // 5. Real-Time Dynamic Earthshine on the Lunar Night Hemisphere
-  float earthDot = max(dot(N_surf, uEarthDir), 0.0);
-  float earthGeom = smoothstep(-0.06, 0.14, dot(N_sphere, uEarthDir));
-  vec3 earthLight = artemisAlbedo * vec3(0.64, 0.76, 0.92) * (uEarthshine * earthDot * earthGeom * 0.24);
+  // 5. Physically Calibrated Lunar Nightside: Deep-Space Starlight + Seamless Soft Earthshine
+  //    ~13 stops dimmer than direct sunlight -> deeply dark space-black at nominal exposure (1/250s, ISO 100),
+  //    revealing real lunar dark-side relief seamlessly at long shutter / high ISO (+9..+17 EV) with ZERO 3-zone split!
+  float earthWrap = pow(clamp(dot(N_sphere, uEarthDir) * 0.55 + 0.45, 0.0, 1.0), 1.7);
+  float earthRelief = 0.86 + 0.14 * max(dot(N_surf, uEarthDir), 0.0);
+  vec3 earthLight = artemisAlbedo * vec3(0.76, 0.84, 0.96) * (uEarthshine * earthWrap * earthRelief);
 
-  // Near-zero vacuum space floor
-  vec3 ambientLight = artemisAlbedo * 0.0008;
-  vec3 outgoingLight = directLight + earthLight + ambientLight;
+  // Uniform deep-space starlight + Milky Way + zodiacal glow (gentle crater cavity depth, no harsh directional cutoff)
+  float nightCavity = 0.82 + 0.18 * max(nLola.z, 0.25);
+  vec3 starlightFloor = artemisAlbedo * vec3(0.92, 0.94, 0.98) * (0.000022 * nightCavity);
+
+  vec3 outgoingLight = directLight + earthLight + starlightFloor;
 
   // Analytic screen-space derivative AA strictly on dim grazing backlit crescents
   // (zero dark border around bright sunlit Moon limb in front of Earth!)
@@ -479,7 +483,7 @@ export function createLunarSurfaceSystem(renderer, moonRadius = 5) {
     uShadowSteps: { value: isMobileGpu ? 56.0 : 76.0 },
     uSunDir: { value: new THREE.Vector3(1, 0, 0) },
     uEarthDir: { value: new THREE.Vector3(0, 0, 1) },
-    uEarthshine: { value: 0.03 },
+    uEarthshine: { value: 0.000016 },
     // Calibrated for 8K shadow-free NASA albedo under ACESFilmic (exposure 1.18):
     // Produces authentic Artemis II powdery warm-taupe highlands (68-78%) & velvety charcoal maria (28-38%)!
     uSunIrradiance: { value: 0.76 },
@@ -576,7 +580,9 @@ export function createLunarSurfaceSystem(renderer, moonRadius = 5) {
     shared.uSunDir.value.copy(ephemeris.sunDirScene).normalize();
     shared.uEarthDir.value.copy(ephemeris.earthDirScene).normalize();
     const distScale = Math.pow(384400 / Math.max(350000, ephemeris.earthMoonDistKm), 2);
-    shared.uEarthshine.value = (0.010 + 0.068 * ephemeris.earthIllumination) * distScale;
+    // True physical Earthshine irradiance (~1/24,000 of direct sunlight at Full Earth, 0 at Full Moon):
+    // Pure space-black at nominal exposure (0 EV); emerges smoothly across +10..+17 EV long exposures!
+    shared.uEarthshine.value = (0.000032 * ephemeris.earthIllumination) * distScale;
   }
 
   function setAtlasMode(isAtlas) {
