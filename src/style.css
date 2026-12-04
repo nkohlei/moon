@@ -1144,6 +1144,12 @@ body.dossier-open .photo-panel {
   background: var(--titanium);
 }
 
+.pp-toggles-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .pp-toggle-row {
   display: flex;
   align-items: center;
@@ -1241,15 +1247,24 @@ body.crop-mode-active .lunar-label {
   visibility: hidden !important;
 }
 
-body.crop-mode-active .crop-hint {
-  top: 16px;
-}
-
-.crop-hint {
+.crop-top-bar {
   position: fixed;
   top: 64px;
   left: 50%;
   transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
+  z-index: 2215;
+  pointer-events: none;
+}
+
+body.crop-mode-active .crop-top-bar {
+  top: calc(14px + env(safe-area-inset-top, 0px));
+}
+
+.crop-hint {
   padding: 6px 12px;
   background: var(--panel);
   backdrop-filter: blur(14px);
@@ -1260,7 +1275,25 @@ body.crop-mode-active .crop-hint {
   color: var(--text-1);
   white-space: nowrap;
   pointer-events: none;
-  z-index: 2210;
+}
+
+.crop-abort-btn {
+  display: none;
+  padding: 6px 12px;
+  background: var(--panel-solid);
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  color: var(--text-1);
+  font-size: 0.66rem;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  flex-shrink: 0;
+}
+
+.crop-abort-btn:active {
+  background: var(--active-bg);
 }
 
 .crop-box {
@@ -1811,44 +1844,134 @@ body.dossier-open .orbit-arrows {
 }
 
 @media (max-width: 900px) {
-  .telemetry-bar,
   .station-id,
   .status-hint,
-  #ultramap-toggle,
-  #hud-toggle {
+  .telemetry-bar .t-cell:nth-child(1),
+  .telemetry-bar .t-cell:nth-child(2),
+  .telemetry-bar .tier-cell {
     display: none;
   }
 
+  /* Sleek 2-Row Mobile Header: Row 1 = Pinned Mission Index + Scrollable Full Tool Ribbon;
+     Row 2 = Ultra-slim Live Telemetry Ticker (Altitude · Phase · Earth-Moon) */
   .top-bar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-items: center;
     height: auto;
     min-height: calc(48px + env(safe-area-inset-top, 0px));
-    padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px;
-    gap: 6px;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 8px 4px;
+    gap: 5px 6px;
   }
 
-  .bar-left,
+  .bar-left {
+    grid-column: 1;
+    grid-row: 1;
+    gap: 0;
+  }
+
   .bar-right {
+    grid-column: 2;
+    grid-row: 1;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
     gap: 5px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-right: 4px;
+    mask-image: linear-gradient(to right, #000 92%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 92%, transparent 100%);
+  }
+
+  .bar-right::-webkit-scrollbar {
+    display: none;
+  }
+
+  .bar-right .tool-btn,
+  .bar-left .tool-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  /* Put primary mobile actions (Photo, Time, Atlas) immediately visible without scrolling */
+  #photo-toggle { order: 1; }
+  #time-toggle { order: 2; }
+  #atlas-toggle { order: 3; }
+  #ultramap-toggle { order: 4; }
+  #markers-toggle { order: 5; }
+  #orbit-reset-btn { order: 6; }
+  #lang-toggle { order: 7; }
+  #hud-toggle { order: 8; }
+
+  .telemetry-bar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 2px 1px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    background: transparent;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    border-radius: 0;
+  }
+
+  .telemetry-bar .earth-dist-cell {
+    display: flex;
+  }
+
+  .telemetry-bar .t-cell {
+    padding: 0;
+    border: none;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .telemetry-bar .t-k {
+    font-size: 0.48rem;
+    letter-spacing: 0.06em;
+  }
+
+  .telemetry-bar .t-v {
+    font-size: 0.6rem;
   }
 
   .tool-btn {
-    min-height: 34px;
-    padding: 5px 9px;
-    font-size: 0.7rem;
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 0.72rem;
+    touch-action: manipulation;
+  }
+
+  .hud-restore-btn {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    right: 10px;
+    min-height: 38px;
+    padding: 7px 13px;
+    font-size: 0.72rem;
     touch-action: manipulation;
   }
 
   .close-btn {
-    width: 34px;
-    height: 34px;
-    font-size: 1.15rem;
+    width: 36px;
+    height: 36px;
+    font-size: 1.2rem;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     touch-action: manipulation;
   }
 
-  /* Bottom Sheet Drawers */
+  /* Native Bottom Sheet Drawers (Catalog & Dossier) */
   .catalog-drawer,
   .dossier-drawer {
     top: auto;
@@ -1856,12 +1979,12 @@ body.dossier-open .orbit-arrows {
     right: 0;
     bottom: 0;
     width: 100%;
-    height: 75dvh;
-    max-height: calc(100dvh - 56px - env(safe-area-inset-top, 0px));
+    height: 72dvh;
+    max-height: calc(100dvh - 82px - env(safe-area-inset-top, 0px));
     border-left: none;
     border-right: none;
     border-top: 1px solid var(--line-strong);
-    border-radius: 12px 12px 0 0;
+    border-radius: 14px 14px 0 0;
     padding-bottom: env(safe-area-inset-bottom, 0px);
     transform: translateY(105%);
     z-index: 1050;
@@ -1889,13 +2012,13 @@ body.dossier-open .orbit-arrows {
 
   .catalog-search {
     font-size: 16px;
-    padding: 9px 11px;
+    padding: 10px 12px;
   }
 
   .filter-chip {
-    min-height: 32px;
-    padding: 5px 10px;
-    font-size: 0.68rem;
+    min-height: 34px;
+    padding: 6px 11px;
+    font-size: 0.7rem;
   }
 
   .catalog-row {
@@ -1903,15 +2026,15 @@ body.dossier-open .orbit-arrows {
   }
 
   .row-name {
-    font-size: 0.84rem;
+    font-size: 0.85rem;
   }
 
   .row-mid {
-    font-size: 0.7rem;
+    font-size: 0.72rem;
   }
 
   .row-coords {
-    font-size: 0.62rem;
+    font-size: 0.64rem;
   }
 
   .dossier-head {
@@ -1929,7 +2052,7 @@ body.dossier-open .orbit-arrows {
 
   .btn-solid,
   .btn-outline {
-    min-height: 40px;
+    min-height: 42px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1937,58 +2060,162 @@ body.dossier-open .orbit-arrows {
     touch-action: manipulation;
   }
 
-  /* Mobile Photo Panel, Time Console & Arrow Pad */
-  .orbit-arrows {
-    display: none;
+  /* Mobile Pro-Camera Bottom Sheet (leaves top half open to view Moon live!) */
+  .photo-panel {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-height: 54dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    transform: translateY(105%);
+    z-index: 1040;
   }
 
-  .photo-panel {
-    top: calc(54px + env(safe-area-inset-top, 0px));
-    right: 8px;
-    left: 8px;
-    width: auto;
-    z-index: 960;
+  .photo-panel.open {
+    transform: translateY(0);
   }
 
   body.dossier-open .photo-panel {
-    right: 8px;
+    right: 0;
   }
 
+  .pp-head {
+    padding: 6px 14px 9px;
+  }
+
+  .pp-body {
+    padding: 10px 14px 12px;
+    gap: 10px;
+  }
+
+  .pp-slider {
+    height: 6px;
+    margin: 6px 0;
+  }
+
+  .pp-slider::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+  }
+
+  .pp-slider::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+  }
+
+  .pp-toggles-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+
+  .pp-toggles-grid .pp-toggle-row {
+    padding: 7px 9px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.025);
+    gap: 6px;
+  }
+
+  .pp-toggles-grid .pp-lbl {
+    font-size: 0.66rem;
+    line-height: 1.2;
+  }
+
+  .photo-preset-btn {
+    min-height: 36px;
+    font-size: 0.64rem;
+    padding: 6px 4px;
+    touch-action: manipulation;
+  }
+
+  .pp-capture-row .btn-solid,
+  .pp-capture-row .btn-outline {
+    min-height: 44px;
+    font-size: 0.76rem;
+  }
+
+  /* Mobile Time Console Bottom Sheet */
   .time-console {
-    bottom: calc(34px + env(safe-area-inset-bottom, 0px));
-    width: calc(100vw - 16px);
-    max-width: calc(100vw - 16px);
-    padding: 8px 9px;
-    z-index: 940;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100vw;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    border-radius: 14px 14px 0 0;
+    padding: 4px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    transform: translateY(105%);
+    z-index: 1040;
   }
 
-  body.has-mobile-pill .time-console {
-    bottom: calc(98px + env(safe-area-inset-bottom, 0px));
+  .time-console.open {
+    transform: translateY(0);
+  }
+
+  .hud-hidden .time-console.open {
+    transform: translateY(105%);
   }
 
   .tc-head {
     flex-wrap: wrap;
     gap: 6px;
+    padding-top: 4px;
+  }
+
+  .tc-left {
+    flex: 1 1 100%;
+    min-width: 0;
+    gap: 6px;
+  }
+
+  .tc-right {
+    flex: 1 1 100%;
+    justify-content: space-between;
   }
 
   .tc-date-input {
-    font-size: 13px;
-    padding: 5px 6px;
-    min-width: 148px;
+    font-size: 16px;
+    padding: 6px 8px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .tc-btn {
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 0.68rem;
   }
 
   .tc-jump-row {
     flex-direction: column;
-    gap: 4px;
+    gap: 5px;
+    padding: 6px 0;
   }
 
   .tc-step-group {
     width: 100%;
+    gap: 5px;
   }
 
   .tc-step {
+    min-height: 36px;
     padding: 6px 2px;
-    font-size: 0.62rem;
+    font-size: 0.66rem;
   }
 
   .tc-step-sep,
@@ -1997,16 +2224,119 @@ body.dossier-open .orbit-arrows {
   }
 
   .tc-ruler {
-    height: 34px;
+    height: 40px;
   }
 
   .tc-ruler-ticks {
-    padding: 0 4px;
+    padding: 2px 4px 0;
+    font-size: 0.54rem;
+  }
+
+  /* Mobile Compact Touch Orbit Arrow Pad (bottom-left, auto-hides when any sheet/pill is open) */
+  .orbit-arrows {
+    display: flex;
+    left: 10px;
+    right: auto;
+    bottom: calc(36px + env(safe-area-inset-bottom, 0px));
+    opacity: 0.84;
+    z-index: 820;
+  }
+
+  body.dossier-open .orbit-arrows {
+    right: auto;
+  }
+
+  body.sheet-open .orbit-arrows,
+  body.has-mobile-pill .orbit-arrows,
+  body.hud-hidden .orbit-arrows {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(16px);
+  }
+
+  .oa-grid {
+    grid-template-columns: repeat(3, 34px);
+    grid-template-rows: repeat(2, 34px);
+    gap: 4px;
+  }
+
+  .oa-btn {
+    width: 34px;
+    height: 34px;
+    font-size: 0.72rem;
+    border-radius: 4px;
+  }
+
+  .oa-speed-bar {
+    width: 110px;
+  }
+
+  .oa-spd-btn {
+    width: 32px;
+    height: 26px;
+    font-size: 0.85rem;
+    touch-action: manipulation;
+  }
+
+  .oa-spd-val {
+    font-size: 0.64rem;
+  }
+
+  /* Mobile 4K Area Selection Viewfinder */
+  .crop-top-bar {
+    width: calc(100vw - 20px);
+    justify-content: space-between;
+  }
+
+  .crop-hint {
+    white-space: normal;
+    text-align: left;
+    font-size: 0.62rem;
+    line-height: 1.3;
+    flex: 1;
+  }
+
+  .crop-abort-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 36px;
+    padding: 6px 12px;
+  }
+
+  .crop-actions {
+    left: 10px !important;
+    right: 10px !important;
+    top: auto !important;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important;
+    justify-content: center;
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .crop-actions .btn-solid {
+    flex: 1.4;
+    min-height: 42px;
+    font-size: 0.74rem;
+  }
+
+  .crop-actions .btn-outline {
+    flex: 0.85;
+    min-height: 42px;
+    font-size: 0.7rem;
+    padding: 6px 8px;
+  }
+
+  .capture-toast {
+    bottom: calc(44px + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 24px);
+    text-align: center;
   }
 
   /* Floating mobile zoom buttons & compact site pill */
   .mobile-zoom-stack {
     display: flex;
+    bottom: calc(36px + env(safe-area-inset-bottom, 0px));
   }
 
   body.sheet-open .mobile-zoom-stack,
@@ -2030,9 +2360,9 @@ body.dossier-open .orbit-arrows {
 
   .status-rail {
     height: auto;
-    min-height: calc(26px + env(safe-area-inset-bottom, 0px));
+    min-height: calc(24px + env(safe-area-inset-bottom, 0px));
     padding: 4px 12px calc(4px + env(safe-area-inset-bottom, 0px));
-    font-size: 0.58rem;
+    font-size: 0.56rem;
   }
 
   .label-text {
@@ -2079,17 +2409,13 @@ body.dossier-open .orbit-arrows {
 }
 
 @media (max-width: 560px) {
-  #markers-toggle {
-    display: none;
-  }
-
   .btn-dot {
     display: none;
   }
 
   .tool-btn {
-    padding: 5px 7px;
-    font-size: 0.66rem;
+    padding: 6px 9px;
+    font-size: 0.68rem;
   }
 
   .metric-grid {
@@ -2102,5 +2428,18 @@ body.dossier-open .orbit-arrows {
 
   .action-row {
     flex-direction: column;
+  }
+}
+
+@media (max-width: 900px) and (max-height: 500px) {
+  .telemetry-bar {
+    display: none;
+  }
+
+  .catalog-drawer,
+  .dossier-drawer,
+  .photo-panel,
+  .time-console {
+    max-height: 82dvh;
   }
 }

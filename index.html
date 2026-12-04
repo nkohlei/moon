@@ -239,6 +239,7 @@
 
         <!-- MONOCHROME PHOTO MODE / PHYSICAL CAMERA EXPOSURE CONSOLE -->
         <aside id="photo-panel" class="photo-panel" aria-label="Photo Mode Exposure">
+            <div class="sheet-handle mobile-only-handle" id="photo-sheet-handle"></div>
             <div class="pp-head">
                 <div>
                     <div class="pp-eyebrow mono" data-i18n="photoEyebrow">OPTİK POZLAMA · MANUEL</div>
@@ -284,14 +285,16 @@
                     </div>
                 </div>
 
-                <div class="pp-toggle-row">
-                    <span class="pp-lbl" data-i18n="lensReflLbl">Objektif Yansımaları</span>
-                    <button id="lens-refl-toggle" class="tc-btn tc-live active">AÇIK</button>
-                </div>
+                <div class="pp-toggles-grid">
+                    <div class="pp-toggle-row">
+                        <span class="pp-lbl" data-i18n="lensReflLbl">Objektif Yansımaları</span>
+                        <button id="lens-refl-toggle" class="tc-btn tc-live active">AÇIK</button>
+                    </div>
 
-                <div class="pp-toggle-row pp-toggle-sub">
-                    <span class="pp-lbl" data-i18n="starsVisLbl">Yıldızlar</span>
-                    <button id="stars-vis-toggle" class="tc-btn tc-live active">AÇIK</button>
+                    <div class="pp-toggle-row pp-toggle-sub">
+                        <span class="pp-lbl" data-i18n="starsVisLbl">Yıldızlar</span>
+                        <button id="stars-vis-toggle" class="tc-btn tc-live active">AÇIK</button>
+                    </div>
                 </div>
 
                 <div class="pp-presets" id="photo-presets">
@@ -309,7 +312,10 @@
 
         <!-- INTERACTIVE 4K AREA-SELECTION VIEWFINDER OVERLAY -->
         <div id="photo-crop-overlay" class="photo-crop-overlay" aria-hidden="true">
-            <div class="crop-hint mono" data-i18n="cropHint">4K fotoğraf çekmek için alanı sürükleyip seçin · ESC: İptal</div>
+            <div class="crop-top-bar">
+                <div class="crop-hint mono" data-i18n="cropHint">4K fotoğraf çekmek için alanı sürükleyip seçin · ESC: İptal</div>
+                <button id="crop-abort-btn" class="crop-abort-btn mono" data-i18n="cropCancel">İptal</button>
+            </div>
             <div id="crop-box" class="crop-box">
                 <span class="crop-corner tl"></span>
                 <span class="crop-corner tr"></span>
@@ -330,6 +336,7 @@
 
         <!-- MONOCHROME PRECISION TIME CONTROL CONSOLE & VERTICAL-TICK SPEED RULER -->
         <section id="time-console" class="time-console open" aria-label="Time Control">
+            <div class="sheet-handle mobile-only-handle" id="time-sheet-handle"></div>
             <div class="tc-head">
                 <div class="tc-left">
                     <input type="datetime-local" id="time-picker" class="tc-date-input mono" aria-label="Tarih ve Saat">

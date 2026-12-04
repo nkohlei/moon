@@ -8,7 +8,7 @@ import * as THREE from 'three';
  *  - Continuous locked fast-forward / rewind vertical-tick ruler (±1 min/s up to ±1 year/s)
  *  - Instant snap-back to real-time live UTC (1x)
  */
-export function createTimeController({ getLang, onTimeJump }) {
+export function createTimeController({ getLang, onTimeJump, onToggle }) {
   const MAX_RATE = 31557600; // 1 Julian year per real second
   const MIN_FAST_RATE = 60;  // 1 minute per real second right outside center snap
   const CENTER_SNAP = 0.045;
@@ -214,6 +214,18 @@ export function createTimeController({ getLang, onTimeJump }) {
     if (onTimeJump) onTimeJump(new Date(simTimeMs));
   }
 
+  function setOpen(open) {
+    if (!consoleEl || !toggleBtn) return;
+    const next = Boolean(open);
+    consoleEl.classList.toggle('open', next);
+    toggleBtn.classList.toggle('active', next);
+    if (next) {
+      setTimeout(resizeRuler, 40);
+      setTimeout(resizeRuler, 280);
+    }
+    if (onToggle) onToggle(next);
+  }
+
   // Wire controls
   if (consoleEl && toggleBtn) {
     // Collapsed on mobile by default so screen stays completely clear
@@ -222,13 +234,10 @@ export function createTimeController({ getLang, onTimeJump }) {
       toggleBtn.classList.remove('active');
     }
     toggleBtn.addEventListener('click', () => {
-      const open = consoleEl.classList.toggle('open');
-      toggleBtn.classList.toggle('active', open);
-      if (open) setTimeout(resizeRuler, 30);
+      setOpen(!consoleEl.classList.contains('open'));
     });
     document.getElementById('close-time')?.addEventListener('click', () => {
-      consoleEl.classList.remove('open');
-      toggleBtn.classList.remove('active');
+      setOpen(false);
     });
   }
 
@@ -334,6 +343,8 @@ export function createTimeController({ getLang, onTimeJump }) {
     refreshLang: () => syncUI(),
     resetToLive,
     resize: resizeRuler,
+    setOpen,
+    isOpen: () => Boolean(consoleEl && consoleEl.classList.contains('open')),
     getDate: () => new Date(simTimeMs),
   };
 }

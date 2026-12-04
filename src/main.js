@@ -55,12 +55,14 @@ function syncMobileChrome() {
   const mobile = isMobileViewport();
   const catalogOpen = document.getElementById('catalog-drawer')?.classList.contains('open');
   const dossierOpen = document.getElementById('info-panel')?.classList.contains('active');
+  const photoOpen = document.getElementById('photo-panel')?.classList.contains('open');
+  const timeOpen = document.getElementById('time-console')?.classList.contains('open');
   const pill = document.getElementById('mobile-site-pill');
 
-  document.body.classList.toggle('sheet-open', Boolean(mobile && (catalogOpen || dossierOpen)));
+  document.body.classList.toggle('sheet-open', Boolean(mobile && (catalogOpen || dossierOpen || photoOpen || timeOpen)));
   document.body.classList.toggle('dossier-open', Boolean(!mobile && dossierOpen));
 
-  const showPill = Boolean(mobile && activeSite && !dossierOpen && !catalogOpen);
+  const showPill = Boolean(mobile && activeSite && !dossierOpen && !catalogOpen && !photoOpen && !timeOpen);
   if (pill) {
     pill.classList.toggle('visible', showPill);
     if (activeSite) {
@@ -718,6 +720,8 @@ function setupUI() {
     catalogBtn.classList.toggle('active', isOpen);
     if (isOpen && isMobileViewport()) {
       infoPanel.classList.remove('active');
+      if (photoExposure && photoExposure.isPhotoMode()) photoExposure.setPhotoMode(false);
+      if (timeController && timeController.isOpen()) timeController.setOpen(false);
     }
     syncMobileChrome();
   });
@@ -736,6 +740,8 @@ function setupUI() {
     if (!activeSite) return;
     catalogDrawer.classList.remove('open');
     catalogBtn.classList.remove('active');
+    if (photoExposure && photoExposure.isPhotoMode()) photoExposure.setPhotoMode(false);
+    if (timeController && timeController.isOpen()) timeController.setOpen(false);
     infoPanel.classList.add('active');
     syncMobileChrome();
   };
@@ -748,9 +754,21 @@ function setupUI() {
     infoPanel.classList.remove('active');
     syncMobileChrome();
   });
-  attachSheetSwipeDown(document.querySelector('.mobile-only-handle'), () => {
+  attachSheetSwipeDown(document.querySelector('#info-panel .mobile-only-handle'), () => {
     infoPanel.classList.remove('active');
     syncMobileChrome();
+  });
+  attachSheetSwipeDown(document.getElementById('photo-sheet-handle'), () => {
+    if (photoExposure) photoExposure.setPhotoMode(false);
+  });
+  attachSheetSwipeDown(document.querySelector('#photo-panel .pp-head'), () => {
+    if (photoExposure) photoExposure.setPhotoMode(false);
+  });
+  attachSheetSwipeDown(document.getElementById('time-sheet-handle'), () => {
+    if (timeController) timeController.setOpen(false);
+  });
+  attachSheetSwipeDown(document.querySelector('#time-console .tc-head'), () => {
+    if (timeController) timeController.setOpen(false);
   });
 
   document.getElementById('site-search').addEventListener('input', (e) => {
@@ -1073,7 +1091,7 @@ function init() {
 
     const isPortraitMobile = window.innerWidth < 640 && window.innerHeight > window.innerWidth;
     camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.00004, 42000);
-    camera.position.set(1.8, 0.9, isPortraitMobile ? 18.2 : 14.5);
+    camera.position.set(1.8, 0.9, isPortraitMobile ? 21.4 : 14.5);
 
     renderer = new THREE.WebGLRenderer({
       canvas: document.getElementById('lunar-canvas'),
@@ -1122,6 +1140,13 @@ function init() {
       getLang: () => currentLang,
       onPhotoModeChange: (active) => {
         if (moonQuadtree) moonQuadtree.setPhotoMode(active);
+        if (active && isMobileViewport()) {
+          document.getElementById('catalog-drawer')?.classList.remove('open');
+          document.getElementById('catalog-toggle')?.classList.remove('active');
+          document.getElementById('info-panel')?.classList.remove('active');
+          if (timeController && timeController.isOpen()) timeController.setOpen(false);
+        }
+        syncMobileChrome();
       },
     });
     timeController = createTimeController({
@@ -1129,6 +1154,15 @@ function init() {
       onTimeJump: (d) => {
         lastEphemerisMs = performance.now();
         applySimulationDate(d);
+      },
+      onToggle: (isOpen) => {
+        if (isOpen && isMobileViewport()) {
+          document.getElementById('catalog-drawer')?.classList.remove('open');
+          document.getElementById('catalog-toggle')?.classList.remove('active');
+          document.getElementById('info-panel')?.classList.remove('active');
+          if (photoExposure && photoExposure.isPhotoMode()) photoExposure.setPhotoMode(false);
+        }
+        syncMobileChrome();
       },
     });
 

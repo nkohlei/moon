@@ -89,6 +89,7 @@ export function createPhotoExposureController({
   const cropShootBtn = document.getElementById('crop-shoot-btn');
   const cropResetBtn = document.getElementById('crop-reset-btn');
   const cropCancelBtn = document.getElementById('crop-cancel-btn');
+  const cropAbortBtn = document.getElementById('crop-abort-btn');
   const flashEl = document.getElementById('shutter-flash');
   const toastEl = document.getElementById('capture-toast');
   const _sunPosScratch = new THREE.Vector3();
@@ -369,8 +370,14 @@ export function createPhotoExposureController({
 
   function positionCropActions() {
     if (!cropActionsEl || !cropRect) return;
-    const { rx, ry, rw, rh } = cropRect;
     cropActionsEl.classList.add('visible');
+    // On mobile, CSS anchors #crop-actions cleanly to the centered bottom safe-area dock
+    if (window.innerWidth <= 900) {
+      cropActionsEl.style.left = '';
+      cropActionsEl.style.top = '';
+      return;
+    }
+    const { rx, ry, rw, rh } = cropRect;
     const actW = cropActionsEl.offsetWidth || 280;
     const left = THREE.MathUtils.clamp(rx + (rw - actW) * 0.5, 10, window.innerWidth - actW - 10);
     const below = ry + rh + 10;
@@ -426,9 +433,15 @@ export function createPhotoExposureController({
     exitCropMode();
   });
 
+  cropAbortBtn?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  cropAbortBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    exitCropMode();
+  });
+
   if (cropOverlay) {
     cropOverlay.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('.crop-actions')) return;
+      if (e.target.closest('.crop-actions') || e.target.closest('.crop-abort-btn')) return;
       cropDragging = true;
       cropActionsEl?.classList.remove('visible');
       cropStart = { x: e.clientX, y: e.clientY };
