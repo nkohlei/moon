@@ -1218,14 +1218,18 @@ function animate() {
 
   const now = performance.now();
 
-  // --- EARTH-SURFACE REALISTIC TELESCOPE OBSERVATION MODE (60 FPS SINGLE-PASS OPTICS) ---
+  // --- EARTH-SURFACE REALISTIC TELESCOPE OBSERVATION MODE (60/120 FPS SILKY CONTINUOUS DRIFT) ---
   if (telescopeController && telescopeController.isEngaged()) {
     const tickRes = timeController ? timeController.tick(now) : { date: new Date(), isFast: false };
     const simDate = tickRes.date;
-    // Throttle heavy VSOP87/ELP2000 planetary lighting recalculation to 2 Hz at 1x real time (full rate when scrubbing)
+    // CRITICAL: Compute exact per-frame Earth sidereal rotation basis (earthBasisX/Y/Z) every single frame
+    // so lunar drift across the eyepiece is 100% silky continuous at full 60/120/144 FPS!
+    currentEphemeris = computeRealTimeEphemeris(simDate, MOON_RADIUS);
+    sunSystem.update(currentEphemeris);
+    if (lunarSurface) lunarSurface.updateLighting(currentEphemeris);
     if (tickRes.isFast || now - lastScopeEphMs > 500) {
       lastScopeEphMs = now;
-      applySimulationDate(simDate);
+      updateEphemerisReadouts();
     }
 
     // Hide decorative distant Earth sphere while standing ON Earth's surface
