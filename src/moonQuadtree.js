@@ -126,6 +126,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
   let frameCounter = 0;
   let lastCamPos = new THREE.Vector3(999, 999, 999);
   let lastCamQuat = new THREE.Quaternion();
+  let lastCamFov = 44;
   let pendingQueue = [];
   let maxVisibleZ = 3;
 
@@ -495,19 +496,23 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
     const surveyUltra = isSurveyUltraActive();
 
     // Base sphere is ALREADY crisp 8K zero-shadow NASA color albedo + 8K LOLA normals!
-    // Stream 512px `wac_albedo` tiles (z=4..8, up to 262K) when zoomed closer (< 8.5),
-    // or `wac_nac_nacroi` (z=3..15) immediately when Ultra Harita survey mode is ON (< 30.0).
-    const needStreaming = surfaceAlt < (surveyUltra ? 30.0 : 8.5);
+    // FOV-aware effective altitude ensures both close orbital flights AND Earth-based high-magnification
+    // telephoto views (e.g., 100x-320x Telescope Mode at 0.16°-0.52° FOV!) stream crisp 512px LROC crater tiles!
+    const fovScale = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) / Math.tan(THREE.MathUtils.degToRad(22));
+    const effectiveAlt = surfaceAlt * fovScale;
+    const needStreaming = effectiveAlt < (surveyUltra ? 30.0 : 8.5);
 
     const camMoved =
       forceEval ||
       camera.position.distanceToSquared(lastCamPos) > 1e-8 ||
-      Math.abs(camera.quaternion.dot(lastCamQuat)) < 0.999998;
+      Math.abs(camera.quaternion.dot(lastCamQuat)) < 0.999998 ||
+      Math.abs(camera.fov - lastCamFov) > 0.002;
 
     if (camMoved || frameCounter % 10 === 0) {
       forceEval = false;
       lastCamPos.copy(camera.position);
       lastCamQuat.copy(camera.quaternion);
+      lastCamFov = camera.fov;
 
       tileCache.forEach((rec) => {
         rec.wanted = false;

@@ -64,6 +64,7 @@
                 <button id="ultramap-toggle" class="tool-btn" data-i18n="ultraMapBtn">Ultra Harita</button>
                 <button id="atlas-toggle" class="tool-btn" data-i18n="atlasBtn">Atlas</button>
                 <button id="photo-toggle" class="tool-btn" data-i18n="photoBtn">Fotoğraf</button>
+                <button id="telescope-toggle" class="tool-btn" data-i18n="telescopeBtn">Teleskop</button>
                 <button id="time-toggle" class="tool-btn active" data-i18n="timeBtn">Zaman</button>
                 <button id="orbit-reset-btn" class="tool-btn" data-i18n="resetBtn">Sıfırla</button>
                 <button id="lang-toggle" class="tool-btn mono">TR · EN</button>
@@ -409,6 +410,163 @@
             <span class="status-sep">·</span>
             <span class="status-hint" data-i18n="hintStatus">Sürükle: Döndür · Tekerlek: Ultra Yakınlaş · Tekrar Tık: Odağı Bırak</span>
         </footer>
+
+        <!-- EARTH-SURFACE REALISTIC TELESCOPE OBSERVATION HUD & PRECISION RETICLE -->
+        <div id="telescope-hud" class="telescope-hud" aria-hidden="true">
+            <!-- Ultra-Thin Precision Angular Reticle / Crosshair centered inside Eyepiece -->
+            <svg id="scope-reticle" class="scope-reticle" viewBox="0 0 100 100" aria-hidden="true">
+                <circle id="scope-reticle-ring-outer" cx="50" cy="50" r="48.8" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="0.22" />
+                <circle id="scope-reticle-ring-inner" cx="50" cy="50" r="24" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="0.18" stroke-dasharray="1.2 1.6" />
+                <line x1="2.5" y1="50" x2="45.8" y2="50" stroke="rgba(255,255,255,0.22)" stroke-width="0.16" />
+                <line x1="54.2" y1="50" x2="97.5" y2="50" stroke="rgba(255,255,255,0.22)" stroke-width="0.16" />
+                <line x1="50" y1="2.5" x2="50" y2="45.8" stroke="rgba(255,255,255,0.22)" stroke-width="0.16" />
+                <line x1="50" y1="54.2" x2="50" y2="97.5" stroke="rgba(255,255,255,0.22)" stroke-width="0.16" />
+                <circle cx="50" cy="50" r="0.35" fill="rgba(255,255,255,0.45)" />
+            </svg>
+
+            <!-- Top-Left Frosted-Glass Lunar Telemetry Card -->
+            <section class="scope-card scope-tele-tl" aria-label="Lunar Telemetry">
+                <div class="scope-eyebrow mono" data-i18n="scopeEyebrow">DÜNYA YÜZEYİ · TELESKOP GÖZLEM</div>
+                <div class="scope-kv-grid">
+                    <div class="scope-kv">
+                        <span class="scope-k" data-i18n="scopePhase">AY EVRESİ</span>
+                        <span id="scope-phase-val" class="scope-v">—</span>
+                    </div>
+                    <div class="scope-kv">
+                        <span class="scope-k" data-i18n="scopeIllum">AYDINLANMA</span>
+                        <span id="scope-illum-val" class="scope-v mono">—</span>
+                    </div>
+                    <div class="scope-kv">
+                        <span class="scope-k" data-i18n="scopeDist">DÜNYA–AY MESAFESİ</span>
+                        <span id="scope-dist-val" class="scope-v mono">—</span>
+                    </div>
+                    <div class="scope-kv">
+                        <span class="scope-k" data-i18n="scopeAngDiam">AÇISAL ÇAP</span>
+                        <span id="scope-angdiam-val" class="scope-v mono">—</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Top-Right Action Strip (Exit, Time, Mobile Controls, HUD Hide) -->
+            <div class="scope-top-actions">
+                <button id="scope-time-btn" class="scope-pill-btn" data-i18n="timeBtn">Zaman</button>
+                <button id="scope-controls-toggle" class="scope-pill-btn scope-mobile-only" data-i18n="scopeControlsBtn">Ayarlar</button>
+                <button id="scope-hud-toggle" class="scope-pill-btn" data-i18n="scopeHideHud">HUD Gizle</button>
+                <button id="scope-exit-btn" class="scope-pill-btn scope-exit-btn" data-i18n="scopeExit">Teleskoptan Çık</button>
+            </div>
+
+            <!-- Minimal Floating Restore Pill when HUD is Hidden -->
+            <button id="scope-hud-restore" class="scope-hud-restore" data-i18n="scopeShowHud">HUD Göster</button>
+
+            <!-- Drift Warning Pill when Tracking Lock is OFF -->
+            <div id="scope-drift-badge" class="scope-drift-badge mono">TAKİP KAPALI · DÜNYA DÖNÜŞÜ KAYMASI (15°/sa)</div>
+
+            <!-- Below-Horizon Notice Banner with 1-Click Fix Actions -->
+            <div id="scope-below-horizon" class="scope-below-horizon">
+                <div id="scope-horizon-alt-text" class="scope-bh-title mono">AY UFUK ALTINDA</div>
+                <div class="scope-bh-desc" data-i18n="scopeBelowDesc">Seçilen konumda Ay şu an ufkun altında bulunuyor.</div>
+                <div class="scope-bh-actions">
+                    <button id="scope-horizon-auto-btn" class="btn-solid" data-i18n="scopeGoVisible">Ay'ı Gören Konuma Geç</button>
+                    <button id="scope-horizon-rise-btn" class="btn-outline" data-i18n="scopeJumpRise">Ay Doğuşuna İlerle</button>
+                </div>
+            </div>
+
+            <!-- Bottom-Left Frosted-Glass Horizon & Optics Telemetry Card -->
+            <section class="scope-card scope-tele-bl" aria-label="Horizon and Optics Telemetry">
+                <div class="scope-kv-grid">
+                    <div class="scope-kv">
+                        <span class="scope-k" data-i18n="scopeAz">AZİMUT</span>
+                        <span id="scope-az-val" class="scope-v mono">—</span>
+                    </div>
+                    <div class="scope-kv">
+                        <span class="scope-k" data-i18n="scopeAlt">İRTİFA</span>
+                        <span id="scope-alt-val" class="scope-v mono">—</span>
+                    </div>
+                    <div class="scope-kv">
+                        <span class="scope-k" data-i18n="scopeAirmass">HAVA KÜTLESİ</span>
+                        <span id="scope-airmass-val" class="scope-v mono">—</span>
+                    </div>
+                    <div class="scope-kv">
+                        <span class="scope-k" data-i18n="scopeSky">GÖKYÜZÜ</span>
+                        <span id="scope-sky-val" class="scope-v">—</span>
+                    </div>
+                    <div class="scope-kv">
+                        <span class="scope-k" data-i18n="scopeMag">BÜYÜTME</span>
+                        <span id="scope-mag-readout" class="scope-v mono">50×</span>
+                    </div>
+                    <div class="scope-kv">
+                        <span class="scope-k" data-i18n="scopeFov">GÖRÜŞ ALANI</span>
+                        <span id="scope-fov-readout" class="scope-v mono">1.04°</span>
+                    </div>
+                </div>
+                <div class="scope-loc-foot mono">
+                    <span data-i18n="scopeObserver">GÖZLEMCİ</span>: <span id="scope-loc-readout">—</span>
+                </div>
+            </section>
+
+            <!-- Right-Side Minimalist Frosted-Glass Telescope Controls Deck -->
+            <aside id="scope-controls" class="scope-card scope-controls" aria-label="Telescope Controls">
+                <div class="scope-ctrl-block">
+                    <div class="scope-ctrl-head">
+                        <span class="scope-k" data-i18n="scopeLocationLbl">GÖZLEM KONUMU</span>
+                    </div>
+                    <select id="scope-site-select" class="scope-select" aria-label="Observer Location"></select>
+                    <div class="scope-coord-row">
+                        <label class="scope-coord-field">
+                            <span class="mono">LAT</span>
+                            <input id="scope-lat-input" type="number" step="0.01" min="-89.5" max="89.5" value="41.01">
+                        </label>
+                        <label class="scope-coord-field">
+                            <span class="mono">LON</span>
+                            <input id="scope-lon-input" type="number" step="0.01" min="-180" max="180" value="28.98">
+                        </label>
+                        <button id="scope-coord-apply" class="tc-btn" data-i18n="scopeApplyCoords">Git</button>
+                    </div>
+                </div>
+
+                <div class="scope-ctrl-block">
+                    <div class="scope-ctrl-head">
+                        <span class="scope-k" data-i18n="scopeOpticsLbl">OKÜLER BÜYÜTME</span>
+                        <span class="scope-opt-vals mono"><strong id="scope-mag-val">50×</strong> · <span id="scope-fov-val">1.04°</span></span>
+                    </div>
+                    <div class="scope-presets">
+                        <button class="scope-eyepiece-btn mono" data-mag="25" data-i18n="scopePreset25">25× Geniş</button>
+                        <button class="scope-eyepiece-btn mono active" data-mag="50" data-i18n="scopePreset50">50× Orta</button>
+                        <button class="scope-eyepiece-btn mono" data-mag="100" data-i18n="scopePreset100">100× Disk</button>
+                        <button class="scope-eyepiece-btn mono" data-mag="200" data-i18n="scopePreset200">200× Krater</button>
+                    </div>
+                    <input id="scope-mag-slider" class="pp-slider" type="range" min="20" max="350" step="1" value="50">
+                    <div class="pp-scale mono"><span>20×</span><span>100×</span><span>200×</span><span>350×</span></div>
+                </div>
+
+                <div class="scope-ctrl-block scope-toggles-block">
+                    <div class="scope-toggle-row">
+                        <span class="pp-lbl" data-i18n="scopeTrackLbl">Takip Kilidi (Go-To)</span>
+                        <div class="scope-toggle-pair">
+                            <button id="scope-recenter-btn" class="tc-btn" data-i18n="scopeRecenter">Merkezle</button>
+                            <button id="scope-tracking-toggle" class="tc-btn tc-live active">KİLİTLİ</button>
+                        </div>
+                    </div>
+
+                    <div class="scope-toggle-row">
+                        <span class="pp-lbl" data-i18n="scopeSeeingLbl">Atmosferik Türbülans</span>
+                        <button id="scope-seeing-toggle" class="tc-btn tc-live active">AÇIK</button>
+                    </div>
+                    <div class="scope-subslider-row">
+                        <span class="scope-k" data-i18n="scopeSeeingLvl">TÜRBÜLANS ŞİDDETİ</span>
+                        <input id="scope-seeing-slider" class="pp-slider scope-mini-slider" type="range" min="20" max="220" step="5" value="100">
+                        <span id="scope-seeing-val" class="mono scope-mini-val">1.0×</span>
+                    </div>
+
+                    <div class="scope-toggle-row">
+                        <span class="pp-lbl" data-i18n="scopeReticleLbl">Nişangah (Crosshair)</span>
+                        <button id="scope-reticle-toggle" class="tc-btn tc-live active">AÇIK</button>
+                    </div>
+                </div>
+
+                <div class="scope-hint mono" data-i18n="scopeHint">Sürükle: Hedef Kaydır · Tekerlek: Optik Zoom · Çift Tık: Merkezle</div>
+            </aside>
+        </div>
 
         <!-- FULLSCREEN ZOOMABLE NASA LROC SATELLITE PLATE INSPECTOR -->
         <div id="lroc-lightbox" class="lightbox" aria-hidden="true">

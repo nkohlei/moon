@@ -87,6 +87,7 @@ uniform float uShadowSteps;     // Live ray-march step budget (desktop 84, mobil
 uniform vec3 uSunDir;
 uniform vec3 uEarthDir;
 uniform float uEarthshine;
+uniform float uTelescopeEarthshine;
 uniform float uSunIrradiance;
 uniform float uAtlasMode;
 uniform float uOpacity;
@@ -432,11 +433,12 @@ void main() {
   vec3 directLight = artemisAlbedo * sunColor * (uSunIrradiance * (sunlitFactor + daysideBounce));
 
   // 5. Physically Calibrated Lunar Nightside: Deep-Space Starlight + Seamless Soft Earthshine
-  //    ~13 stops dimmer than direct sunlight -> deeply dark space-black at nominal exposure (1/250s, ISO 100),
-  //    revealing real lunar dark-side relief seamlessly at long shutter / high ISO (+9..+17 EV) with ZERO 3-zone split!
+  //    Normal / Photo Mode: ~13 stops dimmer than Sun -> pure space-black at 0 EV, emerging at +10..+17 EV.
+  //    Telescope Mode (uTelescopeEarthshine > 0): adds subtle real-world dark-adapted eyepiece Earthshine visibility!
   float earthWrap = pow(clamp(dot(N_sphere, uEarthDir) * 0.55 + 0.45, 0.0, 1.0), 1.7);
   float earthRelief = 0.86 + 0.14 * max(dot(N_surf, uEarthDir), 0.0);
-  vec3 earthLight = artemisAlbedo * vec3(0.76, 0.84, 0.96) * (uEarthshine * earthWrap * earthRelief);
+  float earthshineTotal = uEarthshine + uTelescopeEarthshine;
+  vec3 earthLight = artemisAlbedo * vec3(0.76, 0.84, 0.96) * (earthshineTotal * earthWrap * earthRelief);
 
   // Uniform deep-space starlight + Milky Way + zodiacal glow (gentle crater cavity depth, no harsh directional cutoff)
   float nightCavity = 0.82 + 0.18 * max(nLola.z, 0.25);
@@ -484,6 +486,7 @@ export function createLunarSurfaceSystem(renderer, moonRadius = 5) {
     uSunDir: { value: new THREE.Vector3(1, 0, 0) },
     uEarthDir: { value: new THREE.Vector3(0, 0, 1) },
     uEarthshine: { value: 0.000016 },
+    uTelescopeEarthshine: { value: 0.0 },
     // Radiometrically calibrated against 8K Earth (Earth geometric albedo 0.367 vs Moon 0.12 -> ~3.3x ratio!)
     // Under ACESFilmic (exposure 1.18): Moon highlands sit cleanly at ~134 sRGB & maria ~92 sRGB while Earth glows ~220 sRGB!
     uSunIrradiance: { value: 0.68 },
@@ -561,6 +564,7 @@ export function createLunarSurfaceSystem(renderer, moonRadius = 5) {
         uSunDir: shared.uSunDir,
         uEarthDir: shared.uEarthDir,
         uEarthshine: shared.uEarthshine,
+        uTelescopeEarthshine: shared.uTelescopeEarthshine,
         uSunIrradiance: shared.uSunIrradiance,
         uAtlasMode: shared.uAtlasMode,
       },
@@ -575,14 +579,32 @@ export function createLunarSurfaceSystem(renderer, moonRadius = 5) {
     });
   }
 
+  let telescopeModeActive = false;
+  let lastEarthIllum = 0.5;
+  let lastDistScale = 1.0;
+
+  function syncTelescopeEarthshine() {
+    // Subtle authentic dark-adapted visual eyepiece Earthshine (strongest on crescent Moon, zero at Full Moon)
+    shared.uTelescopeEarthshine.value = telescopeModeActive
+      ? (0.00045 + 0.0034 * lastEarthIllum) * lastDistScale
+      : 0.0;
+  }
+
   function updateLighting(ephemeris) {
     if (!ephemeris) return;
     shared.uSunDir.value.copy(ephemeris.sunDirScene).normalize();
     shared.uEarthDir.value.copy(ephemeris.earthDirScene).normalize();
-    const distScale = Math.pow(384400 / Math.max(350000, ephemeris.earthMoonDistKm), 2);
+    lastDistScale = Math.pow(384400 / Math.max(350000, ephemeris.earthMoonDistKm), 2);
+    lastEarthIllum = ephemeris.earthIllumination;
     // True physical Earthshine irradiance (~1/24,000 of direct sunlight at Full Earth, 0 at Full Moon):
     // Pure space-black at nominal exposure (0 EV); emerges smoothly across +10..+17 EV long exposures!
-    shared.uEarthshine.value = (0.000046 * ephemeris.earthIllumination) * distScale;
+    shared.uEarthshine.value = (0.000046 * ephemeris.earthIllumination) * lastDistScale;
+    syncTelescopeEarthshine();
+  }
+
+  function setTelescopeMode(active) {
+    telescopeModeActive = Boolean(active);
+    syncTelescopeEarthshine();
   }
 
   function setAtlasMode(isAtlas) {
@@ -599,6 +621,7 @@ export function createLunarSurfaceSystem(renderer, moonRadius = 5) {
     updateLighting,
     setAtlasMode,
     setCaptureQuality,
+    setTelescopeMode,
     isLolaReady: () => shared.uHasLolaNormal.value > 0.5 && shared.uHasLolaHeight.value > 0.5,
   };
 }

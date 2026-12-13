@@ -338,10 +338,21 @@ export function createTimeController({ getLang, onTimeJump, onToggle }) {
     };
   }
 
+  function setDate(dateObj) {
+    if (!(dateObj instanceof Date) || Number.isNaN(dateObj.getTime())) return;
+    isLive = false;
+    simTimeMs = dateObj.getTime();
+    rulerNorm = 0;
+    rateSecPerSec = 1;
+    syncUI();
+    if (onTimeJump) onTimeJump(new Date(simTimeMs));
+  }
+
   return {
     tick,
     refreshLang: () => syncUI(),
     resetToLive,
+    setDate,
     resize: resizeRuler,
     setOpen,
     isOpen: () => Boolean(consoleEl && consoleEl.classList.contains('open')),

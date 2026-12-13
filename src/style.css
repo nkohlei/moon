@@ -2498,3 +2498,555 @@ body.dossier-open .orbit-arrows {
     max-height: 82dvh;
   }
 }
+
+/* ============================================================
+   EARTH-SURFACE TELESCOPE OBSERVATION MODE HUD & GLASSMORPHISM
+   ============================================================ */
+body.telescope-mode-active .top-bar,
+body.telescope-mode-active .catalog-drawer,
+body.telescope-mode-active .dossier-drawer,
+body.telescope-mode-active .photo-panel,
+body.telescope-mode-active .orbit-arrows,
+body.telescope-mode-active .status-rail,
+body.telescope-mode-active .mobile-zoom-stack,
+body.telescope-mode-active .mobile-site-pill,
+body.telescope-mode-active .hud-restore-btn,
+body.telescope-mode-active .lunar-label {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+body.telescope-mode-active #lunar-canvas {
+  cursor: grab;
+}
+
+body.telescope-dragging #lunar-canvas {
+  cursor: grabbing !important;
+}
+
+.telescope-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.22s ease, visibility 0s linear 0.22s;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.telescope-hud.active {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.26s ease, visibility 0s linear 0s;
+}
+
+/* Precision Centered Angular Reticle / Crosshair */
+.scope-reticle {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+.scope-reticle.visible {
+  opacity: 1;
+}
+
+/* Minimalist Frosted-Glass (#000000 glassmorphism) Cards */
+.scope-card {
+  position: fixed;
+  pointer-events: auto;
+  background: rgba(6, 7, 10, 0.70);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  color: var(--text-1);
+  transition: opacity 0.24s ease, transform 0.24s ease;
+}
+
+.telescope-hud:not(.active) .scope-card,
+.telescope-hud:not(.active) .scope-top-actions,
+.telescope-hud:not(.active) .scope-below-horizon,
+.telescope-hud:not(.active) .scope-hud-restore {
+  pointer-events: none !important;
+}
+
+.scope-eyebrow {
+  font-size: 0.58rem;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.55);
+  margin-bottom: 8px;
+}
+
+.scope-tele-tl {
+  top: 16px;
+  left: 16px;
+  width: 248px;
+  padding: 12px 14px;
+}
+
+.scope-tele-bl {
+  bottom: 16px;
+  left: 16px;
+  width: 248px;
+  padding: 12px 14px;
+}
+
+.scope-kv-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 10px;
+}
+
+.scope-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scope-k {
+  font-size: 0.54rem;
+  letter-spacing: 0.09em;
+  color: rgba(255, 255, 255, 0.48);
+  text-transform: uppercase;
+}
+
+.scope-v {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.94);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scope-v.warn {
+  color: #f3a469;
+}
+
+.scope-loc-foot {
+  margin-top: 9px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 0.58rem;
+  color: rgba(255, 255, 255, 0.6);
+  letter-spacing: 0.04em;
+}
+
+/* Top-Right Action Strip */
+.scope-top-actions {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+  transition: opacity 0.24s ease;
+}
+
+.scope-pill-btn {
+  background: rgba(6, 7, 10, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 5px;
+  color: rgba(255, 255, 255, 0.88);
+  font-family: 'Inter', sans-serif;
+  font-size: 0.7rem;
+  font-weight: 500;
+  padding: 7px 11px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.scope-pill-btn:hover,
+.scope-pill-btn.active {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #ffffff;
+}
+
+.scope-exit-btn {
+  background: rgba(255, 255, 255, 0.92);
+  color: #050507;
+  border-color: #ffffff;
+}
+
+.scope-exit-btn:hover {
+  background: #ffffff;
+  color: #000000;
+}
+
+.scope-mobile-only {
+  display: none;
+}
+
+/* Right-Side Compact Control Deck */
+.scope-controls {
+  top: 60px;
+  right: 16px;
+  width: 266px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.scope-ctrl-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.scope-ctrl-block + .scope-ctrl-block {
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.scope-ctrl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.scope-opt-vals {
+  font-size: 0.66rem;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.scope-opt-vals strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.scope-select {
+  width: 100%;
+  background: rgba(14, 16, 22, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 4px;
+  color: #ffffff;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.7rem;
+  padding: 6px 8px;
+  outline: none;
+}
+
+.scope-select:focus {
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.scope-coord-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 5px;
+  align-items: center;
+}
+
+.scope-coord-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+  padding: 3px 6px;
+}
+
+.scope-coord-field span {
+  font-size: 0.52rem;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.scope-coord-field input {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  color: #ffffff;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.66rem;
+  outline: none;
+}
+
+.scope-presets {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+.scope-eyepiece-btn {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.6rem;
+  padding: 5px 4px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.scope-eyepiece-btn:hover {
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+}
+
+.scope-eyepiece-btn.active {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: #ffffff;
+  color: #050507;
+  font-weight: 600;
+}
+
+.scope-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.scope-toggle-pair {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.scope-subslider-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 7px;
+  margin-top: -1px;
+}
+
+.scope-mini-slider {
+  margin: 0;
+}
+
+.scope-mini-val {
+  font-size: 0.6rem;
+  color: rgba(255, 255, 255, 0.72);
+  min-width: 28px;
+  text-align: right;
+}
+
+.scope-hint {
+  font-size: 0.54rem;
+  color: rgba(255, 255, 255, 0.42);
+  line-height: 1.35;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Drift & Below-Horizon Indicators */
+.scope-drift-badge {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1205;
+  background: rgba(6, 7, 10, 0.82);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(243, 164, 105, 0.48);
+  color: #f6c294;
+  font-size: 0.58rem;
+  letter-spacing: 0.08em;
+  padding: 5px 11px;
+  border-radius: 999px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+
+.scope-drift-badge.visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.scope-below-horizon {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(6, 7, 10, 0.86);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  padding: 16px 20px;
+  text-align: center;
+  max-width: 310px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.22s ease;
+  z-index: 1210;
+}
+
+.scope-below-horizon.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.scope-bh-title {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #f3a469;
+  letter-spacing: 0.08em;
+  margin-bottom: 6px;
+}
+
+.scope-bh-desc {
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.72);
+  margin-bottom: 12px;
+  line-height: 1.4;
+}
+
+.scope-bh-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Clean Astrophotography Mode (HUD Hidden) */
+.scope-hud-restore {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  background: rgba(6, 7, 10, 0.65);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 5px;
+  color: rgba(255, 255, 255, 0.85);
+  font-family: 'Inter', sans-serif;
+  font-size: 0.68rem;
+  padding: 6px 11px;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+  z-index: 1220;
+}
+
+body.telescope-mode-active.telescope-hud-hidden .scope-card,
+body.telescope-mode-active.telescope-hud-hidden .scope-card *,
+body.telescope-mode-active.telescope-hud-hidden .scope-top-actions,
+body.telescope-mode-active.telescope-hud-hidden .scope-drift-badge {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+body.telescope-mode-active.telescope-hud-hidden .scope-hud-restore {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* Keep Time Console above Telescope HUD if user opens it to scrub Moonrise/Drift */
+body.telescope-mode-active .time-console {
+  z-index: 1250;
+}
+
+/* Mobile Responsive Telescope Layout (<= 900px) */
+@media (max-width: 900px) {
+  .scope-mobile-only {
+    display: inline-flex;
+  }
+
+  .scope-top-actions {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    left: 10px;
+    right: 10px;
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+
+  .scope-pill-btn {
+    padding: 7px 9px;
+    font-size: 0.68rem;
+  }
+
+  .scope-tele-tl {
+    top: calc(52px + env(safe-area-inset-top, 0px));
+    left: 10px;
+    right: 10px;
+    width: auto;
+    padding: 8px 10px;
+  }
+
+  .scope-tele-tl .scope-eyebrow {
+    display: none;
+  }
+
+  .scope-tele-tl .scope-kv-grid {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px 6px;
+  }
+
+  .scope-tele-tl .scope-v {
+    font-size: 0.65rem;
+  }
+
+  .scope-tele-bl {
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    left: 10px;
+    right: 10px;
+    width: auto;
+    padding: 8px 10px;
+  }
+
+  .scope-tele-bl .scope-kv-grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px 8px;
+  }
+
+  .scope-tele-bl .scope-v {
+    font-size: 0.66rem;
+  }
+
+  .scope-loc-foot {
+    margin-top: 6px;
+    padding-top: 5px;
+  }
+
+  /* Collapsible Bottom Sheet for Telescope Controls on Mobile */
+  .scope-controls {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-height: 64dvh;
+    overflow-y: auto;
+    background: rgba(7, 8, 12, 0.94);
+    border-radius: 14px 14px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+    transform: translateY(108%);
+    z-index: 1230;
+  }
+
+  .scope-controls.mobile-open {
+    transform: translateY(0);
+  }
+
+  .scope-presets {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .scope-drift-badge {
+    top: calc(106px + env(safe-area-inset-top, 0px));
+    font-size: 0.54rem;
+    max-width: 92vw;
+    text-align: center;
+  }
+}

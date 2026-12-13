@@ -211,6 +211,9 @@ export function computeRealTimeEphemeris(date = new Date(), moonRadiusUnits = 5)
     earthDirScene,
     earthPositionScene,
     earthQuaternion,
+    earthBasisX: basisX,
+    earthBasisY: basisY,
+    earthBasisZ: basisZ,
     earthMoonDistKm,
     earthDistUnits,
     earthRadiusUnits,
@@ -220,4 +223,143 @@ export function computeRealTimeEphemeris(date = new Date(), moonRadiusUnits = 5)
     subMoonEarthLatDeg,
     subMoonEarthLonDeg,
   };
+}
+
+/**
+ * Computes exact real-time topocentric lunar observation telemetry and 3D scene camera vectors
+ * for an observer standing on Earth's surface at (latDeg, lonDeg, elevMeters).
+ *
+ * @typedef {Object} TopocentricTelemetry
+ * @property {number} latDeg
+ * @property {number} lonDeg
+ * @property {number} azimuthDeg
+ * @property {number} altitudeDeg
+ * @property {number} sunAltitudeDeg
+ * @property {number} topocentricDistKm
+ * @property {number} angularDiameterDeg
+ * @property {number} angularDiameterArcmin
+ * @property {number} airmass
+ * @property {boolean} isAboveHorizon
+ * @property {THREE.Vector3} observerPosScene
+ * @property {THREE.Vector3} zenithScene
+ * @property {THREE.Vector3} northTangentScene
+ * @property {THREE.Vector3} eastTangentScene
+ * @property {THREE.Vector3} moonDirFromObserver
+ */
+
+/**
+ * @param {Date} date
+ * @param {number} latDeg
+ * @param {number} lonDeg
+ * @param {number} [elevMeters=0]
+ * @param {ReturnType<typeof computeRealTimeEphemeris>} [ephemeris]
+ * @param {number} [moonRadiusUnits=5]
+ * @returns {TopocentricTelemetry}
+ */
+export function computeTopocentricObservation(
+  date,
+  latDeg,
+  lonDeg,
+  elevMeters = 0,
+  ephemeris = null,
+  moonRadiusUnits = 5
+) {
+  const eph = ephemeris || computeRealTimeEphemeris(date, moonRadiusUnits);
+  const time = Astronomy.MakeTime(date);
+  const observer = new Astronomy.Observer(latDeg, lonDeg, elevMeters);
+
+  // Exact apparent topocentric coordinates (includes diurnal parallax & aberration)
+  const eqMoon = Astronomy.Equator(Astronomy.Body.Moon, time, observer, true, true);
+  const horMoon = Astronomy.Horizon(time, observer, eqMoon.ra, eqMoon.dec, 'normal');
+
+  // Observer's local Sun altitude (drives realistic daytime blue sky / twilight / night sky in telescope!)
+  const eqSun = Astronomy.Equator(Astronomy.Body.Sun, time, observer, true, true);
+  const horSun = Astronomy.Horizon(time, observer, eqSun.ra, eqSun.dec, 'normal');
+
+  const topocentricDistKm = eqMoon.dist * AU_KM;
+  const angularDiameterDeg = 2 * Math.asin(THREE.MathUtils.clamp(MOON_RADIUS_KM / topocentricDistKm, 0, 1)) * RAD2DEG;
+  const angularDiameterArcmin = angularDiameterDeg * 60;
+
+  // Rozenberg / Kasten-Young optical airmass (1.0 at zenith, ~3.8 at 15 deg, ~10+ near horizon)
+  const altClamped = Math.max(0.5, horMoon.altitude);
+  const altRad = altClamped * DEG2RAD;
+  const airmass = horMoon.altitude > 0
+    ? 1.0 / (Math.sin(altRad) + 0.50572 * Math.pow(altClamped + 6.07995, -1.6364))
+    : 38.0;
+
+  // Exact local surface zenith, north & east unit vectors in Lunar ME/PA Scene Frame
+  // Basis convention from computeRealTimeEphemeris:
+  //   earthBasisX = 0°E (Greenwich), earthBasisY = +90°N (North Pole), earthBasisZ = 90°W (-90°E)
+  const lat = latDeg * DEG2RAD;
+  const lon = lonDeg * DEG2RAD;
+  const cosLat = Math.cos(lat);
+  const sinLat = Math.sin(lat);
+  const cosLon = Math.cos(lon);
+  const sinLon = Math.sin(lon);
+
+  const bx = eph.earthBasisX;
+  const by = eph.earthBasisY;
+  const bz = eph.earthBasisZ;
+
+  // Zenith = radial outward normal on Earth's surface at (lat, lon)
+  const zenithScene = new THREE.Vector3()
+    .addScaledVector(bx, cosLat * cosLon)
+    .addScaledVector(by, sinLat)
+    .addScaledVector(bz, -cosLat * sinLon)
+    .normalize();
+
+  // Local Geographic East = d(zenith)/d(lon) normalized
+  const eastTangentScene = new THREE.Vector3()
+    .addScaledVector(bx, -sinLon)
+    .addScaledVector(bz, -cosLon)
+    .normalize();
+
+  // Local Geographic North = zenith × east (right-handed: East × North = Zenith -> North = Zenith × East? Let's verify!)
+  // Check at lat=0, lon=0: zenith=+X, east=-Z. North should be +Y.
+  // (-Z) × (+X) = -Y? No: Z × X = +Y, so (-Z) × (+X) = -Y -> (+X) × (-Z) = +Y -> zenith × east = +Y! EXACT!
+  const northTangentScene = new THREE.Vector3().crossVectors(zenithScene, eastTangentScene).normalize();
+
+  // Exact physical observer position on Earth's surface in scene units (~1,106 units from Moon!)
+  const observerPosScene = eph.earthPositionScene
+    .clone()
+    .addScaledVector(zenithScene, eph.earthRadiusUnits);
+
+  const moonDirFromObserver = observerPosScene.clone().negate().normalize();
+
+  return {
+    latDeg,
+    lonDeg,
+    azimuthDeg: horMoon.azimuth,
+    altitudeDeg: horMoon.altitude,
+    sunAltitudeDeg: horSun.altitude,
+    topocentricDistKm,
+    angularDiameterDeg,
+    angularDiameterArcmin,
+    airmass,
+    isAboveHorizon: horMoon.altitude > -0.35,
+    observerPosScene,
+    zenithScene,
+    northTangentScene,
+    eastTangentScene,
+    moonDirFromObserver,
+  };
+}
+
+/**
+ * Finds the next Moonrise Date for an observer (or returns null if circumpolar).
+ * @param {Date} fromDate
+ * @param {number} latDeg
+ * @param {number} lonDeg
+ * @returns {Date|null}
+ */
+export function findNextMoonriseDate(fromDate, latDeg, lonDeg) {
+  try {
+    const obs = new Astronomy.Observer(latDeg, lonDeg, 0);
+    const rise = Astronomy.SearchRiseSet(Astronomy.Body.Moon, obs, +1, fromDate, 2);
+    if (!rise) return null;
+    // Jump ~45 minutes after mathematical moonrise so the Moon is cleanly ~8-10 deg above horizon
+    return new Date(rise.date.getTime() + 45 * 60 * 1000);
+  } catch {
+    return null;
+  }
 }
