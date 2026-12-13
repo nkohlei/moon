@@ -447,13 +447,17 @@
                 </div>
             </section>
 
-            <!-- Top-Right Action Strip (Exit, Time, Mobile Controls, HUD Hide) -->
+            <!-- Top-Right Action Strip (Camera, Time, Mobile Controls, HUD Hide, Exit) -->
             <div class="scope-top-actions">
+                <button id="scope-cam-toggle" class="scope-pill-btn" data-i18n="scopeCamBtn">Kamera</button>
                 <button id="scope-time-btn" class="scope-pill-btn" data-i18n="timeBtn">Zaman</button>
                 <button id="scope-controls-toggle" class="scope-pill-btn scope-mobile-only" data-i18n="scopeControlsBtn">Ayarlar</button>
                 <button id="scope-hud-toggle" class="scope-pill-btn" data-i18n="scopeHideHud">HUD Gizle</button>
                 <button id="scope-exit-btn" class="scope-pill-btn scope-exit-btn" data-i18n="scopeExit">Teleskoptan Çık</button>
             </div>
+
+            <!-- Floating Sensor / Optical Train Badge when Prime-Focus Camera or Filter is Active -->
+            <div id="scope-sensor-hud-badge" class="scope-sensor-hud-badge mono"></div>
 
             <!-- Minimal Floating Restore Pill when HUD is Hidden -->
             <button id="scope-hud-restore" class="scope-hud-restore" data-i18n="scopeShowHud">HUD Göster</button>
@@ -574,6 +578,133 @@
                 </div>
 
                 <div class="scope-hint mono" data-i18n="scopeHint">Sürükle: Hedef Kaydır · Tekerlek: Optik Zoom · Çift Tık: Merkezle</div>
+            </aside>
+
+            <!-- Scientific Telescope Astrophotography & Sensor Control Deck -->
+            <aside id="scope-camera-panel" class="scope-card scope-camera-panel" aria-label="Telescope Astrophotography Camera">
+                <div class="sheet-handle mobile-only-handle" id="scope-cam-sheet-handle"></div>
+                <div class="scope-cam-head">
+                    <div>
+                        <div class="scope-k mono" data-i18n="scopeCamEyebrow">TELESKOP · ASTROFOTOĞRAF</div>
+                        <h3 class="scope-cam-title" data-i18n="scopeCamTitle">Bilimsel Kamera</h3>
+                    </div>
+                    <div class="scope-cam-head-right">
+                        <span id="scope-cam-ev" class="pp-ev mono">0.0 EV</span>
+                        <button id="scope-cam-close" class="close-btn" aria-label="Close Camera">×</button>
+                    </div>
+                </div>
+
+                <div class="scope-cam-body">
+                    <div class="scope-ctrl-block">
+                        <div class="scope-ctrl-head">
+                            <span class="scope-k" data-i18n="scopeCamSensorLbl">KAMERA / SENSÖR PROFİLİ</span>
+                        </div>
+                        <select id="scope-cam-select" class="scope-cam-select" aria-label="Telescope Camera Sensor"></select>
+                        <div id="scope-cam-badge" class="scope-cam-spec mono">AFOV 52° · Circular Field Stop</div>
+                    </div>
+
+                    <div class="scope-ctrl-block">
+                        <div class="scope-ctrl-head">
+                            <span class="scope-k" data-i18n="scopeCamFilterLbl">OPTİK FİLTRE ÇARKI</span>
+                        </div>
+                        <div class="scope-filter-grid">
+                            <button class="scope-filter-btn mono active" data-filter="0">UV-IR</button>
+                            <button class="scope-filter-btn mono" data-filter="1">ND0.9</button>
+                            <button class="scope-filter-btn mono" data-filter="2">IR685</button>
+                            <button class="scope-filter-btn mono" data-filter="3">Hα656</button>
+                            <button class="scope-filter-btn mono" data-filter="4">UV450</button>
+                        </div>
+                    </div>
+
+                    <div class="scope-ctrl-block">
+                        <div class="scope-ctrl-head">
+                            <span class="scope-k" data-i18n="scopeCamHistLbl">CANLI LÜMİNANS HİSTOGRAMI</span>
+                            <span id="scope-cam-clip" class="scope-clip-pill mono">CLIP</span>
+                        </div>
+                        <div class="scope-hist-wrap">
+                            <canvas id="scope-cam-histogram" width="240" height="44"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="scope-ctrl-block scope-cam-sliders">
+                        <div class="scope-slider-item">
+                            <div class="pp-row">
+                                <span class="pp-lbl" data-i18n="scopeCamExpLbl">Pozlama</span>
+                                <span id="scope-exp-val" class="pp-val mono">1/250 s</span>
+                            </div>
+                            <input id="scope-exp-slider" class="pp-slider" type="range" min="0" max="11" step="1" value="4">
+                        </div>
+
+                        <div class="scope-slider-item">
+                            <div class="pp-row">
+                                <span class="pp-lbl" data-i18n="scopeCamGainLbl">Sensör Kazancı</span>
+                                <span id="scope-gain-val" class="pp-val mono">0 dB (ISO 100)</span>
+                            </div>
+                            <input id="scope-gain-slider" class="pp-slider" type="range" min="0" max="6" step="1" value="0">
+                        </div>
+
+                        <div class="scope-slider-item">
+                            <div class="pp-row">
+                                <span class="pp-lbl" data-i18n="scopeCamGammaLbl">Gamma Eğrisi</span>
+                                <span id="scope-gamma-val" class="pp-val mono">1.00</span>
+                            </div>
+                            <input id="scope-gamma-slider" class="pp-slider" type="range" min="60" max="160" step="2" value="100">
+                        </div>
+
+                        <div class="scope-slider-item">
+                            <div class="pp-row">
+                                <span class="pp-lbl" data-i18n="scopeCamWaveletLbl">Wavelet Keskinlik</span>
+                                <span id="scope-wavelet-val" class="pp-val mono">0%</span>
+                            </div>
+                            <input id="scope-wavelet-slider" class="pp-slider" type="range" min="0" max="100" step="2" value="0">
+                        </div>
+
+                        <div class="scope-slider-item">
+                            <div class="pp-row">
+                                <span class="pp-lbl" data-i18n="scopeCamMineralLbl">Mineral Renk (Ti/Fe)</span>
+                                <span id="scope-mineral-val" class="pp-val mono">0%</span>
+                            </div>
+                            <input id="scope-mineral-slider" class="pp-slider" type="range" min="0" max="100" step="5" value="0">
+                        </div>
+                    </div>
+
+                    <div class="scope-ctrl-block">
+                        <div class="scope-ctrl-head">
+                            <span class="scope-k" data-i18n="scopeCamStackLbl">LUCKY IMAGING YIĞINLAMA</span>
+                        </div>
+                        <div class="scope-stack-grid">
+                            <button class="scope-stack-btn mono active" data-stack="1">1× Tek</button>
+                            <button class="scope-stack-btn mono" data-stack="16">16×</button>
+                            <button class="scope-stack-btn mono" data-stack="64">64×</button>
+                            <button class="scope-stack-btn mono" data-stack="256">256×</button>
+                        </div>
+                    </div>
+
+                    <div class="scope-ctrl-block scope-toggles-block">
+                        <div class="scope-toggle-row">
+                            <span class="pp-lbl" data-i18n="scopeCamAdcLbl">ADC Dispersiyon Düzeltici</span>
+                            <button id="scope-adc-toggle" class="tc-btn tc-live">KAPALI</button>
+                        </div>
+                        <div class="scope-toggle-row">
+                            <span class="pp-lbl" data-i18n="scopeCamStampLbl">Bilimsel Plaka Damgası</span>
+                            <button id="scope-stamp-toggle" class="tc-btn tc-live active">AÇIK</button>
+                        </div>
+                    </div>
+
+                    <div class="scope-ctrl-block">
+                        <div class="scope-ctrl-head">
+                            <span class="scope-k" data-i18n="scopeCamPresetsLbl">BİLİMSEL HAZIR MODLAR</span>
+                        </div>
+                        <div class="scope-cam-presets">
+                            <button class="scope-cam-preset-btn mono" data-preset="craterIr" data-i18n="scopePresetCraterIr">Krater IR</button>
+                            <button class="scope-cam-preset-btn mono" data-preset="mineral" data-i18n="scopePresetMineral">Mineral Ay</button>
+                            <button class="scope-cam-preset-btn mono" data-preset="earthshine" data-i18n="scopePresetEarthshine">Earthshine</button>
+                            <button class="scope-cam-preset-btn mono" data-preset="visual" data-i18n="scopePresetVisual">Ham Oküler</button>
+                        </div>
+                    </div>
+
+                    <button id="scope-cam-shoot-btn" class="btn-solid scope-cam-shoot-btn">4K UHD Çek (3072×3072)</button>
+                </div>
             </aside>
         </div>
 

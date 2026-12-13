@@ -16,6 +16,7 @@ import { createCameraController } from './cameraController.js';
 import { createTelescopePostProcessor } from './telescopeShader.js';
 import { createTelescopeController } from './telescopeController.js';
 import { createTelescopeHUD } from './telescopeHud.js';
+import { createTelescopeCameraController } from './telescopeCamera.js';
 import './style.css';
 
 // --- CONFIGURATION ---
@@ -26,7 +27,7 @@ const MOON_RADIUS = 5;
 // --- ENGINE STATE ---
 let scene, camera, renderer, labelRenderer, controls, moon;
 let sunSystem, lensFlare, spaceEnv, lunarSurface, moonQuadtree, ultraMaps, camController, timeController, photoExposure;
-let telescopePost, telescopeController, telescopeHUD;
+let telescopePost, telescopeController, telescopeHUD, telescopeCamera;
 let currentEphemeris = null;
 let lastEphemerisMs = 0;
 let moonMaterial = null;
@@ -449,6 +450,7 @@ function applyLanguage() {
   if (timeController) timeController.refreshLang();
   if (photoExposure) photoExposure.refreshLang();
   if (telescopeHUD) telescopeHUD.refreshLang();
+  if (telescopeCamera) telescopeCamera.refreshLang();
 
   updateFlightStatusText();
   renderCatalog();
@@ -865,6 +867,7 @@ function setupUI() {
   const photoPanelEl = document.getElementById('photo-panel');
   const timeConsoleEl = document.getElementById('time-console');
   const scopeControlsEl = document.getElementById('scope-controls');
+  const scopeCamPanelEl = document.getElementById('scope-camera-panel');
 
   attachSheetSwipeDown(catalogDrawer, document.querySelector('.sheet-mobile-bar'), closeCatalog);
   attachSheetSwipeDown(catalogDrawer, document.querySelector('#catalog-drawer .archive-stats'), closeCatalog);
@@ -889,6 +892,16 @@ function setupUI() {
   attachSheetSwipeDown(scopeControlsEl, document.querySelector('#scope-controls .scope-ctrl-head'), () => {
     scopeControlsEl?.classList.remove('mobile-open');
     document.getElementById('scope-controls-toggle')?.classList.remove('active');
+  });
+  attachSheetSwipeDown(scopeCamPanelEl, document.getElementById('scope-cam-sheet-handle'), () => {
+    if (telescopeCamera) telescopeCamera.setOpen(false);
+  });
+  attachSheetSwipeDown(scopeCamPanelEl, document.querySelector('#scope-camera-panel .scope-cam-head'), () => {
+    if (telescopeCamera) telescopeCamera.setOpen(false);
+  });
+  document.getElementById('scope-controls-toggle')?.addEventListener('click', () => {
+    if (telescopeCamera && telescopeCamera.isOpen()) telescopeCamera.setOpen(false);
+    if (timeController && timeController.isOpen()) timeController.setOpen(false);
   });
   attachSheetSwipeDown(timeConsoleEl, document.getElementById('time-sheet-handle'), () => {
     if (timeController) timeController.setOpen(false);
@@ -1214,7 +1227,7 @@ function animate() {
 
   // CRITICAL: Pause live quadtree & WebGL viewport loop while native 4K UHD capture is preloading/rendering
   // so live framing never clobbers the cropped 4K viewOffset or evicts freshly preloaded LROC tiles!
-  if (photoExposure && photoExposure.isCapturing()) return;
+  if ((photoExposure && photoExposure.isCapturing()) || (telescopeCamera && telescopeCamera.isCapturing())) return;
 
   const now = performance.now();
 
@@ -1235,7 +1248,10 @@ function animate() {
     // Hide decorative distant Earth sphere while standing ON Earth's surface
     if (spaceEnv && spaceEnv.earthGroup && spaceEnv.earthGroup.visible) spaceEnv.earthGroup.visible = false;
     if (lunarSurface && lunarSurface.setTelescopeMode) lunarSurface.setTelescopeMode(true);
-    if (spaceEnv) spaceEnv.setStarExposure(0.35, 0, false);
+    if (spaceEnv) {
+      const starEv = telescopeCamera ? telescopeCamera.getStarExposureDeltaEV() : 0.35;
+      spaceEnv.setStarExposure(starEv, 0, false);
+    }
 
     const scopeFrame = telescopeController.update(now, simDate, currentEphemeris);
     if (scopeFrame) {
@@ -1250,9 +1266,11 @@ function animate() {
         airmass: scopeFrame.telemetry.airmass,
         sunAltitudeDeg: scopeFrame.telemetry.sunAltitudeDeg,
         isAboveHorizon: scopeFrame.telemetry.isAboveHorizon,
+        cameraProfile: telescopeCamera ? telescopeCamera.getShaderProfile() : null,
       });
       telescopePost.render(scene, camera);
       if (telescopeHUD) telescopeHUD.updateTelemetry(scopeFrame, now);
+      if (telescopeCamera) telescopeCamera.updateHistogram(scopeFrame, now);
       return;
     }
 
@@ -1424,6 +1442,7 @@ function init() {
           if (moonQuadtree && photoExposure) moonQuadtree.setPhotoMode(photoExposure.isPhotoMode());
         }
         if (telescopeHUD) telescopeHUD.syncControlsFromState(state);
+        if (telescopeCamera) telescopeCamera.onTelescopeStateChange(state);
       },
     });
     telescopeHUD = createTelescopeHUD({
@@ -1434,7 +1453,32 @@ function init() {
       getTimeRate: () => (timeController && timeController.getRate ? timeController.getRate() : 1),
       getCurrentEphemeris: () => currentEphemeris,
       onOpenTimeConsole: () => {
+        if (telescopeCamera && telescopeCamera.isOpen() && isMobileViewport()) {
+          telescopeCamera.setOpen(false);
+        }
         if (timeController) timeController.setOpen(!timeController.isOpen());
+      },
+    });
+    telescopeCamera = createTelescopeCameraController({
+      scene,
+      camera,
+      renderer,
+      telescopePost,
+      telescopeController,
+      lunarSurface,
+      spaceEnv,
+      getMoonQuadtree: () => moonQuadtree,
+      getLang: () => currentLang,
+      getPhaseName: (key) => (t().phases && t().phases[key]) || '',
+      onPanelToggle: (isOpen) => {
+        document.body.classList.toggle('scope-camera-open', isOpen);
+        if (isOpen) {
+          document.getElementById('scope-controls')?.classList.remove('mobile-open');
+          document.getElementById('scope-controls-toggle')?.classList.remove('active');
+          if (isMobileViewport() && timeController && timeController.isOpen()) {
+            timeController.setOpen(false);
+          }
+        }
       },
     });
 

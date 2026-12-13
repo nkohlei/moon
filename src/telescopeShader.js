@@ -1,16 +1,24 @@
 import * as THREE from 'three';
 
 /**
- * Real-Time Optical Telescope Eyepiece Post-Processing Pipeline (Single-Pass GLSL, 60 FPS).
+ * Real-Time Optical Telescope Eyepiece & Scientific Astrophotography Post-Processing Pipeline
+ * (Single-Pass GLSL, 60 FPS + Native 4K UHD Offscreen Sensor Export).
  *
- * Renders the 3D lunar scene into an MSAA HalfFloat HDR RenderTarget and applies physically
- * motivated ground-based telescope optics in one lightweight fullscreen pass:
- *   1. Multi-layer Atmospheric Seeing (thermal air-cell turbulence scaled by real astronomical airmass)
- *   2. Radial Eyepiece Chromatic Aberration (increasing toward field stop & high magnification)
- *      + Vertical Atmospheric Dispersion (prism effect when Moon is low near the horizon)
- *   3. Physically Driven Local Sky Veil (pitch-black night / indigo twilight / daytime pale sky blue
- *      computed from the observer's real-time solar altitude, plus subtle low-altitude horizon warmth)
- *   4. Circular Eyepiece Field-Stop Mask & Soft Optical Vignette with smooth transition blending
+ * Supports both Visual Eyepiece Mode and Prime-Focus Scientific Camera Imaging:
+ *   1. Multi-layer Atmospheric Seeing (thermal air-cell turbulence scaled by real airmass,
+ *      physically reduced by IR-Pass wavelength and Lucky Imaging frame stacking!)
+ *   2. Radial Eyepiece Chromatic Aberration + Vertical Atmospheric Dispersion
+ *      (cancellable via Atmospheric Dispersion Corrector — ADC!)
+ *   3. Optical Filter Wheel & Spectral Response:
+ *        0 = Broadband Luminance / UV-IR Cut (True Color)
+ *        1 = ND 0.9 Lunar Polarizer (glare control & subtle highlight recovery)
+ *        2 = IR-Pass 685nm (near-infrared scientific mono, cuts seeing by ~55% & kills CA!)
+ *        3 = H-Alpha 656nm (deep red narrowband, cuts daytime sky scatter)
+ *        4 = UV/Blue 450nm (mineral titanium mare contrast filter)
+ *   4. Mineral Moon Chromaticity Enhancement (amplifies subtle Ti/Fe regolith color chemistry!)
+ *   5. Real-time GPU Wavelet / Unsharp Mask micro-contrast sharpening (RegiStax-style)
+ *   6. Scientific Gamma Curve, True Sensor Shot/Read Noise (scaled by Gain & Stacking),
+ *      and Circular Eyepiece OR Rectangular Prime-Focus Sensor Framing (3:2, 16:9, 4:3)!
  */
 
 const TELESCOPE_VERT = /* glsl */ `
@@ -27,7 +35,7 @@ const TELESCOPE_FRAG = /* glsl */ `
 uniform sampler2D uSceneTex;
 uniform vec2 uResolution;
 uniform float uTime;
-uniform float uBlend;             // 0.0 = off/normal space, 1.0 = full eyepiece optics
+uniform float uBlend;             // 0.0 = off/normal space, 1.0 = full telescope optics
 uniform float uSeeingStrength;    // 0.0 (off) .. 1.0+ (altitude/airmass-scaled turbulence)
 uniform float uChromaticStrength; // optical radial CA scaled by magnification
 uniform float uDispersionStrength;// vertical atmospheric prism dispersion near horizon
@@ -36,9 +44,21 @@ uniform float uDaySkyFactor;      // 0.0 (night) .. 1.0 (observer in full daylig
 uniform float uTwilightFactor;    // 0.0 .. 1.0 (observer in civil/nautical twilight)
 uniform float uBelowHorizon;      // 0.0 (above) .. 1.0 (below horizon dimming)
 
+// Scientific Astrophotography Camera & Optical Train Uniforms
+uniform float uSensorMode;        // 0 = circular eyepiece, 1 = rectangular prime-focus sensor
+uniform float uSensorAspect;      // e.g. 1.5 (3:2), 1.7778 (16:9), 1.3333 (4:3)
+uniform float uFilterType;        // 0=Lum, 1=ND Polarizer, 2=IR-Pass 685nm, 3=H-Alpha 656nm, 4=Blue/UV 450nm
+uniform float uMonoSensor;        // 0 = RGB Bayer, 1 = Cooled Monochrome CCD
+uniform float uMineralBoost;      // 0.0 .. 1.0 (scientific Ti/Fe lunar mineral chromaticity boost)
+uniform float uWaveletSharp;      // 0.0 .. 1.0 (planetary wavelet/unsharp micro-contrast)
+uniform float uGamma;             // 0.60 .. 1.60 (tonal response gamma)
+uniform float uNoiseAmount;       // 0.0 .. 0.06 (sensor shot/read noise at high gain, reduced by stacking)
+uniform float uExposureMult;      // 2^ΔEV sensor exposure multiplier applied before tone mapping
+uniform float uVignetteStrength;  // 0.0 .. 1.0 (0.34 eyepiece, 0.14 prime-focus sensor)
+uniform float uCaptureCropMode;   // 0 = viewport with letterbox frame, 1 = native 4K edge-to-edge sensor export
+
 varying vec2 vUv;
 
-// Fast smooth 2D gradient-like value noise for multi-layer atmospheric thermal seeing cells
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
   p += dot(p, p + 45.32);
@@ -56,21 +76,17 @@ float vnoise(vec2 p) {
   );
 }
 
-// Two-layer jet-stream + ground-layer thermal refraction field (zero harsh grid artifacts!)
 vec2 computeSeeingOffset(vec2 uv, float t, float strength) {
   if (strength <= 0.0005) return vec2(0.0);
 
-  // Layer 1: Slow broad low-altitude thermal swells drifting diagonally
   vec2 p1 = uv * 7.5 + vec2(t * 0.55, -t * 0.28);
   float n1x = vnoise(p1) - 0.5;
   float n1y = vnoise(p1 + vec2(17.3, 9.1)) - 0.5;
 
-  // Layer 2: Calm high-altitude jet-stream ripples
   vec2 p2 = uv * 18.0 + vec2(-t * 1.35, t * 0.92);
   float n2x = vnoise(p2) - 0.5;
   float n2y = vnoise(p2 + vec2(31.7, 14.9)) - 0.5;
 
-  // Layer 3: Subtle fine shimmer wave
   float w3 = sin(uv.y * 42.0 + t * 3.1 + n1x * 3.5) * 0.22;
 
   vec2 disp = vec2(
@@ -78,9 +94,7 @@ vec2 computeSeeingOffset(vec2 uv, float t, float strength) {
     n1y * 0.62 + n2y * 0.38 + w3 * 0.18
   );
 
-  // Scale cleanly in UV units (subtle realistic arcsecond boiling — never cartoon melt!)
-  float amp = strength * 0.0024;
-  return disp * amp;
+  return disp * (strength * 0.0024);
 }
 
 void main() {
@@ -89,29 +103,67 @@ void main() {
   vec2 circlePos = vec2(centered.x * aspect, centered.y);
   float rNorm = length(circlePos);
 
-  // Circular eyepiece field stop radius (fits cleanly inside viewport height & narrow mobile width!)
-  float minHalf = min(0.5, 0.5 * aspect);
-  float fieldRadius = minHalf * 0.915;
-  float rEyepiece = rNorm / max(0.001, fieldRadius);
+  float maskFactor = 1.0;
+  float rOptic = 0.0;
+  float stopRing = 0.0;
+  float sensorBorder = 0.0;
 
-  // Smoothly disable circular mask during transition (uBlend 0 -> 1)
-  float insideMask = 1.0 - smoothstep(0.982, 1.008, rEyepiece);
-  float maskFactor = mix(1.0, insideMask, uBlend);
+  if (uCaptureCropMode > 0.5) {
+    // Native 4K edge-to-edge prime-focus sensor export (or circular eyepiece if uSensorMode < 0.5)
+    if (uSensorMode < 0.5) {
+      float minHalf = min(0.5, 0.5 * aspect);
+      float fieldRadius = minHalf * 0.96;
+      rOptic = rNorm / max(0.001, fieldRadius);
+      maskFactor = 1.0 - smoothstep(0.985, 1.006, rOptic);
+      stopRing = smoothstep(0.968, 0.992, rOptic) * (1.0 - smoothstep(0.992, 1.006, rOptic));
+    } else {
+      rOptic = length(centered * 2.0) * 0.72;
+      maskFactor = 1.0;
+    }
+  } else if (uSensorMode < 0.5) {
+    // Classic Circular Eyepiece Field-Stop Mask
+    float minHalf = min(0.5, 0.5 * aspect);
+    float fieldRadius = minHalf * 0.915;
+    rOptic = rNorm / max(0.001, fieldRadius);
+    float insideMask = 1.0 - smoothstep(0.982, 1.008, rOptic);
+    maskFactor = mix(1.0, insideMask, uBlend);
+    stopRing = smoothstep(0.962, 0.992, rOptic) * (1.0 - smoothstep(0.992, 1.008, rOptic));
+  } else {
+    // Precision Prime-Focus Rectangular Camera Sensor Frame (3:2 / 16:9 / 4:3)
+    float maxH = aspect >= 1.0 ? 0.82 : 0.70;
+    float maxW = aspect >= 1.0 ? 0.76 : 0.92;
+    float boxH = maxH;
+    float boxW = (boxH * uSensorAspect) / max(0.1, aspect);
+    if (boxW > maxW) {
+      boxW = maxW;
+      boxH = (boxW * aspect) / max(0.1, uSensorAspect);
+    }
+    vec2 halfBox = vec2(boxW * 0.5, boxH * 0.5);
+    vec2 rel = abs(centered) / max(halfBox, vec2(0.001));
+    float maxRel = max(rel.x, rel.y);
+    rOptic = length(rel) * 0.72;
 
-  if (maskFactor <= 0.001) {
+    float pxEdge = 1.5 / max(min(uResolution.x * boxW, uResolution.y * boxH), 1.0);
+    float insideRect = 1.0 - smoothstep(1.0 - pxEdge, 1.0 + pxEdge, maxRel);
+    // Subtle dark-room dimming outside sensor active area so user sees framing cleanly!
+    maskFactor = mix(1.0, mix(0.12, 1.0, insideRect), uBlend);
+    // Crisp 1px viewfinder frame line right on the sensor edge
+    sensorBorder = (1.0 - smoothstep(0.0, pxEdge * 2.2, abs(maxRel - 1.0))) * uBlend;
+  }
+
+  if (maskFactor <= 0.001 && sensorBorder <= 0.001) {
     gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
     return;
   }
 
-  // 1. Atmospheric Seeing thermal distortion (zero distortion outside eyepiece)
+  // 1. Atmospheric Seeing thermal distortion
   float effSeeing = uSeeingStrength * uBlend;
   vec2 seeingUv = computeSeeingOffset(vUv, uTime, effSeeing);
   vec2 baseUv = clamp(vUv + seeingUv, vec2(0.001), vec2(0.999));
 
-  // 2. Optical Lateral Chromatic Aberration (radial, strongest toward field stop & high magnification)
-  //    + Vertical Atmospheric Dispersion (prism split along local zenith when Moon is low!)
+  // 2. Optical Lateral Chromatic Aberration + Vertical Atmospheric Dispersion
   vec2 radDir = rNorm > 1e-4 ? (centered / rNorm) : vec2(0.0);
-  float edgeWeight = pow(clamp(rEyepiece, 0.0, 1.15), 2.1);
+  float edgeWeight = pow(clamp(rOptic, 0.0, 1.15), 2.1);
   vec2 caShift = radDir * (uChromaticStrength * (0.28 + 1.35 * edgeWeight) * uBlend);
   vec2 atmDispShift = vec2(0.0, uDispersionStrength * uBlend);
 
@@ -119,44 +171,128 @@ void main() {
   vec2 uvG = baseUv;
   vec2 uvB = clamp(baseUv - caShift + atmDispShift, vec2(0.001), vec2(0.999));
 
-  // Subtle seeing micro-blur (3-tap weighted average strictly when seeing is strong)
   vec3 col;
   col.r = texture2D(uSceneTex, uvR).r;
   col.g = texture2D(uSceneTex, uvG).g;
   col.b = texture2D(uSceneTex, uvB).b;
 
-  if (effSeeing > 0.22) {
-    float blurPx = (effSeeing - 0.22) * 1.15;
-    vec2 px = blurPx / max(uResolution, vec2(1.0));
-    vec3 blurTap = (
+  // Seeing micro-blur OR RegiStax-style GPU Wavelet Unsharp Masking (shared 4-tap neighborhood!)
+  vec2 pxSize = 1.0 / max(uResolution, vec2(1.0));
+  if (effSeeing > 0.22 || uWaveletSharp > 0.01) {
+    float tapDist = effSeeing > 0.22 ? max(1.0, (effSeeing - 0.22) * 1.15) : 1.15;
+    vec2 px = tapDist * pxSize;
+    vec3 nb = (
       texture2D(uSceneTex, clamp(uvG + vec2(px.x, 0.0), vec2(0.001), vec2(0.999))).rgb +
       texture2D(uSceneTex, clamp(uvG - vec2(px.x, 0.0), vec2(0.001), vec2(0.999))).rgb +
       texture2D(uSceneTex, clamp(uvG + vec2(0.0, px.y), vec2(0.001), vec2(0.999))).rgb +
       texture2D(uSceneTex, clamp(uvG - vec2(0.0, px.y), vec2(0.001), vec2(0.999))).rgb
     ) * 0.25;
-    col = mix(col, blurTap, clamp((effSeeing - 0.22) * 0.34, 0.0, 0.36));
+
+    if (effSeeing > 0.22) {
+      col = mix(col, nb, clamp((effSeeing - 0.22) * 0.34, 0.0, 0.36));
+    }
+    if (uWaveletSharp > 0.01) {
+      // Multi-scale planetary wavelet detail extraction (fine 1.1px + medium 2.4px)
+      vec2 px2 = 2.4 * pxSize;
+      vec3 nb2 = (
+        texture2D(uSceneTex, clamp(uvG + vec2(px2.x, px2.y), vec2(0.001), vec2(0.999))).rgb +
+        texture2D(uSceneTex, clamp(uvG - vec2(px2.x, px2.y), vec2(0.001), vec2(0.999))).rgb +
+        texture2D(uSceneTex, clamp(uvG + vec2(px2.x, -px2.y), vec2(0.001), vec2(0.999))).rgb +
+        texture2D(uSceneTex, clamp(uvG - vec2(px2.x, -px2.y), vec2(0.001), vec2(0.999))).rgb
+      ) * 0.25;
+      vec3 detailFine = col - nb;
+      vec3 detailMed = nb - nb2;
+      // Softly suppress sharpening noise on pure pitch-black background sky
+      float lumaMask = smoothstep(0.004, 0.035, dot(col, vec3(0.299, 0.587, 0.114)));
+      col = max(vec3(0.0), col + (detailFine * 1.65 + detailMed * 0.72) * uWaveletSharp * lumaMask);
+    }
   }
 
-  // 3. Atmospheric Horizon Extinction (subtle amber-warm Rayleigh reddening when Moon is < 12 deg altitude)
-  vec3 warmExtinction = mix(vec3(1.0), vec3(1.06, 0.91, 0.72), clamp(uHorizonExtinction * uBlend, 0.0, 0.85));
+  // 3. Atmospheric Horizon Extinction (skipped for IR-Pass 685nm which pierces Rayleigh haze!)
+  float extScale = abs(uFilterType - 2.0) < 0.4 ? 0.15 : 1.0;
+  vec3 warmExtinction = mix(vec3(1.0), vec3(1.06, 0.91, 0.72), clamp(uHorizonExtinction * uBlend * extScale, 0.0, 0.85));
   col *= warmExtinction;
 
-  // 4. Observer Local Sky Scatter (pure black at night; deep indigo at twilight; pale daylight sky blue if daytime!)
-  vec3 twilightSky = vec3(0.0055, 0.011, 0.028) * uTwilightFactor;
-  vec3 daySky = vec3(0.032, 0.088, 0.215) * uDaySkyFactor;
+  // 4. Observer Local Sky Scatter (H-Alpha & IR-Pass suppress daytime blue sky dramatically!)
+  float skyCut = 1.0;
+  if (abs(uFilterType - 2.0) < 0.4) skyCut = 0.14;      // IR-Pass 685nm darkens daytime blue sky
+  else if (abs(uFilterType - 3.0) < 0.4) skyCut = 0.22; // H-Alpha 656nm darkens daytime blue sky
+  vec3 twilightSky = vec3(0.0055, 0.011, 0.028) * uTwilightFactor * skyCut;
+  vec3 daySky = vec3(0.032, 0.088, 0.215) * uDaySkyFactor * skyCut;
   col += (twilightSky + daySky) * uBlend * (1.0 - uBelowHorizon * 0.85);
 
   // Dim softly when observer's chosen location currently has Moon below horizon
   col *= mix(1.0, 0.16, uBelowHorizon * uBlend);
 
-  // 5. Realistic Telescope Eyepiece Vignette & Field-Stop Optical Baffle Ring
-  float r2 = rEyepiece * rEyepiece;
-  float vignette = 1.0 - smoothstep(0.42, 1.04, r2) * 0.34;
-  // Subtle dark internal glass ring right at the field stop boundary
-  float stopRing = smoothstep(0.962, 0.992, rEyepiece) * (1.0 - smoothstep(0.992, 1.008, rEyepiece));
+  // 5. Sensor Exposure Multiplier (true 2^ΔEV physical stop scaling)
+  col *= uExposureMult;
+
+  // 6. Optical Filter Wheel & Spectral Response
+  float lum = dot(col, vec3(0.299, 0.587, 0.114));
+  if (abs(uFilterType - 1.0) < 0.4) {
+    // ND 0.9 Lunar Polarizer: tames harsh highlight glare & subtly deepens mare contrast
+    col = pow(max(col, vec3(0.0)), vec3(1.06)) * vec3(0.96, 0.98, 1.02);
+  } else if (abs(uFilterType - 2.0) < 0.4) {
+    // IR-Pass 685nm: crisp near-infrared scientific plate (red-weighted, pure neutral monochrome)
+    float ir = dot(col, vec3(0.68, 0.26, 0.06));
+    col = vec3(ir);
+  } else if (abs(uFilterType - 3.0) < 0.4) {
+    // H-Alpha 656nm narrowband red emission bandpass
+    float ha = dot(col, vec3(0.82, 0.16, 0.02));
+    col = uMonoSensor > 0.5 ? vec3(ha) : vec3(ha * 1.15, ha * 0.22, ha * 0.14);
+  } else if (abs(uFilterType - 4.0) < 0.4) {
+    // UV/Blue 450nm mineral titanium bandpass
+    float bl = dot(col, vec3(0.10, 0.34, 0.56));
+    col = uMonoSensor > 0.5 ? vec3(bl) : vec3(bl * 0.62, bl * 0.88, bl * 1.24);
+  }
+
+  // 7. Scientific Mineral Moon Chromaticity Boost (reveals Ti blue-slate maria vs Fe rust-ochre highlands)
+  if (uMineralBoost > 0.01 && uMonoSensor < 0.5 && abs(uFilterType - 2.0) > 0.4) {
+    float curL = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3 chroma = col - vec3(curL);
+    // Physically amplify real LROC natural regolith color ratios + subtle maria/highland mineral contrast
+    float mareWeight = smoothstep(0.28, 0.06, curL);
+    vec3 mineralTint = mix(vec3(1.06, 0.98, 0.91), vec3(0.86, 0.96, 1.16), mareWeight);
+    vec3 boosted = max(vec3(0.0), vec3(curL) + chroma * (1.0 + uMineralBoost * 3.8));
+    col = mix(col, boosted * mix(vec3(1.0), mineralTint, uMineralBoost * 0.48), uMineralBoost);
+  }
+
+  // 8. Cooled Monochrome CCD conversion (zero Bayer chroma noise)
+  if (uMonoSensor > 0.5) {
+    float monoL = dot(col, vec3(0.26, 0.62, 0.12));
+    col = vec3(monoL);
+  }
+
+  // 9. Scientific Gamma Curve
+  if (abs(uGamma - 1.0) > 0.005) {
+    col = pow(max(col, vec3(0.0)), vec3(1.0 / max(0.2, uGamma)));
+  }
+
+  // 10. Authentic High-Gain Sensor Shot & Read Noise (damped cleanly by Lucky Imaging Stacking!)
+  if (uNoiseAmount > 0.0004) {
+    vec2 seed = gl_FragCoord.xy + fract(uTime * 17.3) * 193.0;
+    float n1 = hash21(seed) - 0.5;
+    float n2 = hash21(seed + vec2(37.1, 19.7)) - 0.5;
+    float shot = sqrt(max(0.002, lum));
+    if (uMonoSensor > 0.5) {
+      col = max(vec3(0.0), col + vec3((n1 + n2) * uNoiseAmount * (0.35 + shot * 0.85)));
+    } else {
+      float n3 = hash21(seed + vec2(71.9, 53.3)) - 0.5;
+      col = max(vec3(0.0), col + vec3(n1, n2, n3) * uNoiseAmount * (0.45 + shot * 0.95));
+    }
+  }
+
+  // 11. Optical Vignette & Eyepiece Baffle / Sensor Viewfinder Border
+  float r2 = rOptic * rOptic;
+  float vignette = 1.0 - smoothstep(0.42, 1.04, r2) * uVignetteStrength;
   col *= mix(1.0, vignette, uBlend);
   col += vec3(0.012, 0.015, 0.020) * stopRing * uBlend;
   col *= maskFactor;
+
+  // Crisp subtle viewfinder border on prime-focus rectangular cameras (never printed on 4K export!)
+  if (sensorBorder > 0.001 && uCaptureCropMode < 0.5) {
+    col = mix(col, vec3(0.32, 0.36, 0.44), sensorBorder * 0.72);
+  }
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -165,15 +301,15 @@ void main() {
 `;
 
 /**
- * Creates a reusable GPU-optimized single-pass Telescope Optics Post-Processor.
+ * Creates a reusable GPU-optimized single-pass Telescope Optics & Scientific Astrophotography Post-Processor.
  *
  * @param {THREE.WebGLRenderer} renderer
  */
 export function createTelescopePostProcessor(renderer) {
   const isWebGL2 = Boolean(renderer && renderer.capabilities && renderer.capabilities.isWebGL2);
 
-  let rtWidth = Math.max(2, Math.floor(window.innerWidth * Math.min(window.devicePixelRatio || 1, 2)));
-  let rtHeight = Math.max(2, Math.floor(window.innerHeight * Math.min(window.devicePixelRatio || 1, 2)));
+  let rtWidth = Math.max(2, Math.floor(window.innerWidth * Math.min(window.devicePixelRatio || 1, 1.75)));
+  let rtHeight = Math.max(2, Math.floor(window.innerHeight * Math.min(window.devicePixelRatio || 1, 1.75)));
 
   const renderTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
     type: isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
@@ -199,6 +335,19 @@ export function createTelescopePostProcessor(renderer) {
     uDaySkyFactor: { value: 0.0 },
     uTwilightFactor: { value: 0.0 },
     uBelowHorizon: { value: 0.0 },
+
+    // Astrophotography camera uniforms
+    uSensorMode: { value: 0.0 },
+    uSensorAspect: { value: 1.5 },
+    uFilterType: { value: 0.0 },
+    uMonoSensor: { value: 0.0 },
+    uMineralBoost: { value: 0.0 },
+    uWaveletSharp: { value: 0.0 },
+    uGamma: { value: 1.0 },
+    uNoiseAmount: { value: 0.0 },
+    uExposureMult: { value: 1.0 },
+    uVignetteStrength: { value: 0.34 },
+    uCaptureCropMode: { value: 0.0 },
   };
 
   const postMat = new THREE.ShaderMaterial({
@@ -210,14 +359,13 @@ export function createTelescopePostProcessor(renderer) {
     toneMapped: true,
   });
 
-  // Single fullscreen triangle/quad
   const quadGeo = new THREE.PlaneGeometry(2, 2);
   const quadMesh = new THREE.Mesh(quadGeo, postMat);
   quadMesh.frustumCulled = false;
   postScene.add(quadMesh);
 
   function resize(cssWidth, cssHeight) {
-    const dpr = renderer ? renderer.getPixelRatio() : Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = renderer ? renderer.getPixelRatio() : Math.min(window.devicePixelRatio || 1, 1.75);
     const w = Math.max(2, Math.floor(cssWidth * dpr));
     const h = Math.max(2, Math.floor(cssHeight * dpr));
     if (w !== rtWidth || h !== rtHeight) {
@@ -229,18 +377,7 @@ export function createTelescopePostProcessor(renderer) {
   }
 
   /**
-   * Updates optical post-process uniforms based on real astronomical telemetry & eyepiece settings.
-   * @param {{
-   *   timeSec: number,
-   *   blend: number,
-   *   magnification: number,
-   *   seeingEnabled: boolean,
-   *   seeingScale: number,
-   *   altitudeDeg: number,
-   *   airmass: number,
-   *   sunAltitudeDeg: number,
-   *   isAboveHorizon: boolean
-   * }} params
+   * Updates optical & astrophotography camera post-process uniforms.
    */
   function updateOptics(params) {
     const {
@@ -253,24 +390,53 @@ export function createTelescopePostProcessor(renderer) {
       airmass,
       sunAltitudeDeg,
       isAboveHorizon,
+      cameraProfile = null,
     } = params;
 
     uniforms.uTime.value = timeSec;
     uniforms.uBlend.value = THREE.MathUtils.clamp(blend, 0, 1);
 
-    // Physical airmass-driven atmospheric seeing (calmer near zenith, visibly livelier near horizon)
+    const camActive = Boolean(cameraProfile && cameraProfile.enabled);
+    const sensorMode = camActive ? cameraProfile.sensorMode : 0.0;
+    const sensorAspect = camActive ? cameraProfile.sensorAspect : 1.5;
+    const filterType = camActive ? cameraProfile.filterType : 0.0;
+    const monoSensor = camActive ? (cameraProfile.mono ? 1.0 : 0.0) : 0.0;
+    const adcOn = camActive ? Boolean(cameraProfile.adcEnabled) : false;
+    const stackFrames = camActive ? Math.max(1, cameraProfile.stackFrames || 1) : 1;
+    const mineralBoost = camActive ? THREE.MathUtils.clamp(cameraProfile.mineralBoost || 0, 0, 1) : 0.0;
+    const waveletSharp = camActive ? THREE.MathUtils.clamp(cameraProfile.waveletSharp || 0, 0, 1) : 0.0;
+    const gamma = camActive ? THREE.MathUtils.clamp(cameraProfile.gamma || 1.0, 0.6, 1.6) : 1.0;
+    const exposureMult = camActive ? (cameraProfile.exposureMult || 1.0) : 1.0;
+    const noiseBase = camActive ? (cameraProfile.noiseAmount || 0.0) : 0.0;
+    const caFactor = camActive ? (cameraProfile.caFactor ?? 1.0) : 1.0;
+    const vignetteStrength = camActive ? (cameraProfile.vignetteStrength ?? 0.34) : 0.34;
+
+    // Physical Lucky Imaging & IR-Pass seeing attenuation:
+    // - IR-Pass 685nm (filterType === 2) cuts atmospheric turbulence by ~58%!
+    // - H-Alpha 656nm (filterType === 3) cuts turbulence by ~35%!
+    // - Stacking N frames damps seeing shimmer by 1 / sqrt(N) down to ~12% residual!
+    let wavelengthSeeingMul = 1.0;
+    if (filterType === 2) wavelengthSeeingMul = 0.42;
+    else if (filterType === 3) wavelengthSeeingMul = 0.65;
+    else if (filterType === 4) wavelengthSeeingMul = 1.18; // Blue/UV suffers more seeing!
+
+    const stackDamp = stackFrames > 1 ? Math.max(0.08, 1.0 / Math.sqrt(stackFrames * 0.45)) : 1.0;
+
     const airmassFactor = THREE.MathUtils.clamp((airmass - 0.85) / 2.8, 0.18, 2.2);
     const magBoost = THREE.MathUtils.clamp(Math.sqrt(magnification / 60), 0.55, 2.0);
     uniforms.uSeeingStrength.value = seeingEnabled
-      ? THREE.MathUtils.clamp(0.24 * airmassFactor * magBoost * seeingScale, 0, 1.45)
+      ? THREE.MathUtils.clamp(0.24 * airmassFactor * magBoost * seeingScale * wavelengthSeeingMul * stackDamp, 0, 1.45)
       : 0.0;
 
-    // Subtle lateral eyepiece chromatic aberration (stronger at high magnification & outer rim)
+    // Lateral CA (zeroed by monochrome narrowband / IR-Pass / prime-focus apochromatic sensors)
+    const isNarrowband = filterType === 2 || filterType === 3 || filterType === 4;
     const caMag = THREE.MathUtils.clamp((magnification - 20) / 260, 0, 1);
-    uniforms.uChromaticStrength.value = 0.00055 + caMag * 0.00145;
+    uniforms.uChromaticStrength.value = isNarrowband
+      ? 0.0
+      : (0.00055 + caMag * 0.00145) * caFactor;
 
-    // Subtle vertical atmospheric prism dispersion when Moon is low (< 25 deg altitude)
-    const lowDisp = seeingEnabled
+    // Vertical atmospheric prism dispersion (cancelled when ADC is ON or using narrowband/IR filter!)
+    const lowDisp = seeingEnabled && !adcOn && !isNarrowband
       ? THREE.MathUtils.clamp((25 - Math.max(0, altitudeDeg)) / 25, 0, 1)
       : 0.0;
     uniforms.uDispersionStrength.value = lowDisp * lowDisp * 0.0014 * Math.min(1.5, magBoost);
@@ -288,20 +454,155 @@ export function createTelescopePostProcessor(renderer) {
     uniforms.uDaySkyFactor.value = dayF;
     uniforms.uTwilightFactor.value = twiF;
     uniforms.uBelowHorizon.value = isAboveHorizon ? 0.0 : 1.0;
+
+    // Sensor / Filter / Astro processing uniforms
+    uniforms.uSensorMode.value = sensorMode;
+    uniforms.uSensorAspect.value = sensorAspect;
+    uniforms.uFilterType.value = filterType;
+    uniforms.uMonoSensor.value = monoSensor;
+    uniforms.uMineralBoost.value = mineralBoost;
+    uniforms.uWaveletSharp.value = waveletSharp;
+    uniforms.uGamma.value = gamma;
+    uniforms.uExposureMult.value = exposureMult;
+    uniforms.uNoiseAmount.value = noiseBase / Math.sqrt(stackFrames);
+    uniforms.uVignetteStrength.value = vignetteStrength;
+    uniforms.uCaptureCropMode.value = 0.0;
   }
 
   /**
-   * Renders scene into HDR MSAA RenderTarget and composites eyepiece optics to screen.
-   * @param {THREE.Scene} scene
-   * @param {THREE.Camera} camera
+   * Renders scene into HDR MSAA RenderTarget and composites eyepiece/camera optics to screen.
    */
   function render(scene, camera) {
+    uniforms.uSceneTex.value = renderTarget.texture;
+    uniforms.uResolution.value.set(rtWidth, rtHeight);
+    uniforms.uCaptureCropMode.value = 0.0;
+
     const prevTarget = renderer.getRenderTarget();
     renderer.setRenderTarget(renderTarget);
     renderer.clear();
     renderer.render(scene, camera);
     renderer.setRenderTarget(prevTarget);
     renderer.render(postScene, postCamera);
+  }
+
+  /**
+   * Native 4K UHD Offscreen Astrophotography Sensor Export!
+   * Renders the 3D scene directly at full target resolution (e.g. 3840x2560 / 3840x2160 / 3072x3072)
+   * through the EXACT live telescope + filter + wavelet + mineral + ADC shader, then returns an
+   * ImageData-backed 2D HTMLCanvasElement ready for optional Observatory Plate telemetry stamping & PNG download!
+   *
+   * @param {THREE.Scene} scene
+   * @param {THREE.PerspectiveCamera} camera
+   * @param {number} outW
+   * @param {number} outH
+   * @param {boolean} freezeSeeingForSharpStack
+   * @returns {HTMLCanvasElement}
+   */
+  function renderCapture4K(scene, camera, outW, outH, freezeSeeingForSharpStack = false) {
+    const maxTex = renderer.capabilities.maxTextureSize || 4096;
+    const w = Math.max(256, Math.min(maxTex, Math.round(outW)));
+    const h = Math.max(256, Math.min(maxTex, Math.round(outH)));
+
+    const capSceneRT = new THREE.WebGLRenderTarget(w, h, {
+      type: isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+      samples: isWebGL2 ? 4 : 0,
+    });
+    const capFinalRT = new THREE.WebGLRenderTarget(w, h, {
+      type: THREE.UnsignedByteType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+      stencilBuffer: false,
+    });
+
+    const prevTarget = renderer.getRenderTarget();
+    const prevAspect = camera.aspect;
+    const prevFov = camera.fov;
+    const prevSceneTex = uniforms.uSceneTex.value;
+    const prevResX = uniforms.uResolution.value.x;
+    const prevResY = uniforms.uResolution.value.y;
+    const prevCropMode = uniforms.uCaptureCropMode.value;
+    const prevSeeing = uniforms.uSeeingStrength.value;
+
+    try {
+      // Match the exact sensor crop FOV so the 4K export captures the EXACT area inside the sensor viewfinder!
+      const liveAspect = Math.max(0.25, window.innerWidth / Math.max(1, window.innerHeight));
+      const sensorMode = uniforms.uSensorMode.value;
+      const sensorAspect = uniforms.uSensorAspect.value;
+      let cropHFrac = 1.0;
+
+      if (sensorMode > 0.5) {
+        const maxH = liveAspect >= 1.0 ? 0.82 : 0.70;
+        const maxW = liveAspect >= 1.0 ? 0.76 : 0.92;
+        let boxH = maxH;
+        let boxW = (boxH * sensorAspect) / liveAspect;
+        if (boxW > maxW) {
+          boxW = maxW;
+          boxH = (boxW * liveAspect) / sensorAspect;
+        }
+        cropHFrac = boxH;
+      } else {
+        // Circular eyepiece export: fit exact circular field stop cleanly inside square 4K frame
+        const minHalf = Math.min(0.5, 0.5 * liveAspect);
+        cropHFrac = (minHalf * 0.915 * 2.0) / 0.96;
+      }
+
+      const halfTan = Math.tan(THREE.MathUtils.degToRad(prevFov * 0.5)) * cropHFrac;
+      camera.fov = 2 * Math.atan(halfTan) * (180 / Math.PI);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+
+      // 1. Render 3D Moon scene into full 4K HDR MSAA target
+      renderer.setRenderTarget(capSceneRT);
+      renderer.clear();
+      renderer.render(scene, camera);
+
+      // 2. Composite Telescope + Camera + Filter + Wavelet + Mineral post shader into 4K RGBA8 target
+      uniforms.uSceneTex.value = capSceneRT.texture;
+      uniforms.uResolution.value.set(w, h);
+      uniforms.uCaptureCropMode.value = 1.0;
+      if (freezeSeeingForSharpStack) {
+        uniforms.uSeeingStrength.value = prevSeeing * 0.15;
+      }
+
+      renderer.setRenderTarget(capFinalRT);
+      renderer.clear();
+      renderer.render(postScene, postCamera);
+
+      // 3. Read pixels cleanly into a 2D Canvas (flipping WebGL Y-axis)
+      const pixels = new Uint8Array(w * h * 4);
+      renderer.readRenderTargetPixels(capFinalRT, 0, 0, w, h, pixels);
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = w;
+      outCanvas.height = h;
+      const ctx = outCanvas.getContext('2d');
+      const imgData = ctx.createImageData(w, h);
+      const dst = imgData.data;
+      const rowBytes = w * 4;
+      for (let y = 0; y < h; y++) {
+        const srcRow = (h - 1 - y) * rowBytes;
+        const dstRow = y * rowBytes;
+        dst.set(pixels.subarray(srcRow, srcRow + rowBytes), dstRow);
+      }
+      ctx.putImageData(imgData, 0, 0);
+      return outCanvas;
+    } finally {
+      camera.aspect = prevAspect;
+      camera.fov = prevFov;
+      camera.updateProjectionMatrix();
+      uniforms.uSceneTex.value = prevSceneTex;
+      uniforms.uResolution.value.set(prevResX, prevResY);
+      uniforms.uCaptureCropMode.value = prevCropMode;
+      uniforms.uSeeingStrength.value = prevSeeing;
+      renderer.setRenderTarget(prevTarget);
+      capSceneRT.dispose();
+      capFinalRT.dispose();
+    }
   }
 
   function dispose() {
@@ -314,6 +615,7 @@ export function createTelescopePostProcessor(renderer) {
     resize,
     updateOptics,
     render,
+    renderCapture4K,
     dispose,
   };
 }

@@ -3165,10 +3165,235 @@ body.telescope-dragging #lunar-canvas {
 body.telescope-mode-active.telescope-hud-hidden .scope-card,
 body.telescope-mode-active.telescope-hud-hidden .scope-card *,
 body.telescope-mode-active.telescope-hud-hidden .scope-top-actions,
-body.telescope-mode-active.telescope-hud-hidden .scope-drift-badge {
+body.telescope-mode-active.telescope-hud-hidden .scope-drift-badge,
+body.telescope-mode-active.telescope-hud-hidden .scope-sensor-hud-badge {
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
+}
+
+/* ============================================================
+   SCIENTIFIC TELESCOPE ASTROPHOTOGRAPHY & CAMERA PANEL
+   ============================================================ */
+.scope-sensor-hud-badge {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1205;
+  background: rgba(6, 7, 10, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  color: rgba(235, 240, 248, 0.88);
+  font-size: 0.56rem;
+  letter-spacing: 0.08em;
+  padding: 4px 11px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+  transition: opacity 0.18s ease;
+}
+
+.scope-sensor-hud-badge.visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.scope-camera-panel {
+  top: 60px;
+  right: 16px;
+  width: 274px;
+  max-height: calc(100vh - 76px);
+  overflow: hidden;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(18px);
+  z-index: 1226;
+  background: rgba(7, 9, 13, 0.90);
+}
+
+.scope-camera-panel.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+/* On desktop, neatly fade underlying #scope-controls when #scope-camera-panel is open on the right */
+@media (min-width: 901px) {
+  body.scope-camera-open .scope-controls {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+.scope-cam-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 9px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(0, 0, 0, 0.28);
+  flex-shrink: 0;
+}
+
+.scope-cam-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #ffffff;
+  margin-top: 2px;
+}
+
+.scope-cam-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scope-cam-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.scope-cam-select {
+  width: 100%;
+  background: rgba(14, 16, 22, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+  color: #ffffff;
+  font-family: 'Inter', sans-serif;
+  font-size: 0.69rem;
+  padding: 6px 8px;
+  outline: none;
+  cursor: pointer;
+}
+
+.scope-cam-select:focus {
+  border-color: rgba(255, 255, 255, 0.40);
+}
+
+.scope-cam-spec {
+  font-size: 0.54rem;
+  color: rgba(255, 255, 255, 0.52);
+  letter-spacing: 0.04em;
+}
+
+.scope-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.scope-filter-btn,
+.scope-stack-btn,
+.scope-cam-preset-btn {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.56rem;
+  padding: 5px 2px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.scope-filter-btn:hover,
+.scope-stack-btn:hover,
+.scope-cam-preset-btn:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #ffffff;
+}
+
+.scope-filter-btn.active,
+.scope-stack-btn.active {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: #ffffff;
+  color: #050507;
+  font-weight: 600;
+}
+
+.scope-hist-wrap {
+  background: rgba(0, 0, 0, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 4px;
+  padding: 3px;
+  height: 50px;
+}
+
+#scope-cam-histogram {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.scope-clip-pill {
+  font-size: 0.5rem;
+  padding: 1px 5px;
+  border-radius: 3px;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.scope-clip-pill.active {
+  color: #050507;
+  background: #f39c6b;
+  border-color: #f39c6b;
+  font-weight: 600;
+}
+
+.scope-cam-sliders {
+  gap: 7px;
+}
+
+.scope-slider-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.scope-stack-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.scope-cam-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.scope-cam-preset-btn {
+  padding: 5px 4px;
+  font-size: 0.58rem;
+}
+
+.scope-cam-shoot-btn {
+  width: 100%;
+  margin-top: 2px;
+  padding: 9px 10px;
+  font-size: 0.72rem;
+  font-weight: 600;
 }
 
 body.telescope-mode-active.telescope-hud-hidden .scope-hud-restore {
@@ -3190,17 +3415,24 @@ body.telescope-mode-active .time-console {
 
   .scope-top-actions {
     top: calc(8px + env(safe-area-inset-top, 0px));
-    left: 10px;
-    right: 10px;
+    left: 8px;
+    right: 8px;
     justify-content: flex-end;
     flex-wrap: nowrap;
-    gap: 5px;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .scope-top-actions::-webkit-scrollbar {
+    display: none;
   }
 
   .scope-pill-btn {
-    padding: 6px 9px;
-    font-size: 0.66rem;
+    padding: 6px 8px;
+    font-size: 0.64rem;
     white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .scope-tele-tl {
@@ -3277,6 +3509,65 @@ body.telescope-mode-active .time-console {
     transform: translateY(0);
   }
 
+  .scope-camera-panel {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-height: 74dvh;
+    background: rgba(8, 10, 14, 0.99);
+    border-radius: 14px 14px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    transform: translateY(108%);
+    z-index: 1235;
+  }
+
+  .scope-camera-panel.open {
+    transform: translateY(0);
+  }
+
+  .scope-cam-head {
+    padding: 4px 14px 8px;
+    touch-action: none;
+  }
+
+  .scope-cam-body {
+    padding: 9px 14px 12px;
+  }
+
+  .scope-cam-select {
+    font-size: 16px;
+    padding: 8px 10px;
+  }
+
+  .scope-filter-btn,
+  .scope-stack-btn,
+  .scope-cam-preset-btn {
+    min-height: 34px;
+    font-size: 0.62rem;
+  }
+
+  .scope-cam-presets {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .scope-cam-shoot-btn {
+    min-height: 44px;
+    font-size: 0.78rem;
+  }
+
+  .scope-sensor-hud-badge {
+    bottom: calc(106px + env(safe-area-inset-bottom, 0px));
+    font-size: 0.50rem;
+    max-width: calc(100vw - 20px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .scope-presets {
     grid-template-columns: repeat(4, 1fr);
   }
@@ -3324,8 +3615,8 @@ body.telescope-mode-active .time-console {
   }
 
   .scope-pill-btn {
-    padding: 6px 7px;
-    font-size: 0.62rem;
+    padding: 5px 6px;
+    font-size: 0.59rem;
   }
 
   .scope-eyepiece-btn {
