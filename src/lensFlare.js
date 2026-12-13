@@ -27,6 +27,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
   let smoothedOcc = 0;
   let smoothedLimb = 0;
   let lastSunGlare = 0;
+  let canvasIsClean = true;
 
   // =========================================================================
   // PRE-RENDERED PHOTOGRAPHIC OPTICAL STAMPS (Built once at startup!)
@@ -650,7 +651,10 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
   }
 
   function update(camera, sunWorldPos) {
-    ctx.clearRect(0, 0, width, height);
+    if (!canvasIsClean) {
+      ctx.clearRect(0, 0, width, height);
+      canvasIsClean = true;
+    }
     const liveViewRect =
       camera.view && camera.view.enabled
         ? {
@@ -663,7 +667,11 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
             isLive: true,
           }
         : null;
-    return renderOptics(ctx, width, height, camera, sunWorldPos, liveViewRect);
+    const glare = renderOptics(ctx, width, height, camera, sunWorldPos, liveViewRect);
+    if (glare > 0.0005 || smoothedOcc > 0.001) {
+      canvasIsClean = false;
+    }
+    return glare;
   }
 
   function setEnabled(val) {

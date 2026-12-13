@@ -171,6 +171,12 @@ export function createTelescopeController({
   let lastPointer = { x: 0, y: 0 };
   let isPinching = false;
   let lastPinchDist = 0;
+  let lastPinchMid = { x: 0, y: 0 };
+  let touchMoved = false;
+  let hadMultiTouch = false;
+  let touchStartPos = { x: 0, y: 0 };
+  let lastTapMs = 0;
+  let lastTapPos = { x: 0, y: 0 };
   const pressedKeys = { left: false, right: false, up: false, down: false };
   let lastFrameMs = performance.now();
 
@@ -630,13 +636,21 @@ export function createTelescopeController({
     if (!isEngaged()) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (e.touches.length === 2) {
+    if (e.touches.length >= 2) {
       isPinching = true;
+      hadMultiTouch = true;
       dragging = false;
-      lastPinchDist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
+      lastPinchDist = Math.max(12, getTouchDist(e.touches[0], e.touches[1]));
+      lastPinchMid = {
+        x: (e.touches[0].clientX + e.touches[1].clientX) * 0.5,
+        y: (e.touches[0].clientY + e.touches[1].clientY) * 0.5,
+      };
     } else if (e.touches.length === 1) {
       isPinching = false;
+      hadMultiTouch = false;
+      touchMoved = false;
       dragging = true;
+      touchStartPos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
       lastPointer = { x: e.touches[0].clientX, y: e.touches[0].clientY };
     }
   }
@@ -645,20 +659,34 @@ export function createTelescopeController({
     if (!isEngaged()) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (e.touches.length === 2) {
-      const dist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
+    if (e.touches.length >= 2) {
+      const dist = Math.max(12, getTouchDist(e.touches[0], e.touches[1]));
+      const midX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
+      const midY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
       if (!isPinching) {
         isPinching = true;
+        hadMultiTouch = true;
         dragging = false;
         lastPinchDist = dist;
+        lastPinchMid = { x: midX, y: midY };
         return;
       }
-      const ratio = THREE.MathUtils.clamp(dist / Math.max(10, lastPinchDist), 0.75, 1.35);
-      lastPinchDist = dist;
-      setMagnification(targetMagnification * ratio, true);
+      // Simultaneous 2-finger midpoint pan + smooth optical pinch zoom!
+      if (mode === 'active') {
+        applySlewDelta(midX - lastPinchMid.x, midY - lastPinchMid.y);
+      }
+      lastPinchMid = { x: midX, y: midY };
+      if (Math.abs(dist - lastPinchDist) > 0.6) {
+        const ratio = THREE.MathUtils.clamp(dist / Math.max(12, lastPinchDist), 0.75, 1.35);
+        lastPinchDist = dist;
+        setMagnification(targetMagnification * ratio, false);
+      }
     } else if (e.touches.length === 1 && dragging && mode === 'active') {
       const tx = e.touches[0].clientX;
       const ty = e.touches[0].clientY;
+      if (Math.hypot(tx - touchStartPos.x, ty - touchStartPos.y) > 8) {
+        touchMoved = true;
+      }
       applySlewDelta(tx - lastPointer.x, ty - lastPointer.y);
       lastPointer = { x: tx, y: ty };
     }
@@ -675,7 +703,22 @@ export function createTelescopeController({
       dragging = true;
       lastPointer = { x: e.touches[0].clientX, y: e.touches[0].clientY };
     } else if (e.touches.length === 0) {
+      const wasMulti = hadMultiTouch;
       dragging = false;
+      hadMultiTouch = false;
+      // Double-tap inside telescope eyepiece smoothly re-centers the Moon!
+      if (!wasMulti && !touchMoved && e.changedTouches.length === 1) {
+        const now = performance.now();
+        const tx = e.changedTouches[0].clientX;
+        const ty = e.changedTouches[0].clientY;
+        if (now - lastTapMs > 40 && now - lastTapMs < 320 && Math.hypot(tx - lastTapPos.x, ty - lastTapPos.y) < 40) {
+          lastTapMs = 0;
+          recenterOnMoon();
+        } else {
+          lastTapMs = now;
+          lastTapPos = { x: tx, y: ty };
+        }
+      }
     }
   }
 

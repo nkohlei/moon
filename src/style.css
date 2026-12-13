@@ -1770,12 +1770,26 @@ body.dossier-open .orbit-arrows {
 }
 
 .sheet-handle {
-  width: 38px;
+  position: relative;
+  width: 100%;
+  height: 26px;
+  margin: 0;
+  flex-shrink: 0;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.sheet-handle::after {
+  content: '';
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 42px;
   height: 4px;
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.24);
-  margin: 8px auto 4px;
-  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.30);
 }
 
 .sheet-bar-row {
@@ -2088,6 +2102,14 @@ body.dossier-open .orbit-arrows {
     flex-direction: column;
     flex-shrink: 0;
     background: rgba(0, 0, 0, 0.28);
+    touch-action: none;
+  }
+
+  .dossier-head,
+  .pp-head,
+  .tc-head,
+  .scope-controls .scope-ctrl-head {
+    touch-action: none;
   }
 
   .mobile-only-handle {

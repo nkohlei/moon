@@ -21,13 +21,14 @@ export function createCameraController(camera, controls, domElement, moonRadius 
   // Prevent browser scroll/pinch/pull-to-refresh from stealing touch gestures!
   domElement.style.touchAction = 'none';
 
-  // OrbitControls drives smooth 1-finger / mouse rotation;
-  // our Google Earth engine drives wheel zoom + 2-finger midpoint pinch zoom!
+  // OrbitControls drives smooth desktop mouse rotation;
+  // our dedicated native multi-touch engine owns 100% of mobile touch gestures
+  // (zero OrbitControls pointer conflicts or finger-lift jumps!)
   controls.autoRotate = false;
   controls.enableZoom = false;
   controls.enablePan = false;
   controls.touches = {
-    ONE: THREE.TOUCH.ROTATE,
+    ONE: null,
     TWO: null,
   };
 
@@ -227,9 +228,16 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     document.body.classList.remove('pan-2d-dragging');
   }
 
-  // --- PINCH & DOUBLE-TAP TOUCH STATE ---
+  // --- NATIVE MULTI-TOUCH ORBIT, PINCH-ZOOM & INERTIA STATE ---
   let isPinching = false;
+  let hadMultiTouch = false;
   let lastPinchDist = 0;
+  let lastPinchMid = { x: 0, y: 0 };
+  let touchOrbiting = false;
+  let touchLastPos = { x: 0, y: 0 };
+  let touchLastMoveMs = 0;
+  let touchVelAz = 0;
+  let touchVelPol = 0;
   let lastTapTime = 0;
   let lastTapPos = { x: 0, y: 0 };
   let touchStartPos = { x: 0, y: 0 };
@@ -402,9 +410,48 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     });
   }
 
-  // --- NATIVE MOBILE TOUCH GESTURES (2-FINGER PINCH + DOUBLE-TAP) ---
+  // --- NATIVE MOBILE TOUCH GESTURES (1-FINGER 1:1 ORBIT + INERTIA, 2-FINGER PINCH + MIDPOINT PAN, DOUBLE-TAP) ---
   function getTouchDist(t1, t2) {
     return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+  }
+
+  function applyTouchOrbitDelta(dxPx, dyPx, dtSec = 0) {
+    if (Math.abs(dxPx) < 0.01 && Math.abs(dyPx) < 0.01) return;
+    if (controls.target.lengthSq() > 1e-6) {
+      controls.target.set(0, 0, 0);
+    }
+    const viewH = Math.max(240, domElement.clientHeight || window.innerHeight);
+    const fovRad = THREE.MathUtils.degToRad(camera.fov);
+    const r = camera.position.length();
+    const surfaceAlt = Math.max(minAlt, r - moonRadius);
+
+    // Exact 1:1 screen-coupled surface tracking: close-up drags stay razor-precise;
+    // far-out global drags feel effortless and balanced on phone screens!
+    const visibleFrac = surfaceAlt / moonRadius;
+    const baseRadPerPx = (2.0 * Math.tan(fovRad * 0.5)) / viewH;
+    const radPerPx = THREE.MathUtils.clamp(baseRadPerPx * Math.min(visibleFrac * 0.92, 2.35), 0.000018, 0.0068);
+
+    const dAz = -dxPx * radPerPx;
+    const dPol = -dyPx * radPerPx;
+
+    _offset.copy(camera.position).sub(controls.target);
+    _spherical.setFromVector3(_offset);
+    _spherical.theta += dAz;
+    _spherical.phi = THREE.MathUtils.clamp(_spherical.phi + dPol, 0.06, Math.PI - 0.06);
+    _offset.setFromSpherical(_spherical);
+    camera.position.copy(controls.target).add(_offset);
+
+    if (zoomAnim) {
+      zoomAnim.targetDir.copy(camera.position).normalize();
+    }
+
+    // Track smooth inertial fling velocity (rad/s) for natural release glide
+    if (dtSec > 0.002 && dtSec < 0.12) {
+      const instAz = THREE.MathUtils.clamp(dAz / dtSec, -4.5, 4.5);
+      const instPol = THREE.MathUtils.clamp(dPol / dtSec, -4.5, 4.5);
+      touchVelAz = THREE.MathUtils.lerp(touchVelAz, instAz, 0.45);
+      touchVelPol = THREE.MathUtils.lerp(touchVelPol, instPol, 0.45);
+    }
   }
 
   function onTouchStart(e) {
@@ -412,6 +459,7 @@ export function createCameraController(camera, controls, domElement, moonRadius 
       e.preventDefault();
       if (e.touches.length === 2) {
         isPinching = true;
+        hadMultiTouch = true;
         panTouchDragging = false;
         lastPinchDist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
         panLastPinchMid = {
@@ -420,6 +468,7 @@ export function createCameraController(camera, controls, domElement, moonRadius 
         };
       } else if (e.touches.length === 1) {
         isPinching = false;
+        hadMultiTouch = false;
         panTouchDragging = true;
         touchMoved = false;
         touchStartPos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -428,18 +477,30 @@ export function createCameraController(camera, controls, domElement, moonRadius 
       return;
     }
 
-    if (e.touches.length === 2) {
-      e.preventDefault();
+    // Prevent browser gesture hijack on canvas
+    e.preventDefault();
+    activeFlight = null;
+    touchVelAz = 0;
+    touchVelPol = 0;
+
+    if (e.touches.length >= 2) {
       isPinching = true;
-      controls.enableRotate = false; // Prevent single-finger OrbitControls conflict during pinch
-      activeFlight = null;
+      hadMultiTouch = true;
+      touchOrbiting = false;
       zoomAnim = null;
-      lastPinchDist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
+      lastPinchDist = Math.max(12, getTouchDist(e.touches[0], e.touches[1]));
+      lastPinchMid = {
+        x: (e.touches[0].clientX + e.touches[1].clientX) * 0.5,
+        y: (e.touches[0].clientY + e.touches[1].clientY) * 0.5,
+      };
     } else if (e.touches.length === 1) {
       isPinching = false;
-      controls.enableRotate = true;
+      hadMultiTouch = false;
+      touchOrbiting = true;
       touchMoved = false;
+      touchLastMoveMs = performance.now();
       touchStartPos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      touchLastPos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
     }
   }
 
@@ -457,6 +518,7 @@ export function createCameraController(camera, controls, domElement, moonRadius 
 
         if (!isPinching) {
           isPinching = true;
+          hadMultiTouch = true;
           panTouchDragging = false;
           lastPinchDist = dist;
           panLastPinchMid = { x: midX, y: midY };
@@ -494,32 +556,52 @@ export function createCameraController(camera, controls, domElement, moonRadius 
       return;
     }
 
-    if (e.touches.length === 2) {
-      e.preventDefault();
-      if (!isPinching) {
-        isPinching = true;
-        controls.enableRotate = false;
-        lastPinchDist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
-        return;
-      }
-      const dist = Math.max(10, getTouchDist(e.touches[0], e.touches[1]));
-      const ratio = lastPinchDist / dist; // < 1 when spreading fingers (zoom in), > 1 when pinching (zoom out)
-      lastPinchDist = dist;
+    e.preventDefault();
+    const now = performance.now();
 
-      // Ignore micro-jitter & clamp extreme spikes
-      const clampedRatio = THREE.MathUtils.clamp(Math.pow(ratio, 1.35), 0.72, 1.38);
+    if (e.touches.length >= 2) {
+      const dist = Math.max(12, getTouchDist(e.touches[0], e.touches[1]));
       const midX = (e.touches[0].clientX + e.touches[1].clientX) * 0.5;
       const midY = (e.touches[0].clientY + e.touches[1].clientY) * 0.5;
-      applyAnchoredZoom(midX, midY, clampedRatio, true);
-    } else if (e.touches.length === 1) {
-      if (
-        Math.hypot(
-          e.touches[0].clientX - touchStartPos.x,
-          e.touches[0].clientY - touchStartPos.y
-        ) > 10
-      ) {
+
+      if (!isPinching) {
+        isPinching = true;
+        hadMultiTouch = true;
+        touchOrbiting = false;
+        touchVelAz = 0;
+        touchVelPol = 0;
+        lastPinchDist = dist;
+        lastPinchMid = { x: midX, y: midY };
+        return;
+      }
+
+      // Gentle simultaneous 2-finger midpoint orbit + anchored pinch zoom!
+      const mdx = midX - lastPinchMid.x;
+      const mdy = midY - lastPinchMid.y;
+      lastPinchMid = { x: midX, y: midY };
+      if (Math.hypot(mdx, mdy) > 0.4) {
+        applyTouchOrbitDelta(mdx * 0.85, mdy * 0.85, 0);
+      }
+
+      if (Math.abs(dist - lastPinchDist) > 0.6) {
+        const ratio = lastPinchDist / dist;
+        lastPinchDist = dist;
+        const clampedRatio = THREE.MathUtils.clamp(Math.pow(ratio, 1.24), 0.72, 1.38);
+        applyAnchoredZoom(midX, midY, clampedRatio, false);
+      }
+    } else if (e.touches.length === 1 && touchOrbiting) {
+      const tx = e.touches[0].clientX;
+      const ty = e.touches[0].clientY;
+      const dx = tx - touchLastPos.x;
+      const dy = ty - touchLastPos.y;
+      const dtSec = (now - touchLastMoveMs) * 0.001;
+      touchLastPos = { x: tx, y: ty };
+      touchLastMoveMs = now;
+
+      if (Math.hypot(tx - touchStartPos.x, ty - touchStartPos.y) > 8) {
         touchMoved = true;
       }
+      applyTouchOrbitDelta(dx, dy, dtSec);
     }
   }
 
@@ -535,7 +617,7 @@ export function createCameraController(camera, controls, domElement, moonRadius 
         return;
       }
       panTouchDragging = false;
-      if (e.touches.length === 0 && !touchMoved && e.changedTouches.length === 1) {
+      if (e.touches.length === 0 && !touchMoved && !hadMultiTouch && e.changedTouches.length === 1) {
         const now = performance.now();
         const tx = e.changedTouches[0].clientX;
         const ty = e.changedTouches[0].clientY;
@@ -549,34 +631,55 @@ export function createCameraController(camera, controls, domElement, moonRadius 
           lastTapPos = { x: tx, y: ty };
         }
       }
+      if (e.touches.length === 0) hadMultiTouch = false;
       return;
     }
 
-    if (isPinching && e.touches.length < 2) {
+    // Seamless 2-finger -> 1-finger handoff with ZERO camera jump!
+    if (e.touches.length === 1) {
       isPinching = false;
       lastPinchDist = 0;
-      lastTapTime = 0;
-      // Re-enable single-finger orbit cleanly on next tick so lifting 1 finger never causes a jump
-      setTimeout(() => {
-        if (!isPinching && !pan2dActive) controls.enableRotate = true;
-      }, 40);
+      touchOrbiting = true;
+      touchVelAz = 0;
+      touchVelPol = 0;
+      touchLastMoveMs = performance.now();
+      touchLastPos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
       return;
     }
 
-    // Detect double-tap on mobile (clean quick tap without drag, when not already flying)
-    if (e.touches.length === 0 && !touchMoved && !activeFlight && e.changedTouches.length === 1) {
-      const now = performance.now();
-      const tx = e.changedTouches[0].clientX;
-      const ty = e.changedTouches[0].clientY;
-      const dt = now - lastTapTime;
-      const dist = Math.hypot(tx - lastTapPos.x, ty - lastTapPos.y);
+    if (e.touches.length === 0) {
+      const wasMulti = hadMultiTouch;
+      isPinching = false;
+      touchOrbiting = false;
+      hadMultiTouch = false;
+      lastPinchDist = 0;
 
-      if (dt > 40 && dt < 320 && dist < 38) {
+      // Kill fling momentum if finger was held still right before release (> 90ms)
+      if (performance.now() - touchLastMoveMs > 90) {
+        touchVelAz = 0;
+        touchVelPol = 0;
+      }
+
+      if (wasMulti) {
         lastTapTime = 0;
-        flyCloserAtScreenPoint(tx, ty);
-      } else {
-        lastTapTime = now;
-        lastTapPos = { x: tx, y: ty };
+        return;
+      }
+
+      // Clean double-tap to zoom in directly on tapped lunar crater!
+      if (!touchMoved && !activeFlight && e.changedTouches.length === 1) {
+        const now = performance.now();
+        const tx = e.changedTouches[0].clientX;
+        const ty = e.changedTouches[0].clientY;
+        const dt = now - lastTapTime;
+        const dist = Math.hypot(tx - lastTapPos.x, ty - lastTapPos.y);
+
+        if (dt > 40 && dt < 310 && dist < 40) {
+          lastTapTime = 0;
+          flyCloserAtScreenPoint(tx, ty);
+        } else {
+          lastTapTime = now;
+          lastTapPos = { x: tx, y: ty };
+        }
       }
     }
   }
@@ -765,8 +868,9 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     } else if (zoomAnim) {
       const curR = camera.position.length();
       const curDir = camera.position.clone().normalize();
-      const nextR = THREE.MathUtils.lerp(curR, zoomAnim.targetRadius, 0.22);
-      const nextDir = curDir.lerp(zoomAnim.targetDir, 0.22).normalize();
+      const zLerp = 1 - Math.exp(-dt * (isPinching ? 24.0 : 14.5));
+      const nextR = THREE.MathUtils.lerp(curR, zoomAnim.targetRadius, zLerp);
+      const nextDir = curDir.lerp(zoomAnim.targetDir, zLerp).normalize();
 
       camera.position.copy(nextDir).multiplyScalar(Math.max(moonRadius + minAlt, nextR));
 
@@ -777,6 +881,21 @@ export function createCameraController(camera, controls, domElement, moonRadius 
         camera.position.copy(zoomAnim.targetDir).multiplyScalar(zoomAnim.targetRadius);
         zoomAnim = null;
       }
+    }
+
+    // Smooth native mobile touch fling inertia (glides & settles like iOS/Android Google Earth!)
+    if (!activeFlight && !touchOrbiting && !isPinching && (Math.abs(touchVelAz) > 1e-4 || Math.abs(touchVelPol) > 1e-4)) {
+      _offset.copy(camera.position).sub(controls.target);
+      _spherical.setFromVector3(_offset);
+      _spherical.theta += touchVelAz * dt;
+      _spherical.phi = THREE.MathUtils.clamp(_spherical.phi + touchVelPol * dt, 0.06, Math.PI - 0.06);
+      _offset.setFromSpherical(_spherical);
+      camera.position.copy(controls.target).add(_offset);
+      const decay = Math.exp(-dt * 5.8);
+      touchVelAz *= decay;
+      touchVelPol *= decay;
+      if (Math.abs(touchVelAz) < 1e-4) touchVelAz = 0;
+      if (Math.abs(touchVelPol) < 1e-4) touchVelPol = 0;
     }
 
     const camDistFromCenter = camera.position.length();
