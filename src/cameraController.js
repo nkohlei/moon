@@ -662,20 +662,25 @@ export function createCameraController(camera, controls, domElement, moonRadius 
     controls.target.set(0, 0, 0);
   }
 
-  function resetToGlobalOrbit() {
+  function resetToGlobalOrbit(earthDir = null) {
     zoomAnim = null;
     controls.autoRotate = false;
     const curDir = camera.position.clone().normalize();
-    const targetDir = new THREE.Vector3(0.14, 0.08, 0.985).normalize();
+    const targetDir = earthDir && earthDir.lengthSq() > 0.01
+      ? earthDir.clone().normalize()
+      : new THREE.Vector3(0, 0, 1);
     const dot = THREE.MathUtils.clamp(curDir.dot(targetDir), -1, 1);
     const angularDist = Math.acos(dot);
     let rotAxis = new THREE.Vector3().crossVectors(curDir, targetDir);
     if (rotAxis.lengthSq() < 1e-6) rotAxis.set(0, 1, 0);
     else rotAxis.normalize();
 
-    // Slightly further back on narrow portrait mobile screens so the entire Moon fits cleanly
-    const isPortraitMobile = window.innerWidth < 640 && window.innerHeight > window.innerWidth;
-    const targetR = isPortraitMobile ? 18.2 : 14.5;
+    // Aspect-aware clean framing so the entire Moon sits centered with margin on both desktop & narrow portrait phones
+    const aspect = Math.max(0.25, window.innerWidth / Math.max(1, window.innerHeight));
+    const tanHalfV = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+    const limTan = aspect < 1.0 ? tanHalfV * aspect : tanHalfV;
+    const fillFrac = aspect < 1.0 ? 0.74 : 0.64;
+    const targetR = moonRadius * Math.sqrt(1 + 1 / Math.pow(fillFrac * limTan, 2));
 
     activeFlight = {
       type: 'orbit',

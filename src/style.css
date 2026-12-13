@@ -1802,7 +1802,7 @@ body.dossier-open .orbit-arrows {
   z-index: 820;
   flex-direction: column;
   gap: 6px;
-  transition: bottom 0.22s ease, opacity 0.2s ease;
+  transition: opacity 0.18s ease;
 }
 
 .m-zoom-btn {
@@ -1932,9 +1932,9 @@ body.dossier-open .orbit-arrows {
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    padding-right: 4px;
-    mask-image: linear-gradient(to right, #000 92%, transparent 100%);
-    -webkit-mask-image: linear-gradient(to right, #000 92%, transparent 100%);
+    padding-right: 16px;
+    mask-image: linear-gradient(to right, #000 90%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 90%, transparent 100%);
   }
 
   .bar-right::-webkit-scrollbar {
@@ -1947,23 +1947,25 @@ body.dossier-open .orbit-arrows {
     white-space: nowrap;
   }
 
-  /* Put primary mobile actions (Photo, Time, Atlas) immediately visible without scrolling */
-  #photo-toggle { order: 1; }
-  #time-toggle { order: 2; }
-  #atlas-toggle { order: 3; }
-  #ultramap-toggle { order: 4; }
-  #markers-toggle { order: 5; }
-  #orbit-reset-btn { order: 6; }
-  #lang-toggle { order: 7; }
-  #hud-toggle { order: 8; }
+  /* Put primary mobile actions (Telescope, Photo, Time, Labels) immediately visible without scrolling */
+  #telescope-toggle { order: 1; }
+  #photo-toggle { order: 2; }
+  #time-toggle { order: 3; }
+  #markers-toggle { order: 4; }
+  #atlas-toggle { order: 5; }
+  #ultramap-toggle { order: 6; }
+  #orbit-reset-btn { order: 7; }
+  #lang-toggle { order: 8; }
+  #hud-toggle { order: 9; }
 
+  /* Symmetric 3-column stacked micro-telemetry ticker — zero clipping even on 320px–360px phones */
   .telemetry-bar {
     grid-column: 1 / -1;
     grid-row: 2;
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.35fr) minmax(0, 0.95fr);
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
     padding: 4px 2px 1px;
     border-top: 1px solid rgba(255, 255, 255, 0.06);
     background: transparent;
@@ -1975,24 +1977,38 @@ body.dossier-open .orbit-arrows {
 
   .telemetry-bar .earth-dist-cell {
     display: flex;
+    align-items: flex-end;
+    text-align: right;
   }
 
   .telemetry-bar .t-cell {
     padding: 0;
     border: none;
-    flex-direction: row;
-    align-items: baseline;
-    gap: 4px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
     min-width: 0;
   }
 
+  .telemetry-bar .t-cell:nth-child(4) {
+    align-items: center;
+    text-align: center;
+  }
+
   .telemetry-bar .t-k {
-    font-size: 0.48rem;
-    letter-spacing: 0.06em;
+    font-size: 0.45rem;
+    letter-spacing: 0.07em;
+    line-height: 1.1;
+    white-space: nowrap;
   }
 
   .telemetry-bar .t-v {
-    font-size: 0.6rem;
+    font-size: 0.58rem;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
   }
 
   .tool-btn {
@@ -2031,6 +2047,7 @@ body.dossier-open .orbit-arrows {
     width: 100%;
     height: 72dvh;
     max-height: calc(100dvh - 82px - env(safe-area-inset-top, 0px));
+    background: rgba(10, 11, 14, 0.97);
     border-left: none;
     border-right: none;
     border-top: 1px solid var(--line-strong);
@@ -2038,6 +2055,23 @@ body.dossier-open .orbit-arrows {
     padding-bottom: env(safe-area-inset-bottom, 0px);
     transform: translateY(105%);
     z-index: 1050;
+  }
+
+  .catalog-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 5px;
+    padding: 6px 10px;
+  }
+
+  .catalog-filters::-webkit-scrollbar {
+    display: none;
+  }
+
+  .archive-stats .stat-box {
+    padding: 6px 10px;
   }
 
   .catalog-drawer.open,
@@ -2110,16 +2144,17 @@ body.dossier-open .orbit-arrows {
     touch-action: manipulation;
   }
 
-  /* Mobile Pro-Camera Bottom Sheet (leaves top ~42% open to view Moon live!) */
+  /* Mobile Pro-Camera Bottom Sheet — compact 3-col meters so presets + 4K capture buttons stay in view! */
   .photo-panel {
     top: auto;
     bottom: 0;
     left: 0;
     right: 0;
     width: 100%;
-    max-height: 58dvh;
+    max-height: 74dvh;
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
+    background: rgba(10, 11, 14, 0.97);
     border-left: none;
     border-right: none;
     border-bottom: none;
@@ -2138,17 +2173,41 @@ body.dossier-open .orbit-arrows {
   }
 
   .pp-head {
-    padding: 6px 14px 9px;
+    padding: 4px 14px 7px;
   }
 
   .pp-body {
-    padding: 10px 14px 12px;
-    gap: 10px;
+    padding: 8px 14px 10px;
+    gap: 8px;
+  }
+
+  .pp-meters {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    padding: 6px 8px;
+  }
+
+  .pp-meter-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+  }
+
+  .pp-meter-row span {
+    width: auto;
+    font-size: 0.48rem;
+  }
+
+  .pp-meter-row .pp-bar {
+    flex: none;
+    width: 100%;
+    height: 4px;
   }
 
   .pp-slider {
     height: 6px;
-    margin: 6px 0;
+    margin: 4px 0;
   }
 
   .pp-slider::-webkit-slider-thumb {
@@ -2209,6 +2268,7 @@ body.dossier-open .orbit-arrows {
     bottom: 0;
     width: 100%;
     max-width: 100vw;
+    background: rgba(10, 11, 14, 0.97);
     border-left: none;
     border-right: none;
     border-bottom: none;
@@ -2292,8 +2352,8 @@ body.dossier-open .orbit-arrows {
     display: flex;
     left: 10px;
     right: auto;
-    bottom: calc(36px + env(safe-area-inset-bottom, 0px));
-    opacity: 0.84;
+    bottom: calc(34px + env(safe-area-inset-bottom, 0px));
+    opacity: 0.82;
     z-index: 820;
   }
 
@@ -2310,31 +2370,31 @@ body.dossier-open .orbit-arrows {
   }
 
   .oa-grid {
-    grid-template-columns: repeat(3, 34px);
-    grid-template-rows: repeat(2, 34px);
-    gap: 4px;
+    grid-template-columns: repeat(3, 32px);
+    grid-template-rows: repeat(2, 32px);
+    gap: 3px;
   }
 
   .oa-btn {
-    width: 34px;
-    height: 34px;
-    font-size: 0.72rem;
+    width: 32px;
+    height: 32px;
+    font-size: 0.68rem;
     border-radius: 4px;
   }
 
   .oa-speed-bar {
-    width: 110px;
+    width: 102px;
   }
 
   .oa-spd-btn {
-    width: 32px;
-    height: 26px;
-    font-size: 0.85rem;
+    width: 30px;
+    height: 24px;
+    font-size: 0.82rem;
     touch-action: manipulation;
   }
 
   .oa-spd-val {
-    font-size: 0.64rem;
+    font-size: 0.6rem;
   }
 
   /* Mobile 4K Area Selection Viewfinder */
@@ -2388,10 +2448,17 @@ body.dossier-open .orbit-arrows {
     text-align: center;
   }
 
-  /* Floating mobile zoom buttons & compact site pill */
+  /* Floating mobile zoom buttons & compact site pill (zero overlap guaranteed!) */
   .mobile-zoom-stack {
     display: flex;
-    bottom: calc(36px + env(safe-area-inset-bottom, 0px));
+    right: 10px;
+    bottom: calc(34px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .m-zoom-btn {
+    width: 38px;
+    height: 38px;
+    font-size: 1.15rem;
   }
 
   body.sheet-open .mobile-zoom-stack,
@@ -2401,7 +2468,12 @@ body.dossier-open .orbit-arrows {
   }
 
   body.has-mobile-pill .mobile-zoom-stack {
-    bottom: calc(106px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(114px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .mobile-site-pill {
+    background: rgba(10, 11, 14, 0.96);
+    bottom: calc(34px + env(safe-area-inset-bottom, 0px));
   }
 
   .mobile-site-pill.visible {
@@ -3095,7 +3167,7 @@ body.telescope-mode-active .time-console {
   }
 
   .scope-top-actions {
-    top: calc(10px + env(safe-area-inset-top, 0px));
+    top: calc(8px + env(safe-area-inset-top, 0px));
     left: 10px;
     right: 10px;
     justify-content: flex-end;
@@ -3104,16 +3176,17 @@ body.telescope-mode-active .time-console {
   }
 
   .scope-pill-btn {
-    padding: 7px 9px;
-    font-size: 0.68rem;
+    padding: 6px 9px;
+    font-size: 0.66rem;
+    white-space: nowrap;
   }
 
   .scope-tele-tl {
-    top: calc(52px + env(safe-area-inset-top, 0px));
+    top: calc(46px + env(safe-area-inset-top, 0px));
     left: 10px;
     right: 10px;
     width: auto;
-    padding: 8px 10px;
+    padding: 6px 9px;
   }
 
   .scope-tele-tl .scope-eyebrow {
@@ -3121,12 +3194,19 @@ body.telescope-mode-active .time-console {
   }
 
   .scope-tele-tl .scope-kv-grid {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px 6px;
   }
 
+  .scope-tele-tl .scope-k {
+    font-size: 0.46rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .scope-tele-tl .scope-v {
-    font-size: 0.65rem;
+    font-size: 0.62rem;
   }
 
   .scope-tele-bl {
@@ -3134,21 +3214,22 @@ body.telescope-mode-active .time-console {
     left: 10px;
     right: 10px;
     width: auto;
-    padding: 8px 10px;
+    padding: 7px 10px;
   }
 
   .scope-tele-bl .scope-kv-grid {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 5px 8px;
   }
 
   .scope-tele-bl .scope-v {
-    font-size: 0.66rem;
+    font-size: 0.64rem;
   }
 
   .scope-loc-foot {
-    margin-top: 6px;
+    margin-top: 5px;
     padding-top: 5px;
+    font-size: 0.54rem;
   }
 
   /* Collapsible Bottom Sheet for Telescope Controls on Mobile */
@@ -3158,14 +3239,14 @@ body.telescope-mode-active .time-console {
     left: 0;
     right: 0;
     width: 100%;
-    max-height: 64dvh;
+    max-height: 70dvh;
     overflow-y: auto;
-    background: rgba(7, 8, 12, 0.995);
+    background: rgba(8, 10, 14, 0.99);
     border-radius: 14px 14px 0 0;
     border-left: none;
     border-right: none;
     border-bottom: none;
-    padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+    padding: 4px 14px calc(14px + env(safe-area-inset-bottom, 0px));
     transform: translateY(108%);
     z-index: 1230;
   }
@@ -3203,9 +3284,62 @@ body.telescope-mode-active .time-console {
   }
 
   .scope-drift-badge {
-    top: calc(106px + env(safe-area-inset-top, 0px));
-    font-size: 0.54rem;
-    max-width: 92vw;
+    top: calc(100px + env(safe-area-inset-top, 0px));
+    font-size: 0.52rem;
+    line-height: 1.3;
+    padding: 4px 10px;
+    max-width: calc(100vw - 20px);
+    width: max-content;
     text-align: center;
+  }
+}
+
+@media (max-width: 400px) {
+  .tool-btn {
+    min-height: 34px;
+    padding: 5px 8px;
+    font-size: 0.66rem;
+  }
+
+  .scope-pill-btn {
+    padding: 6px 7px;
+    font-size: 0.62rem;
+  }
+
+  .scope-eyepiece-btn {
+    font-size: 0.54rem;
+    padding: 6px 2px;
+  }
+}
+
+@media (max-width: 900px) and (max-height: 500px) {
+  .scope-tele-tl {
+    top: 8px;
+    left: 8px;
+    right: auto;
+    width: 210px;
+  }
+
+  .scope-tele-tl .scope-kv-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .scope-tele-bl {
+    bottom: 8px;
+    left: 8px;
+    right: auto;
+    width: 210px;
+  }
+
+  .scope-tele-bl .scope-kv-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .scope-drift-badge {
+    top: 46px;
+  }
+
+  .scope-controls {
+    max-height: 82dvh;
   }
 }

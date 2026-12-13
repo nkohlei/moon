@@ -20,7 +20,7 @@
         <!-- TOP ENGINEERING WORKSTATION BAR -->
         <header id="top-bar" class="top-bar">
             <div class="bar-left">
-                <button id="catalog-toggle" class="tool-btn active">
+                <button id="catalog-toggle" class="tool-btn">
                     <span class="btn-dot"></span>
                     <span data-i18n="catalogBtn">Görev İndeksi</span>
                     <span class="mono-pill">22</span>
@@ -60,12 +60,12 @@
             </div>
 
             <div class="bar-right">
-                <button id="markers-toggle" class="tool-btn active" data-i18n="labelsBtn">Etiketler</button>
+                <button id="markers-toggle" class="tool-btn" data-i18n="labelsBtn">Etiketler</button>
                 <button id="ultramap-toggle" class="tool-btn" data-i18n="ultraMapBtn">Ultra Harita</button>
                 <button id="atlas-toggle" class="tool-btn" data-i18n="atlasBtn">Atlas</button>
                 <button id="photo-toggle" class="tool-btn" data-i18n="photoBtn">Fotoğraf</button>
                 <button id="telescope-toggle" class="tool-btn" data-i18n="telescopeBtn">Teleskop</button>
-                <button id="time-toggle" class="tool-btn active" data-i18n="timeBtn">Zaman</button>
+                <button id="time-toggle" class="tool-btn" data-i18n="timeBtn">Zaman</button>
                 <button id="orbit-reset-btn" class="tool-btn" data-i18n="resetBtn">Sıfırla</button>
                 <button id="lang-toggle" class="tool-btn mono">TR · EN</button>
                 <button id="hud-toggle" class="tool-btn" data-i18n="hideUi">Gizle</button>
@@ -76,7 +76,7 @@
         <button id="hud-restore-btn" class="hud-restore-btn" data-i18n="showUi">Arayüzü Aç</button>
 
         <!-- LEFT TECHNICAL MISSION INDEX CONSOLE (Bottom Sheet on Mobile) -->
-        <aside id="catalog-drawer" class="catalog-drawer open">
+        <aside id="catalog-drawer" class="catalog-drawer">
             <div class="sheet-mobile-bar">
                 <div class="sheet-handle"></div>
                 <div class="sheet-bar-row">
@@ -345,7 +345,7 @@
         <div id="capture-toast" class="capture-toast mono"></div>
 
         <!-- MONOCHROME PRECISION TIME CONTROL CONSOLE & VERTICAL-TICK SPEED RULER -->
-        <section id="time-console" class="time-console open" aria-label="Time Control">
+        <section id="time-console" class="time-console" aria-label="Time Control">
             <div class="sheet-handle mobile-only-handle" id="time-sheet-handle"></div>
             <div class="tc-head">
                 <div class="tc-left">
@@ -506,6 +506,7 @@
 
             <!-- Right-Side Minimalist Frosted-Glass Telescope Controls Deck -->
             <aside id="scope-controls" class="scope-card scope-controls" aria-label="Telescope Controls">
+                <div class="sheet-handle mobile-only-handle" id="scope-sheet-handle"></div>
                 <div class="scope-ctrl-block">
                     <div class="scope-ctrl-head">
                         <span class="scope-k" data-i18n="scopeLocationLbl">GÖZLEM KONUMU</span>

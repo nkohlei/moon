@@ -32,7 +32,7 @@ let lastEphemerisMs = 0;
 let moonMaterial = null;
 let atlasMode = false;
 let hudVisible = true;
-let markersVisible = true;
+let markersVisible = false;
 let activeFilter = 'all';
 let searchQuery = '';
 let currentLang = 'tr';
@@ -719,11 +719,11 @@ function setupUI() {
   const catalogDrawer = document.getElementById('catalog-drawer');
   const infoPanel = document.getElementById('info-panel');
 
-  // Start with mission index closed on mobile so the Moon is immediately visible & touchable
-  if (isMobileViewport()) {
-    catalogDrawer.classList.remove('open');
-    catalogBtn.classList.remove('active');
-  }
+  // Clean startup: ALL menus, panels, and labels start closed on both desktop and mobile
+  catalogDrawer.classList.remove('open');
+  catalogBtn.classList.remove('active');
+  document.body.classList.toggle('labels-hidden', !markersVisible);
+  document.getElementById('markers-toggle')?.classList.toggle('active', markersVisible);
 
   const closeCatalog = () => {
     catalogDrawer.classList.remove('open');
@@ -776,6 +776,10 @@ function setupUI() {
   });
   attachSheetSwipeDown(document.getElementById('photo-sheet-handle'), () => {
     if (photoExposure) photoExposure.setPhotoMode(false);
+  });
+  attachSheetSwipeDown(document.getElementById('scope-sheet-handle'), () => {
+    document.getElementById('scope-controls')?.classList.remove('mobile-open');
+    document.getElementById('scope-controls-toggle')?.classList.remove('active');
   });
   attachSheetSwipeDown(document.querySelector('#photo-panel .pp-head'), () => {
     if (photoExposure) photoExposure.setPhotoMode(false);
@@ -853,7 +857,7 @@ function setupUI() {
     if (photoExposure && photoExposure.syncPan2DUI) photoExposure.syncPan2DUI();
     updateFlightStatusText();
     syncMobileChrome();
-    camController.resetToGlobalOrbit();
+    camController.resetToGlobalOrbit(currentEphemeris ? currentEphemeris.earthDir : null);
   });
 
   // Wire sleek monochrome camera orbit arrow buttons (press & hold for silky inertial orbit)
@@ -1170,9 +1174,20 @@ function init() {
   try {
     scene = new THREE.Scene();
 
-    const isPortraitMobile = window.innerWidth < 640 && window.innerHeight > window.innerWidth;
-    camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.00004, 42000);
-    camera.position.set(1.8, 0.9, isPortraitMobile ? 21.4 : 14.5);
+    const aspect = Math.max(0.25, window.innerWidth / Math.max(1, window.innerHeight));
+    camera = new THREE.PerspectiveCamera(44, aspect, 0.00004, 42000);
+    currentEphemeris = computeRealTimeEphemeris(new Date(), MOON_RADIUS);
+
+    // Always greet the user with the exact Earth-facing Near Side of the Moon, cleanly framed for any screen aspect!
+    const tanHalfV = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+    const limTan = aspect < 1.0 ? tanHalfV * aspect : tanHalfV;
+    const fillFrac = aspect < 1.0 ? 0.74 : 0.64;
+    const initialDist = MOON_RADIUS * Math.sqrt(1 + 1 / Math.pow(fillFrac * limTan, 2));
+    const earthFacingDir = currentEphemeris.earthDir
+      ? currentEphemeris.earthDir.clone().normalize()
+      : new THREE.Vector3(0, 0, 1);
+    camera.position.copy(earthFacingDir).multiplyScalar(initialDist);
+    camera.lookAt(0, 0, 0);
 
     renderer = new THREE.WebGLRenderer({
       canvas: document.getElementById('lunar-canvas'),
@@ -1202,7 +1217,6 @@ function init() {
     controls.autoRotate = false;
 
     camController = createCameraController(camera, controls, renderer.domElement, MOON_RADIUS);
-    currentEphemeris = computeRealTimeEphemeris(new Date(), MOON_RADIUS);
     lastEphemerisMs = performance.now();
     sunSystem = createSunSystem(scene, currentEphemeris);
     lensFlare = createLensFlareSystem(document.getElementById('lens-flare-canvas'), MOON_RADIUS);

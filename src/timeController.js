@@ -226,13 +226,10 @@ export function createTimeController({ getLang, onTimeJump, onToggle }) {
     if (onToggle) onToggle(next);
   }
 
-  // Wire controls
+  // Wire controls (always start closed for a clean initial launch on desktop & mobile)
   if (consoleEl && toggleBtn) {
-    // Collapsed on mobile by default so screen stays completely clear
-    if (window.innerWidth <= 900) {
-      consoleEl.classList.remove('open');
-      toggleBtn.classList.remove('active');
-    }
+    consoleEl.classList.remove('open');
+    toggleBtn.classList.remove('active');
     toggleBtn.addEventListener('click', () => {
       setOpen(!consoleEl.classList.contains('open'));
     });
