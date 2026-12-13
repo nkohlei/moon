@@ -2725,20 +2725,155 @@ body.telescope-dragging #lunar-canvas {
   font-weight: 600;
 }
 
-.scope-select {
+.scope-active-loc {
+  font-size: 0.62rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.9);
+  max-width: 148px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+
+.scope-search-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.scope-search-input {
   width: 100%;
   background: rgba(14, 16, 22, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 4px;
   color: #ffffff;
   font-family: 'Inter', sans-serif;
   font-size: 0.7rem;
-  padding: 6px 8px;
+  padding: 6px 9px;
   outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
-.scope-select:focus {
-  border-color: rgba(255, 255, 255, 0.36);
+.scope-search-input::placeholder {
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.scope-search-input:focus {
+  border-color: rgba(255, 255, 255, 0.42);
+  background: rgba(18, 21, 29, 0.96);
+}
+
+.scope-search-results {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 224px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: rgba(8, 10, 14, 0.995);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 5px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.85);
+  z-index: 1260;
+  display: none;
+  flex-direction: column;
+  padding: 3px;
+  gap: 2px;
+}
+
+.scope-search-results.open {
+  display: flex;
+}
+
+.scope-loc-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 6px 8px;
+  text-align: left;
+  cursor: pointer;
+  color: rgba(255, 255, 255, 0.9);
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.scope-loc-item:hover,
+.scope-loc-item.highlighted {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.scope-loc-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.scope-loc-title {
+  font-family: 'Inter', sans-serif;
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scope-loc-sub {
+  font-family: 'Inter', sans-serif;
+  font-size: 0.58rem;
+  color: rgba(255, 255, 255, 0.48);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scope-loc-alt {
+  flex-shrink: 0;
+  font-size: 0.58rem;
+  padding: 2px 5px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+}
+
+.scope-loc-alt.up {
+  color: #9be8b8;
+  background: rgba(88, 200, 132, 0.12);
+  border-color: rgba(155, 232, 184, 0.25);
+}
+
+.scope-loc-alt.down {
+  color: #e4a372;
+  background: rgba(228, 163, 114, 0.1);
+  border-color: rgba(228, 163, 114, 0.22);
+}
+
+.scope-loc-status {
+  padding: 7px 8px;
+  font-size: 0.58rem;
+  color: rgba(255, 255, 255, 0.5);
+  text-align: center;
+}
+
+.scope-loc-quick {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.scope-loc-quick .tc-btn {
+  font-size: 0.6rem;
+  padding: 5px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .scope-coord-row {
@@ -3025,7 +3160,7 @@ body.telescope-mode-active .time-console {
     width: 100%;
     max-height: 64dvh;
     overflow-y: auto;
-    background: rgba(7, 8, 12, 0.94);
+    background: rgba(7, 8, 12, 0.995);
     border-radius: 14px 14px 0 0;
     border-left: none;
     border-right: none;
@@ -3041,6 +3176,30 @@ body.telescope-mode-active .time-console {
 
   .scope-presets {
     grid-template-columns: repeat(4, 1fr);
+  }
+
+  .scope-search-input {
+    font-size: 16px;
+    padding: 8px 10px;
+  }
+
+  .scope-search-results {
+    position: static;
+    max-height: 175px;
+    margin-top: 4px;
+  }
+
+  .scope-loc-item {
+    padding: 9px 10px;
+  }
+
+  .scope-loc-title {
+    font-size: 0.78rem;
+  }
+
+  .scope-loc-quick .tc-btn {
+    min-height: 36px;
+    font-size: 0.68rem;
   }
 
   .scope-drift-badge {

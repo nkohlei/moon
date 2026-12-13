@@ -509,8 +509,16 @@
                 <div class="scope-ctrl-block">
                     <div class="scope-ctrl-head">
                         <span class="scope-k" data-i18n="scopeLocationLbl">GÖZLEM KONUMU</span>
+                        <span id="scope-active-loc-name" class="scope-active-loc">İstanbul, Türkiye</span>
                     </div>
-                    <select id="scope-site-select" class="scope-select" aria-label="Observer Location"></select>
+                    <div class="scope-search-wrap">
+                        <input id="scope-loc-search" class="scope-search-input" type="search" autocomplete="off" spellcheck="false" placeholder="Şehir, ilçe veya gözlemevi ara..." aria-label="Search observer location">
+                        <div id="scope-loc-results" class="scope-search-results" role="listbox" aria-label="Location results"></div>
+                    </div>
+                    <div class="scope-loc-quick">
+                        <button id="scope-auto-loc-btn" class="tc-btn" data-i18n="scopeAutoBtn">Otomatik (Ay Görünür)</button>
+                        <button id="scope-gps-btn" class="tc-btn" data-i18n="scopeGpsBtn">GPS Konumum</button>
+                    </div>
                     <div class="scope-coord-row">
                         <label class="scope-coord-field">
                             <span class="mono">LAT</span>

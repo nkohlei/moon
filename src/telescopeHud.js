@@ -1,9 +1,11 @@
-import { OBSERVER_SITES, EYEPIECE_PRESETS } from './telescopeController.js';
+import { searchLocalLocations, searchWorldwideLocations } from './worldLocations.js';
+import { computeTopocentricObservation } from './ephemeris.js';
 
 /**
  * Minimalist Monochrome Frosted-Glass Telescope HUD & Precision Reticle Controller.
- * Renders real-time topocentric astronomical telemetry, observer location selector,
- * eyepiece magnification controls, tracking/seeing/reticle toggles, and a clean
+ * Renders real-time topocentric astronomical telemetry, worldwide observer location search
+ * (instant offline database + live global geocoding with live Moon altitude badges),
+ * eyepiece magnification controls, real-time drift rate / transit telemetry, and a clean
  * HUD hide/show mode for pure astrophotography eyepiece framing.
  */
 
@@ -20,10 +22,39 @@ function formatSkyCondition(sunAltDeg, lang) {
   return lang === 'tr' ? 'Gündüz Gökyüzü' : 'Daylight Sky';
 }
 
+function formatTransitDuration(sec, lang) {
+  if (!Number.isFinite(sec) || sec <= 0) return '—';
+  const rounded = Math.round(sec);
+  if (rounded < 60) {
+    return lang === 'tr' ? `${rounded} sn` : `${rounded}s`;
+  }
+  const mins = Math.floor(rounded / 60);
+  const rem = rounded % 60;
+  if (mins < 60) {
+    return lang === 'tr'
+      ? (rem > 0 ? `${mins} dk ${rem} sn` : `${mins} dk`)
+      : (rem > 0 ? `${mins}m ${rem}s` : `${mins}m`);
+  }
+  const hrs = Math.floor(mins / 60);
+  const remMin = mins % 60;
+  return lang === 'tr' ? `${hrs} sa ${remMin} dk` : `${hrs}h ${remMin}m`;
+}
+
+function formatTimeRateShort(rate) {
+  const absR = Math.abs(rate);
+  if (absR >= 86400) return `${Math.round(absR / 86400)}d/s`;
+  if (absR >= 3600) return `${Math.round(absR / 3600)}h/s`;
+  if (absR >= 60) return `${Math.round(absR / 60)}m/s`;
+  return `${Math.round(absR)}×`;
+}
+
 export function createTelescopeHUD({
   telescopeController,
   getLang,
   getPhaseName,
+  getSimulationDate,
+  getTimeRate,
+  getCurrentEphemeris,
   onOpenTimeConsole,
 }) {
   const rootEl = document.getElementById('telescope-hud');
@@ -59,8 +90,12 @@ export function createTelescopeHUD({
   const mobileControlsToggleBtn = document.getElementById('scope-controls-toggle');
   const controlsPanelEl = document.getElementById('scope-controls');
 
-  // Controls deck inputs
-  const siteSelectEl = document.getElementById('scope-site-select');
+  // Global location search & controls deck inputs
+  const activeLocNameEl = document.getElementById('scope-active-loc-name');
+  const locSearchEl = document.getElementById('scope-loc-search');
+  const locResultsEl = document.getElementById('scope-loc-results');
+  const autoLocBtn = document.getElementById('scope-auto-loc-btn');
+  const gpsBtn = document.getElementById('scope-gps-btn');
   const latInputEl = document.getElementById('scope-lat-input');
   const lonInputEl = document.getElementById('scope-lon-input');
   const coordApplyBtn = document.getElementById('scope-coord-apply');
@@ -76,23 +111,234 @@ export function createTelescopeHUD({
   const reticleBtn = document.getElementById('scope-reticle-toggle');
 
   let lastUiUpdateMs = 0;
+  let searchDebounceTimer = null;
+  let activeSearchAbort = null;
+  let currentSearchItems = [];
+  let highlightedIdx = -1;
+  let isSearchingRemote = false;
 
-  function populateSiteSelect() {
-    if (!siteSelectEl) return;
+  function updateSearchPlaceholder() {
+    if (!locSearchEl) return;
     const lang = getLang();
-    const curVal = siteSelectEl.value || 'auto';
-    siteSelectEl.innerHTML = '';
-    for (const site of OBSERVER_SITES) {
-      const opt = document.createElement('option');
-      opt.value = site.id;
-      opt.textContent = lang === 'tr' ? site.nameTr : site.nameEn;
-      siteSelectEl.appendChild(opt);
+    locSearchEl.placeholder =
+      lang === 'tr'
+        ? 'Şehir, ilçe veya gözlemevi ara...'
+        : 'Search any city, town or observatory...';
+  }
+
+  function cancelPendingSearch() {
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
     }
-    const customOpt = document.createElement('option');
-    customOpt.value = 'custom';
-    customOpt.textContent = lang === 'tr' ? 'Özel Enlem / Boylam' : 'Custom Lat / Lon';
-    siteSelectEl.appendChild(customOpt);
-    siteSelectEl.value = curVal;
+    if (activeSearchAbort) {
+      activeSearchAbort.abort();
+      activeSearchAbort = null;
+    }
+    isSearchingRemote = false;
+  }
+
+  function closeSearchDropdown() {
+    cancelPendingSearch();
+    if (!locResultsEl) return;
+    locResultsEl.classList.remove('open');
+    highlightedIdx = -1;
+  }
+
+  function mergeAndDedupeLocations(localList, remoteList) {
+    const merged = [];
+    const seenCoords = [];
+    const pushIfNew = (loc) => {
+      for (let i = 0; i < seenCoords.length; i++) {
+        if (
+          Math.abs(seenCoords[i].lat - loc.lat) < 0.12 &&
+          Math.abs(seenCoords[i].lon - loc.lon) < 0.12
+        ) {
+          return;
+        }
+      }
+      seenCoords.push({ lat: loc.lat, lon: loc.lon });
+      merged.push(loc);
+    };
+    for (const l of localList) pushIfNew(l);
+    for (const r of remoteList) pushIfNew(r);
+    return merged.slice(0, 14);
+  }
+
+  function selectLocationResult(loc) {
+    if (!loc) return;
+    cancelPendingSearch();
+    telescopeController.setLocation(loc);
+    if (locSearchEl) {
+      locSearchEl.value = '';
+      locSearchEl.blur();
+    }
+    closeSearchDropdown();
+  }
+
+  function renderLocationResults(items, showSearching = false) {
+    if (!locResultsEl) return;
+    const lang = getLang();
+    currentSearchItems = items;
+    highlightedIdx = items.length > 0 ? 0 : -1;
+
+    locResultsEl.innerHTML = '';
+
+    const simDate = getSimulationDate ? getSimulationDate() : new Date();
+    const curEph = getCurrentEphemeris ? getCurrentEphemeris() : null;
+
+    if (items.length === 0) {
+      const emptyEl = document.createElement('div');
+      emptyEl.className = 'scope-loc-status mono';
+      emptyEl.textContent = showSearching
+        ? (lang === 'tr' ? 'Dünya genelinde aranıyor...' : 'Searching worldwide...')
+        : (lang === 'tr' ? 'Konum bulunamadı' : 'No locations found');
+      locResultsEl.appendChild(emptyEl);
+      locResultsEl.classList.add('open');
+      return;
+    }
+
+    items.forEach((loc, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `scope-loc-item${idx === highlightedIdx ? ' highlighted' : ''}`;
+      btn.setAttribute('role', 'option');
+
+      let altDeg = null;
+      if (curEph) {
+        try {
+          const topo = computeTopocentricObservation(simDate, loc.lat, loc.lon, loc.elevM || 0, curEph);
+          altDeg = topo.altitudeDeg;
+        } catch {
+          altDeg = null;
+        }
+      }
+
+      const mainCol = document.createElement('div');
+      mainCol.className = 'scope-loc-main';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'scope-loc-title';
+      nameEl.textContent = loc.name;
+
+      const subParts = [];
+      if (loc.region && loc.region !== loc.name) subParts.push(loc.region);
+      if (loc.country) subParts.push(loc.country);
+      const subEl = document.createElement('span');
+      subEl.className = 'scope-loc-sub';
+      subEl.textContent = subParts.join(', ');
+
+      mainCol.appendChild(nameEl);
+      if (subParts.length) mainCol.appendChild(subEl);
+
+      btn.appendChild(mainCol);
+
+      if (altDeg !== null) {
+        const altBadge = document.createElement('span');
+        const isUp = altDeg >= 0;
+        altBadge.className = `scope-loc-alt mono ${isUp ? 'up' : 'down'}`;
+        altBadge.textContent = `${isUp ? '↑' : '↓'} ${isUp ? '+' : ''}${Math.round(altDeg)}°`;
+        altBadge.title = isUp
+          ? (lang === 'tr' ? 'Ay şu an ufuk üzerinde' : 'Moon currently above horizon')
+          : (lang === 'tr' ? 'Ay şu an ufuk altında' : 'Moon currently below horizon');
+        btn.appendChild(altBadge);
+      }
+
+      btn.addEventListener('pointerdown', (e) => {
+        // Prevent search input blur before click fires!
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        selectLocationResult(loc);
+      });
+
+      locResultsEl.appendChild(btn);
+    });
+
+    if (showSearching) {
+      const statusEl = document.createElement('div');
+      statusEl.className = 'scope-loc-status mono';
+      statusEl.textContent = lang === 'tr' ? 'Dünya genelinde ek sonuçlar aranıyor...' : 'Searching worldwide...';
+      locResultsEl.appendChild(statusEl);
+    }
+
+    locResultsEl.classList.add('open');
+  }
+
+  function triggerLocationSearch(rawQuery) {
+    const q = (rawQuery || '').trim();
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    if (activeSearchAbort) {
+      activeSearchAbort.abort();
+      activeSearchAbort = null;
+    }
+
+    const localHits = searchLocalLocations(q, 10);
+    if (q.length < 2) {
+      isSearchingRemote = false;
+      renderLocationResults(localHits, false);
+      return;
+    }
+
+    isSearchingRemote = true;
+    renderLocationResults(localHits, true);
+
+    searchDebounceTimer = setTimeout(async () => {
+      const ctrl = new AbortController();
+      activeSearchAbort = ctrl;
+      try {
+        const remoteHits = await searchWorldwideLocations(q, getLang(), ctrl.signal);
+        if (ctrl.signal.aborted || document.activeElement !== locSearchEl) return;
+        isSearchingRemote = false;
+        const merged = mergeAndDedupeLocations(localHits, remoteHits);
+        renderLocationResults(merged, false);
+      } catch {
+        if (ctrl.signal.aborted || document.activeElement !== locSearchEl) return;
+        isSearchingRemote = false;
+        renderLocationResults(localHits, false);
+      }
+    }, 280);
+  }
+
+  function updateHighlightedRow() {
+    if (!locResultsEl) return;
+    const rows = locResultsEl.querySelectorAll('.scope-loc-item');
+    rows.forEach((row, idx) => {
+      row.classList.toggle('highlighted', idx === highlightedIdx);
+      if (idx === highlightedIdx) {
+        row.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  }
+
+  function formatDriftBadgeText(driftArcsecPerSec, transitSec, timeRate, lang) {
+    const rate = Number.isFinite(timeRate) ? timeRate : 1;
+    const absRate = Math.abs(rate);
+    const driftStr = `${(driftArcsecPerSec || 14.0).toFixed(1)}″/${lang === 'tr' ? 'sn' : 's'}`;
+
+    if (absRate === 0) {
+      return lang === 'tr'
+        ? `TAKİP KAPALI · ZAMAN DURAKLATILDI (${driftStr})`
+        : `TRACKING OFF · TIME PAUSED (${driftStr})`;
+    }
+
+    const effectiveTransit = transitSec / Math.max(0.01, absRate);
+    const transitStr = formatTransitDuration(effectiveTransit, lang);
+    const isRealTime = Math.abs(absRate - 1) < 0.05;
+
+    if (isRealTime) {
+      return lang === 'tr'
+        ? `TAKİP KAPALI · ${driftStr} (1× GERÇEK ZAMAN) · GEÇİŞ: ${transitStr}`
+        : `TRACKING OFF · ${driftStr} (1× REAL TIME) · TRANSIT: ${transitStr}`;
+    }
+
+    const rateLabel = formatTimeRateShort(absRate);
+    return lang === 'tr'
+      ? `TAKİP KAPALI · ${driftStr} × ${rateLabel} HIZ · GEÇİŞ: ${transitStr}`
+      : `TRACKING OFF · ${driftStr} × ${rateLabel} RATE · TRANSIT: ${transitStr}`;
   }
 
   function resizeReticle() {
@@ -113,6 +359,10 @@ export function createTelescopeHUD({
       rootEl.setAttribute('aria-hidden', String(!isActive));
     }
 
+    if (!isActive) {
+      closeSearchDropdown();
+    }
+
     if ((!isActive || !state.hudVisible) && controlsPanelEl) {
       controlsPanelEl.classList.remove('mobile-open');
       mobileControlsToggleBtn?.classList.remove('active');
@@ -122,8 +372,17 @@ export function createTelescopeHUD({
       reticleEl.classList.toggle('visible', isActive && state.reticleVisible);
     }
 
-    if (siteSelectEl && siteSelectEl.value !== state.siteId) {
-      siteSelectEl.value = state.siteId;
+    if (activeLocNameEl) {
+      const label = state.observerName || (lang === 'tr' ? 'Özel Konum' : 'Custom Location');
+      activeLocNameEl.textContent = label;
+      activeLocNameEl.title = label;
+    }
+
+    if (locReadoutEl) {
+      const ns = lang === 'tr' ? (state.observerLat >= 0 ? 'K' : 'G') : (state.observerLat >= 0 ? 'N' : 'S');
+      const ew = lang === 'tr' ? (state.observerLon >= 0 ? 'D' : 'B') : (state.observerLon >= 0 ? 'E' : 'W');
+      const coords = `${Math.abs(state.observerLat).toFixed(2)}°${ns} · ${Math.abs(state.observerLon).toFixed(2)}°${ew}`;
+      locReadoutEl.textContent = state.observerName ? `${state.observerName} (${coords})` : coords;
     }
 
     if (latInputEl && document.activeElement !== latInputEl) {
@@ -157,9 +416,13 @@ export function createTelescopeHUD({
 
     if (driftBadgeEl) {
       driftBadgeEl.classList.toggle('visible', isActive && !state.trackingLocked);
-      driftBadgeEl.textContent = lang === 'tr'
-        ? 'TAKİP KAPALI · DÜNYA DÖNÜŞÜ KAYMASI (15°/sa)'
-        : 'TRACKING OFF · EARTH ROTATION DRIFT (15°/hr)';
+      const timeRate = getTimeRate ? getTimeRate() : 1;
+      driftBadgeEl.textContent = formatDriftBadgeText(
+        state.driftArcsecPerSec,
+        state.transitSec,
+        timeRate,
+        lang
+      );
     }
 
     if (seeingBtn) {
@@ -237,7 +500,18 @@ export function createTelescopeHUD({
     if (locReadoutEl) {
       const ns = lang === 'tr' ? (topo.latDeg >= 0 ? 'K' : 'G') : (topo.latDeg >= 0 ? 'N' : 'S');
       const ew = lang === 'tr' ? (topo.lonDeg >= 0 ? 'D' : 'B') : (topo.lonDeg >= 0 ? 'E' : 'W');
-      locReadoutEl.textContent = `${Math.abs(topo.latDeg).toFixed(2)}°${ns} · ${Math.abs(topo.lonDeg).toFixed(2)}°${ew}`;
+      const coords = `${Math.abs(topo.latDeg).toFixed(2)}°${ns} · ${Math.abs(topo.lonDeg).toFixed(2)}°${ew}`;
+      locReadoutEl.textContent = frameState.observerName ? `${frameState.observerName} (${coords})` : coords;
+    }
+
+    if (driftBadgeEl && !frameState.trackingLocked) {
+      const timeRate = getTimeRate ? getTimeRate() : 1;
+      driftBadgeEl.textContent = formatDriftBadgeText(
+        frameState.driftArcsecPerSec,
+        frameState.transitSec,
+        timeRate,
+        lang
+      );
     }
 
     // Subtle below-horizon notice with 1-click jump to visible site or next moonrise!
@@ -252,7 +526,7 @@ export function createTelescopeHUD({
       }
     }
 
-    // Scale inner reticle ring dynamically to represent the Moon's real angular diameter (0.5°) inside TFOV!
+    // Scale inner reticle ring dynamically to represent the Moon's real angular diameter (~0.5°) inside TFOV!
     if (reticleInnerRing && reticleOuterRing) {
       const moonFrac = Math.min(0.95, topo.angularDiameterDeg / Math.max(0.05, frameState.tfovDeg));
       const rInner = Math.max(8, Math.min(44, moonFrac * 50));
@@ -278,15 +552,104 @@ export function createTelescopeHUD({
     mobileControlsToggleBtn.classList.toggle('active', isOpen);
   });
 
-  siteSelectEl?.addEventListener('change', (e) => {
-    const val = e.target.value;
-    if (val === 'custom') return;
-    telescopeController.selectSite(val);
+  // Global Observer Location Search Box
+  locSearchEl?.addEventListener('focus', () => {
+    triggerLocationSearch(locSearchEl.value);
+  });
+  locSearchEl?.addEventListener('input', () => {
+    triggerLocationSearch(locSearchEl.value);
+  });
+  locSearchEl?.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (currentSearchItems.length > 0) {
+        highlightedIdx = (highlightedIdx + 1) % currentSearchItems.length;
+        updateHighlightedRow();
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (currentSearchItems.length > 0) {
+        highlightedIdx = (highlightedIdx - 1 + currentSearchItems.length) % currentSearchItems.length;
+        updateHighlightedRow();
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (highlightedIdx >= 0 && currentSearchItems[highlightedIdx]) {
+        selectLocationResult(currentSearchItems[highlightedIdx]);
+      } else if (currentSearchItems.length > 0) {
+        selectLocationResult(currentSearchItems[0]);
+      }
+    } else if (e.key === 'Escape') {
+      closeSearchDropdown();
+      locSearchEl.blur();
+    }
+  });
+  locSearchEl?.addEventListener('blur', () => {
+    setTimeout(() => {
+      if (document.activeElement !== locSearchEl) {
+        closeSearchDropdown();
+      }
+    }, 140);
+  });
+
+  // Keep scrolling inside results dropdown from zooming the telescope eyepiece behind it
+  locResultsEl?.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
+  controlsPanelEl?.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
+
+  autoLocBtn?.addEventListener('click', () => {
+    telescopeController.selectSite('auto');
+    closeSearchDropdown();
+  });
+
+  gpsBtn?.addEventListener('click', () => {
+    const lang = getLang();
+    if (!navigator.geolocation) {
+      if (gpsBtn) {
+        const orig = gpsBtn.textContent;
+        gpsBtn.textContent = lang === 'tr' ? 'GPS Desteklenmiyor' : 'GPS Unavailable';
+        setTimeout(() => { gpsBtn.textContent = orig; }, 2200);
+      }
+      return;
+    }
+    const origText = gpsBtn.textContent;
+    gpsBtn.textContent = lang === 'tr' ? 'Konum Alınıyor...' : 'Locating...';
+    gpsBtn.disabled = true;
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        gpsBtn.disabled = false;
+        gpsBtn.textContent = origText;
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        const elevM = Number.isFinite(pos.coords.altitude) ? pos.coords.altitude : 0;
+        telescopeController.setLocation({
+          id: 'gps',
+          name: lang === 'tr' ? 'GPS Konumum' : 'My GPS Location',
+          region: '',
+          country: '',
+          lat,
+          lon,
+          elevM,
+        });
+      },
+      () => {
+        gpsBtn.disabled = false;
+        gpsBtn.textContent = lang === 'tr' ? 'GPS İzni Yok' : 'GPS Denied';
+        setTimeout(() => { gpsBtn.textContent = origText; }, 2200);
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+    );
   });
 
   const applyCustomCoords = () => {
     if (!latInputEl || !lonInputEl) return;
-    telescopeController.setCustomCoordinates(latInputEl.value, lonInputEl.value);
+    const lang = getLang();
+    const lat = Number(latInputEl.value);
+    const lon = Number(lonInputEl.value);
+    const label = lang === 'tr'
+      ? `Özel Konum (${lat.toFixed(2)}°, ${lon.toFixed(2)}°)`
+      : `Custom (${lat.toFixed(2)}°, ${lon.toFixed(2)}°)`;
+    telescopeController.setCustomCoordinates(lat, lon, 0, label);
   };
   coordApplyBtn?.addEventListener('click', applyCustomCoords);
   latInputEl?.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyCustomCoords(); });
@@ -333,7 +696,7 @@ export function createTelescopeHUD({
     telescopeController.jumpToNextMoonrise();
   });
 
-  populateSiteSelect();
+  updateSearchPlaceholder();
   resizeReticle();
 
   return {
@@ -341,7 +704,7 @@ export function createTelescopeHUD({
     updateTelemetry,
     resizeReticle,
     refreshLang: () => {
-      populateSiteSelect();
+      updateSearchPlaceholder();
       syncControlsFromState(telescopeController.getStateSnapshot());
     },
   };

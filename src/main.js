@@ -826,8 +826,13 @@ function setupUI() {
 
   document.getElementById('telescope-toggle')?.addEventListener('click', () => {
     if (!telescopeController) return;
+    const entering = !telescopeController.isEngaged();
     if (photoExposure && photoExposure.isPhotoMode()) photoExposure.setPhotoMode(false);
     if (timeController && timeController.isOpen()) timeController.setOpen(false);
+    // Guarantee exact 1x real-time Earth rotation & lunar drift speed when entering Telescope Mode
+    if (entering && timeController && timeController.resetRateTo1x) {
+      timeController.resetRateTo1x();
+    }
     document.getElementById('catalog-drawer')?.classList.remove('open');
     document.getElementById('catalog-toggle')?.classList.remove('active');
     document.getElementById('info-panel')?.classList.remove('active');
@@ -1282,6 +1287,9 @@ function init() {
       telescopeController,
       getLang: () => currentLang,
       getPhaseName: (key) => (t().phases && t().phases[key]) || '',
+      getSimulationDate: () => (timeController ? timeController.getDate() : new Date()),
+      getTimeRate: () => (timeController && timeController.getRate ? timeController.getRate() : 1),
+      getCurrentEphemeris: () => currentEphemeris,
       onOpenTimeConsole: () => {
         if (timeController) timeController.setOpen(!timeController.isOpen());
       },

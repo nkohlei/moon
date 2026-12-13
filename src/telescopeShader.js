@@ -61,17 +61,17 @@ vec2 computeSeeingOffset(vec2 uv, float t, float strength) {
   if (strength <= 0.0005) return vec2(0.0);
 
   // Layer 1: Slow broad low-altitude thermal swells drifting diagonally
-  vec2 p1 = uv * 7.5 + vec2(t * 0.85, -t * 0.42);
+  vec2 p1 = uv * 7.5 + vec2(t * 0.55, -t * 0.28);
   float n1x = vnoise(p1) - 0.5;
   float n1y = vnoise(p1 + vec2(17.3, 9.1)) - 0.5;
 
-  // Layer 2: Faster high-altitude jet-stream ripples
-  vec2 p2 = uv * 19.0 + vec2(-t * 2.15, t * 1.45);
+  // Layer 2: Calm high-altitude jet-stream ripples
+  vec2 p2 = uv * 18.0 + vec2(-t * 1.35, t * 0.92);
   float n2x = vnoise(p2) - 0.5;
   float n2y = vnoise(p2 + vec2(31.7, 14.9)) - 0.5;
 
   // Layer 3: Subtle fine shimmer wave
-  float w3 = sin(uv.y * 46.0 + t * 5.2 + n1x * 4.0) * 0.25;
+  float w3 = sin(uv.y * 42.0 + t * 3.1 + n1x * 3.5) * 0.22;
 
   vec2 disp = vec2(
     n1x * 0.62 + n2x * 0.38,

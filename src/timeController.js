@@ -348,14 +348,23 @@ export function createTimeController({ getLang, onTimeJump, onToggle }) {
     if (onTimeJump) onTimeJump(new Date(simTimeMs));
   }
 
+  function resetRateTo1x() {
+    rulerNorm = 0;
+    rateSecPerSec = 1;
+    paused = false;
+    syncUI();
+  }
+
   return {
     tick,
     refreshLang: () => syncUI(),
     resetToLive,
+    resetRateTo1x,
     setDate,
     resize: resizeRuler,
     setOpen,
     isOpen: () => Boolean(consoleEl && consoleEl.classList.contains('open')),
     getDate: () => new Date(simTimeMs),
+    getRate: () => (paused ? 0 : Math.abs(rulerNorm) < CENTER_SNAP ? 1 : rateSecPerSec),
   };
 }

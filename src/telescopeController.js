@@ -4,6 +4,7 @@ import {
   computeTopocentricObservation,
   findNextMoonriseDate,
 } from './ephemeris.js';
+import { CURATED_LOCATIONS } from './worldLocations.js';
 
 /**
  * Curated real-world observatories & cities spanning Northern and Southern Hemispheres.
@@ -50,10 +51,37 @@ function pickAutoVisibleLocation(date, ephemeris) {
   // First check Istanbul: if Moon is comfortably above 12° altitude there right now, use Istanbul!
   const ist = computeTopocentricObservation(date, 41.0082, 28.9784, 40, ephemeris);
   if (ist.altitudeDeg >= 12.0) {
-    return { lat: 41.0082, lon: 28.9784, elevM: 40, labelId: 'istanbul' };
+    return { lat: 41.0082, lon: 28.9784, elevM: 40, labelId: 'istanbul', name: 'İstanbul, Türkiye' };
   }
 
-  // Otherwise test candidate offsets ~45° away from sub-Moon point, preferring night sky & moderate latitude
+  // Next scan our global curated observatories & cities to pick the clearest real location on Earth!
+  let bestReal = null;
+  let bestRealScore = -1e9;
+  for (let i = 0; i < CURATED_LOCATIONS.length; i++) {
+    const loc = CURATED_LOCATIONS[i];
+    const obs = computeTopocentricObservation(date, loc.lat, loc.lon, loc.elevM || 0, ephemeris);
+    if (obs.altitudeDeg < 18) continue;
+    const altScore = 100 - Math.abs(obs.altitudeDeg - 44) * 1.4;
+    const nightScore = obs.sunAltitudeDeg < -12 ? 95 : obs.sunAltitudeDeg < 0 ? 45 : 0;
+    const obsBonus = loc.elevM >= 1500 ? 8 : 0;
+    const score = altScore + nightScore + obsBonus;
+    if (score > bestRealScore) {
+      bestRealScore = score;
+      bestReal = loc;
+    }
+  }
+  if (bestReal) {
+    const displayName = bestReal.country ? `${bestReal.name}, ${bestReal.country}` : bestReal.name;
+    return {
+      lat: bestReal.lat,
+      lon: bestReal.lon,
+      elevM: bestReal.elevM || 0,
+      labelId: bestReal.id,
+      name: displayName,
+    };
+  }
+
+  // Geometric fallback (e.g. if sub-Moon point is over open ocean)
   const subLat = ephemeris.subMoonEarthLatDeg;
   const subLon = ephemeris.subMoonEarthLonDeg;
   const candidates = [
@@ -70,7 +98,6 @@ function pickAutoVisibleLocation(date, ephemeris) {
     let lon = ((c.lon + 540) % 360) - 180;
     const obs = computeTopocentricObservation(date, c.lat, lon, 300, ephemeris);
     if (obs.altitudeDeg < 15) continue;
-    // Prefer Moon altitude ~35-55° and dark sky (negative sunAltitudeDeg)
     const altScore = 100 - Math.abs(obs.altitudeDeg - 44) * 1.4;
     const nightScore = obs.sunAltitudeDeg < -12 ? 90 : obs.sunAltitudeDeg < 0 ? 45 : 0;
     const score = altScore + nightScore;
@@ -78,7 +105,7 @@ function pickAutoVisibleLocation(date, ephemeris) {
       best = { lat: Number(c.lat.toFixed(3)), lon: Number(lon.toFixed(3)), score };
     }
   }
-  return { lat: best.lat, lon: best.lon, elevM: 300, labelId: 'auto' };
+  return { lat: best.lat, lon: best.lon, elevM: 300, labelId: 'auto', name: 'Otomatik Konum' };
 }
 
 /**
@@ -109,12 +136,15 @@ export function createTelescopeController({
     up: new THREE.Vector3(0, 1, 0),
   };
 
-  // Observer coordinates & site selection
+  // Observer coordinates & location metadata (supports any location on Earth!)
   let siteId = 'auto';
+  let observerName = 'İstanbul, Türkiye';
   let observerLat = 41.0082;
   let observerLon = 28.9784;
   let observerElevM = 40;
   let customLocation = false;
+  let lastDriftRateArcsecPerSec = 14.2;
+  let lastDriftCalcMs = 0;
 
   // Optics & Mount state
   let magnification = 50;
@@ -193,19 +223,24 @@ export function createTelescopeController({
   }
 
   function getStateSnapshot() {
+    const tfovDeg = getTrueFovDeg(magnification);
+    const transitSec = (tfovDeg * 3600) / Math.max(1.0, lastDriftRateArcsecPerSec);
     return {
       mode,
       active: mode === 'entering' || mode === 'active',
       blend,
       siteId,
+      observerName,
       customLocation,
       observerLat,
       observerLon,
       observerElevM,
       magnification,
       targetMagnification,
-      tfovDeg: getTrueFovDeg(magnification),
+      tfovDeg,
       focalLengthMm: Math.round(magnification * 10), // equivalent 10mm eyepiece focal length
+      driftArcsecPerSec: lastDriftRateArcsecPerSec,
+      transitSec,
       trackingLocked,
       seeingEnabled,
       seeingScale,
@@ -214,6 +249,26 @@ export function createTelescopeController({
       telemetry: latestTelemetry,
       ephemeris: latestEphemeris,
     };
+  }
+
+  /**
+   * Computes exact real-time instantaneous lunar drift rate across a stationary Earth telescope
+   * (in arcseconds per real second: Earth's 15.041″/s sidereal rotation × cos(dec) minus Moon's
+   * ~0.55″/s eastward orbital motion -> typically 13.0″–14.5″/s!).
+   */
+  function computeExactDriftRate(simDate, lat, lon, elevM, topo0) {
+    const tFuture = new Date(simDate.getTime() + 10000); // +10 real seconds
+    const e1 = computeRealTimeEphemeris(tFuture, moonRadius);
+    const o1 = computeTopocentricObservation(tFuture, lat, lon, elevM, e1, moonRadius);
+    const v0n = topo0.moonDirFromObserver.dot(topo0.northTangentScene);
+    const v0e = topo0.moonDirFromObserver.dot(topo0.eastTangentScene);
+    const v0z = topo0.moonDirFromObserver.dot(topo0.zenithScene);
+    const v1n = o1.moonDirFromObserver.dot(o1.northTangentScene);
+    const v1e = o1.moonDirFromObserver.dot(o1.eastTangentScene);
+    const v1z = o1.moonDirFromObserver.dot(o1.zenithScene);
+    const dot = THREE.MathUtils.clamp(v0n * v1n + v0e * v1e + v0z * v1z, -1, 1);
+    const sepArcsec = Math.acos(dot) * RAD2DEG * 3600;
+    return sepArcsec / 10.0;
   }
 
   function buildPointingBasis(topo) {
@@ -300,6 +355,7 @@ export function createTelescopeController({
       observerLat = picked.lat;
       observerLon = picked.lon;
       observerElevM = picked.elevM;
+      observerName = picked.name || 'Otomatik Konum';
     }
 
     panRightRad = 0;
@@ -426,6 +482,7 @@ export function createTelescopeController({
       observerLat = picked.lat;
       observerLon = picked.lon;
       observerElevM = picked.elevM;
+      observerName = picked.name || 'Otomatik Konum';
     } else {
       const found = OBSERVER_SITES.find((s) => s.id === id);
       if (!found) return;
@@ -434,6 +491,7 @@ export function createTelescopeController({
       observerLat = found.lat;
       observerLon = found.lon;
       observerElevM = found.elevM;
+      observerName = found.nameTr;
     }
 
     latestEphemeris = eph;
@@ -445,19 +503,28 @@ export function createTelescopeController({
       eph,
       moonRadius
     );
+    lastDriftCalcMs = 0;
     recenterOnMoon();
     emitState();
   }
 
-  function setCustomCoordinates(latDeg, lonDeg, elevM = 50) {
-    const lat = THREE.MathUtils.clamp(Number(latDeg), -89.5, 89.5);
-    const lon = THREE.MathUtils.clamp(Number(lonDeg), -180, 180);
+  /**
+   * Moves the telescope observer to ANY searched location on Earth (city, town, observatory, GPS).
+   * @param {{ id?: string, name: string, region?: string, country?: string, lat: number, lon: number, elevM?: number }} loc
+   */
+  function setLocation(loc) {
+    if (!loc) return;
+    const lat = THREE.MathUtils.clamp(Number(loc.lat), -89.5, 89.5);
+    const lon = THREE.MathUtils.clamp(Number(loc.lon), -180, 180);
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
-    siteId = 'custom';
+
+    siteId = loc.id || 'custom';
     customLocation = true;
     observerLat = lat;
     observerLon = lon;
-    observerElevM = elevM;
+    observerElevM = Number.isFinite(Number(loc.elevM)) ? Number(loc.elevM) : 50;
+    const suffix = loc.country && !String(loc.name).includes(loc.country) ? `, ${loc.country}` : '';
+    observerName = `${loc.name || 'Özel Konum'}${suffix}`;
 
     const date = getSimulationDate ? getSimulationDate() : new Date();
     const eph = computeRealTimeEphemeris(date, moonRadius);
@@ -470,8 +537,19 @@ export function createTelescopeController({
       eph,
       moonRadius
     );
+    lastDriftCalcMs = 0;
     recenterOnMoon();
     emitState();
+  }
+
+  function setCustomCoordinates(latDeg, lonDeg, elevM = 50, label = '') {
+    setLocation({
+      id: 'custom',
+      name: label || `${Number(latDeg).toFixed(2)}°, ${Number(lonDeg).toFixed(2)}°`,
+      lat: latDeg,
+      lon: lonDeg,
+      elevM,
+    });
   }
 
   function jumpToNextMoonrise() {
@@ -660,6 +738,11 @@ export function createTelescopeController({
     latestEphemeris = eph;
     latestTelemetry = topo;
 
+    if (nowMs - lastDriftCalcMs > 4000 || lastDriftCalcMs === 0) {
+      lastDriftCalcMs = nowMs;
+      lastDriftRateArcsecPerSec = computeExactDriftRate(simDate, observerLat, observerLon, observerElevM, topo);
+    }
+
     // 2. Smooth magnification & pan damping
     const lerpK = 1 - Math.exp(-dt * 12.0);
     magnification += (targetMagnification - magnification) * lerpK;
@@ -766,11 +849,15 @@ export function createTelescopeController({
       }
     }
 
+    const tfovDeg = getTrueFovDeg(magnification);
     return {
       mode,
       blend,
       magnification,
-      tfovDeg: getTrueFovDeg(magnification),
+      tfovDeg,
+      observerName,
+      driftArcsecPerSec: lastDriftRateArcsecPerSec,
+      transitSec: (tfovDeg * 3600) / Math.max(1.0, lastDriftRateArcsecPerSec),
       trackingLocked,
       seeingEnabled,
       seeingScale,
@@ -795,6 +882,7 @@ export function createTelescopeController({
     setReticleVisible,
     setHudVisible,
     selectSite,
+    setLocation,
     setCustomCoordinates,
     jumpToNextMoonrise,
     getStateSnapshot,
