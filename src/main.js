@@ -1440,7 +1440,7 @@ function init() {
     });
 
     issTracker = createISSTracker();
-    targetDetailRenderer = createTargetDetailRenderer();
+    targetDetailRenderer = createTargetDetailRenderer(renderer);
     telescopePost = createTelescopePostProcessor(renderer);
     telescopeController = createTelescopeController({
       camera,
