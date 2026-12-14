@@ -3499,6 +3499,50 @@ body.telescope-mode-active.telescope-hud-hidden .scope-sensor-hud-badge {
   font-weight: 600;
 }
 
+/* Platform Switcher (Ground Amateur vs. Orbital Space Telescope) */
+.scope-platform-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 2px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 5px;
+}
+
+.scope-platform-btn {
+  padding: 6px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.68);
+  font-family: var(--font-sans);
+  font-size: 0.66rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+  touch-action: manipulation;
+}
+
+.scope-platform-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.scope-platform-btn.active {
+  background: #ffffff;
+  color: #06080d;
+  border-color: #ffffff;
+  font-weight: 600;
+}
+
+.scope-platform-quick.active {
+  background: #ffffff;
+  color: #06080d;
+  border-color: #ffffff;
+  font-weight: 600;
+}
+
 .scope-cam-sliders {
   gap: 7px;
 }
@@ -3555,7 +3599,7 @@ body.telescope-mode-active .time-console {
     top: calc(8px + env(safe-area-inset-top, 0px));
     left: 8px;
     right: 8px;
-    justify-content: flex-end;
+    justify-content: flex-start;
     flex-wrap: nowrap;
     gap: 4px;
     overflow-x: auto;

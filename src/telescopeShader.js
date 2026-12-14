@@ -54,11 +54,45 @@ uniform float uWaveletSharp;      // 0.0 .. 1.0 (planetary wavelet/unsharp micro
 uniform float uGamma;             // 0.60 .. 1.60 (tonal response gamma)
 uniform float uNoiseAmount;       // 0.0 .. 0.06 (sensor shot/read noise at high gain, reduced by stacking)
 uniform float uExposureMult;      // 2^ΔEV sensor exposure multiplier applied before tone mapping
-uniform float uVignetteStrength;  // 0.0 .. 1.0 (0.34 eyepiece, 0.14 prime-focus sensor)
-uniform float uBloomStrength;     // 0.0 .. 0.65 (subtle eyepiece optical halation on bright planets & ISS)
+uniform float uVignetteStrength;  // 0.0 .. 1.0 (0.34 eyepiece, 0.14 prime-focus sensor, 0.06 space)
+uniform float uBloomStrength;     // 0.0 .. 0.65 (optical halation on bright planets & ISS)
 uniform float uCaptureCropMode;   // 0 = viewport with letterbox frame, 1 = native 4K edge-to-edge sensor export
+uniform float uSpaceMode;         // 0.0 = Ground-Based Amateur Telescope, 1.0 = Orbital Space Telescope (Hubble-class)
+uniform float uDiffractionSpikes; // 0.0 .. 1.0 (4-spoke secondary-mirror spider diffraction spikes in Space mode)
+uniform float uGroundReadNoise;   // 0.0 .. 0.03 (subtle ground CMOS read/thermal floor, 0.0 in Space mode)
+uniform float uToneMappingExposure;
 
 varying vec2 vUv;
+
+vec3 rrtAndOdtFit(vec3 v) {
+  vec3 a = v * (v + 0.0245786) - 0.000090537;
+  vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
+  return a / b;
+}
+
+vec3 applyThreeAcesFilmic(vec3 color, float exposure) {
+  const mat3 ACESInputMat = mat3(
+    vec3(0.59719, 0.07600, 0.02840),
+    vec3(0.35458, 0.90834, 0.13383),
+    vec3(0.04823, 0.01566, 0.83777)
+  );
+  const mat3 ACESOutputMat = mat3(
+    vec3( 1.60475, -0.10208, -0.00327),
+    vec3(-0.53108,  1.10813, -0.07276),
+    vec3(-0.07367, -0.00605,  1.07602)
+  );
+  color *= exposure / 0.6;
+  color = ACESInputMat * color;
+  color = rrtAndOdtFit(color);
+  color = ACESOutputMat * color;
+  return clamp(color, 0.0, 1.0);
+}
+
+vec3 linearToSrgbExact(vec3 c) {
+  vec3 lo = c * 12.92;
+  vec3 hi = 1.055 * pow(max(c, vec3(1e-6)), vec3(1.0 / 2.4)) - 0.055;
+  return mix(lo, hi, step(vec3(0.0031308), c));
+}
 
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -110,8 +144,8 @@ void main() {
   float sensorBorder = 0.0;
 
   if (uCaptureCropMode > 0.5) {
-    // Native 4K edge-to-edge prime-focus sensor export (or circular eyepiece if uSensorMode < 0.5)
-    if (uSensorMode < 0.5) {
+    // Native 4K edge-to-edge prime-focus / Space Telescope export (or circular eyepiece in Ground visual mode)
+    if (uSensorMode < 0.5 && uSpaceMode < 0.5) {
       float minHalf = min(0.5, 0.5 * aspect);
       float fieldRadius = minHalf * 0.96;
       rOptic = rNorm / max(0.001, fieldRadius);
@@ -122,13 +156,20 @@ void main() {
       maskFactor = 1.0;
     }
   } else if (uSensorMode < 0.5) {
-    // Classic Circular Eyepiece Field-Stop Mask
-    float minHalf = min(0.5, 0.5 * aspect);
-    float fieldRadius = minHalf * 0.915;
-    rOptic = rNorm / max(0.001, fieldRadius);
-    float insideMask = 1.0 - smoothstep(0.982, 1.008, rOptic);
-    maskFactor = mix(1.0, insideMask, uBlend);
-    stopRing = smoothstep(0.962, 0.992, rOptic) * (1.0 - smoothstep(0.992, 1.008, rOptic));
+    if (uSpaceMode > 0.5) {
+      // Orbital Space Telescope (Hubble / JWST focal plane): wide unobstructed deep-space optical field!
+      rOptic = length(centered * 2.0) * 0.65;
+      maskFactor = 1.0;
+      stopRing = 0.0;
+    } else {
+      // Classic Ground Amateur Circular Eyepiece Field-Stop Mask
+      float minHalf = min(0.5, 0.5 * aspect);
+      float fieldRadius = minHalf * 0.915;
+      rOptic = rNorm / max(0.001, fieldRadius);
+      float insideMask = 1.0 - smoothstep(0.982, 1.008, rOptic);
+      maskFactor = mix(1.0, insideMask, uBlend);
+      stopRing = smoothstep(0.962, 0.992, rOptic) * (1.0 - smoothstep(0.992, 1.008, rOptic));
+    }
   } else {
     // Precision Prime-Focus Rectangular Camera Sensor Frame (3:2 / 16:9 / 4:3)
     float maxH = aspect >= 1.0 ? 0.82 : 0.70;
@@ -157,16 +198,17 @@ void main() {
     return;
   }
 
-  // 1. Atmospheric Seeing thermal distortion
-  float effSeeing = uSeeingStrength * uBlend;
+  // 1. Atmospheric Seeing thermal distortion (strictly zero in Space Telescope mode!)
+  float atmGate = 1.0 - uSpaceMode;
+  float effSeeing = uSeeingStrength * uBlend * atmGate;
   vec2 seeingUv = computeSeeingOffset(vUv, uTime, effSeeing);
   vec2 baseUv = clamp(vUv + seeingUv, vec2(0.001), vec2(0.999));
 
-  // 2. Optical Lateral Chromatic Aberration + Vertical Atmospheric Dispersion
+  // 2. Optical Lateral Chromatic Aberration + Vertical Atmospheric Dispersion (zero in diffraction-limited Space optics!)
   vec2 radDir = rNorm > 1e-4 ? (centered / rNorm) : vec2(0.0);
   float edgeWeight = pow(clamp(rOptic, 0.0, 1.15), 2.1);
-  vec2 caShift = radDir * (uChromaticStrength * (0.28 + 1.35 * edgeWeight) * uBlend);
-  vec2 atmDispShift = vec2(0.0, uDispersionStrength * uBlend);
+  vec2 caShift = radDir * (uChromaticStrength * (0.28 + 1.35 * edgeWeight) * uBlend * atmGate);
+  vec2 atmDispShift = vec2(0.0, uDispersionStrength * uBlend * atmGate);
 
   vec2 uvR = clamp(baseUv + caShift - atmDispShift, vec2(0.001), vec2(0.999));
   vec2 uvG = baseUv;
@@ -177,69 +219,146 @@ void main() {
   col.g = texture2D(uSceneTex, uvG).g;
   col.b = texture2D(uSceneTex, uvB).b;
 
-  // Seeing micro-blur OR RegiStax-style GPU Wavelet Unsharp Masking (shared 4-tap neighborhood!)
+  // 2a. Physical Airy Disk / Point Spread Function (PSF) in Ground Mode (replaces artificial Gaussian/box blur!)
+  // Preserves sharp physical Airy central core (~74-94% peak energy) + subtle concentric first diffraction ring + speckle!
   vec2 pxSize = 1.0 / max(uResolution, vec2(1.0));
-  if (effSeeing > 0.22 || uWaveletSharp > 0.01) {
-    float tapDist = effSeeing > 0.22 ? max(1.0, (effSeeing - 0.22) * 1.15) : 1.15;
-    vec2 px = tapDist * pxSize;
-    vec3 nb = (
-      texture2D(uSceneTex, clamp(uvG + vec2(px.x, 0.0), vec2(0.001), vec2(0.999))).rgb +
-      texture2D(uSceneTex, clamp(uvG - vec2(px.x, 0.0), vec2(0.001), vec2(0.999))).rgb +
-      texture2D(uSceneTex, clamp(uvG + vec2(0.0, px.y), vec2(0.001), vec2(0.999))).rgb +
-      texture2D(uSceneTex, clamp(uvG - vec2(0.0, px.y), vec2(0.001), vec2(0.999))).rgb
+  vec3 nbFine = col;
+  bool hasNbFine = false;
+
+  if (effSeeing > 0.04) {
+    float rCore = (0.85 + effSeeing * 0.58);
+    float rRing = (2.15 + effSeeing * 1.10);
+    vec2 p1 = pxSize * rCore;
+    vec2 p2 = pxSize * rRing;
+
+    // 4-axis inner Airy core
+    vec3 coreCard = (
+      texture2D(uSceneTex, clamp(uvG + vec2(p1.x, 0.0), vec2(0.001), vec2(0.999))).rgb +
+      texture2D(uSceneTex, clamp(uvG - vec2(p1.x, 0.0), vec2(0.001), vec2(0.999))).rgb +
+      texture2D(uSceneTex, clamp(uvG + vec2(0.0, p1.y), vec2(0.001), vec2(0.999))).rgb +
+      texture2D(uSceneTex, clamp(uvG - vec2(0.0, p1.y), vec2(0.001), vec2(0.999))).rgb
+    ) * 0.25;
+    vec2 p1d = p1 * 0.7071;
+    vec3 coreDiag = (
+      texture2D(uSceneTex, clamp(uvG + vec2(p1d.x, p1d.y), vec2(0.001), vec2(0.999))).rgb +
+      texture2D(uSceneTex, clamp(uvG - vec2(p1d.x, p1d.y), vec2(0.001), vec2(0.999))).rgb +
+      texture2D(uSceneTex, clamp(uvG + vec2(p1d.x, -p1d.y), vec2(0.001), vec2(0.999))).rgb +
+      texture2D(uSceneTex, clamp(uvG - vec2(p1d.x, -p1d.y), vec2(0.001), vec2(0.999))).rgb
+    ) * 0.25;
+    nbFine = coreCard * 0.55 + coreDiag * 0.45;
+    hasNbFine = true;
+
+    // Subtle first Airy diffraction ring (animated gently by atmospheric speckle phase)
+    float specklePhase = 0.85 + 0.30 * sin(uTime * 11.5 + vUv.x * 23.0 + vUv.y * 19.0);
+    vec2 p2d = p2 * 0.7071;
+    vec3 firstRing = (
+      texture2D(uSceneTex, clamp(uvG + vec2(p2d.x, p2d.y), vec2(0.001), vec2(0.999))).rgb +
+      texture2D(uSceneTex, clamp(uvG - vec2(p2d.x, p2d.y), vec2(0.001), vec2(0.999))).rgb +
+      texture2D(uSceneTex, clamp(uvG + vec2(p2d.x, -p2d.y), vec2(0.001), vec2(0.999))).rgb +
+      texture2D(uSceneTex, clamp(uvG - vec2(p2d.x, -p2d.y), vec2(0.001), vec2(0.999))).rgb
     ) * 0.25;
 
-    if (effSeeing > 0.22) {
-      col = mix(col, nb, clamp((effSeeing - 0.22) * 0.34, 0.0, 0.36));
-    }
-    if (uWaveletSharp > 0.01) {
-      // Multi-scale planetary wavelet detail extraction (fine 1.1px + medium 2.4px)
-      vec2 px2 = 2.4 * pxSize;
-      vec3 nb2 = (
-        texture2D(uSceneTex, clamp(uvG + vec2(px2.x, px2.y), vec2(0.001), vec2(0.999))).rgb +
-        texture2D(uSceneTex, clamp(uvG - vec2(px2.x, px2.y), vec2(0.001), vec2(0.999))).rgb +
-        texture2D(uSceneTex, clamp(uvG + vec2(px2.x, -px2.y), vec2(0.001), vec2(0.999))).rgb +
-        texture2D(uSceneTex, clamp(uvG - vec2(px2.x, -px2.y), vec2(0.001), vec2(0.999))).rgb
+    // Physical Strehl ratio energy distribution: sharp Airy peak + soft core halo + delicate first ring!
+    float coreMix = clamp(effSeeing * 0.22, 0.0, 0.26);
+    float ringWeight = clamp(effSeeing * 0.055, 0.0, 0.075) * specklePhase;
+    col = col * (1.0 - coreMix - ringWeight) + nbFine * coreMix + firstRing * ringWeight;
+  }
+
+  // 2b. RegiStax-style GPU Wavelet Unsharp Masking (works in both Ground & Space modes!)
+  if (uWaveletSharp > 0.01) {
+    if (!hasNbFine) {
+      vec2 px1 = 1.15 * pxSize;
+      nbFine = (
+        texture2D(uSceneTex, clamp(uvG + vec2(px1.x, 0.0), vec2(0.001), vec2(0.999))).rgb +
+        texture2D(uSceneTex, clamp(uvG - vec2(px1.x, 0.0), vec2(0.001), vec2(0.999))).rgb +
+        texture2D(uSceneTex, clamp(uvG + vec2(0.0, px1.y), vec2(0.001), vec2(0.999))).rgb +
+        texture2D(uSceneTex, clamp(uvG - vec2(0.0, px1.y), vec2(0.001), vec2(0.999))).rgb
       ) * 0.25;
-      vec3 detailFine = col - nb;
-      vec3 detailMed = nb - nb2;
-      // Softly suppress sharpening noise on pure pitch-black background sky
-      float lumaMask = smoothstep(0.004, 0.035, dot(col, vec3(0.299, 0.587, 0.114)));
-      col = max(vec3(0.0), col + (detailFine * 1.65 + detailMed * 0.72) * uWaveletSharp * lumaMask);
     }
+    vec2 px2 = 2.35 * pxSize;
+    vec3 nb2 = (
+      texture2D(uSceneTex, clamp(uvG + vec2(px2.x, px2.y), vec2(0.001), vec2(0.999))).rgb +
+      texture2D(uSceneTex, clamp(uvG - vec2(px2.x, px2.y), vec2(0.001), vec2(0.999))).rgb +
+      texture2D(uSceneTex, clamp(uvG + vec2(px2.x, -px2.y), vec2(0.001), vec2(0.999))).rgb +
+      texture2D(uSceneTex, clamp(uvG - vec2(px2.x, -px2.y), vec2(0.001), vec2(0.999))).rgb
+    ) * 0.25;
+    vec3 detailFine = col - nbFine;
+    vec3 detailMed = nbFine - nb2;
+    float lumaMask = smoothstep(0.004, 0.035, dot(col, vec3(0.299, 0.587, 0.114)));
+    col = max(vec3(0.0), col + (detailFine * 1.65 + detailMed * 0.72) * uWaveletSharp * lumaMask);
   }
 
-  // 2b. Subtle Bright-Target Eyepiece Optical Bloom / Halation (Venus, Jupiter, Saturn, sunlit ISS!)
+  // 2c. Physical HDR Highlight Halation / Optical Bloom (ISS golden solar glints, Venus, Jupiter bright zones)
+  float resScale = max(1.0, min(uResolution.x, uResolution.y) / 900.0);
   if (uBloomStrength > 0.01) {
-    vec2 bStep = pxSize * 4.5;
-    vec2 bStep2 = pxSize * 11.0;
+    vec2 bStep = pxSize * (3.8 * resScale);
+    vec2 bStep2 = pxSize * (9.5 * resScale);
+    float bThresh = mix(0.54, 0.72, uSpaceMode);
     vec3 bAcc = vec3(0.0);
-    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep.x, 0.0), vec2(0.001), vec2(0.999))).rgb - 0.52);
-    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep.x, 0.0), vec2(0.001), vec2(0.999))).rgb - 0.52);
-    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(0.0, bStep.y), vec2(0.001), vec2(0.999))).rgb - 0.52);
-    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(0.0, bStep.y), vec2(0.001), vec2(0.999))).rgb - 0.52);
-    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep2.x, bStep2.y), vec2(0.001), vec2(0.999))).rgb - 0.45) * 0.65;
-    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep2.x, bStep2.y), vec2(0.001), vec2(0.999))).rgb - 0.45) * 0.65;
-    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep2.x, -bStep2.y), vec2(0.001), vec2(0.999))).rgb - 0.45) * 0.65;
-    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep2.x, -bStep2.y), vec2(0.001), vec2(0.999))).rgb - 0.45) * 0.65;
-    col += (bAcc * 0.14) * uBloomStrength * uBlend;
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep.x, 0.0), vec2(0.001), vec2(0.999))).rgb - bThresh);
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep.x, 0.0), vec2(0.001), vec2(0.999))).rgb - bThresh);
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(0.0, bStep.y), vec2(0.001), vec2(0.999))).rgb - bThresh);
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(0.0, bStep.y), vec2(0.001), vec2(0.999))).rgb - bThresh);
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep2.x, bStep2.y), vec2(0.001), vec2(0.999))).rgb - (bThresh - 0.06)) * 0.58;
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep2.x, bStep2.y), vec2(0.001), vec2(0.999))).rgb - (bThresh - 0.06)) * 0.58;
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep2.x, -bStep2.y), vec2(0.001), vec2(0.999))).rgb - (bThresh - 0.06)) * 0.58;
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep2.x, -bStep2.y), vec2(0.001), vec2(0.999))).rgb - (bThresh - 0.06)) * 0.58;
+    float bloomMul = mix(0.14, 0.095, uSpaceMode);
+    col += (bAcc * bloomMul) * uBloomStrength * uBlend;
   }
 
-  // 3. Atmospheric Horizon Extinction (skipped for IR-Pass 685nm which pierces Rayleigh haze!)
-  float extScale = abs(uFilterType - 2.0) < 0.4 ? 0.15 : 1.0;
+  // 2d. Space Telescope Secondary-Mirror 4-Spoke Diffraction Spikes (Hubble-style!)
+  // Triggered strictly by intense HDR point sources (Galilean moons, bright stars, sunlit ISS solar glints!)
+  if (uSpaceMode > 0.5 && uDiffractionSpikes > 0.01) {
+    vec2 armA = vec2(0.7071, 0.7071) * pxSize * resScale;
+    vec2 armB = vec2(0.7071, -0.7071) * pxSize * resScale;
+    vec3 spikeAcc = vec3(0.0);
+    float centerLuma = dot(col, vec3(0.299, 0.587, 0.114));
+    // Keep spikes razor-clean on dark space & point halos without washing out bright planet interiors
+    float interiorDamp = 1.0 - smoothstep(0.32, 0.82, centerLuma) * 0.72;
+
+    for (int i = 1; i <= 11; i++) {
+      float fi = float(i);
+      float distPx = pow(fi, 1.42) * 1.48;
+      float w = exp(-fi * 0.28) * 0.21;
+      // Authentic subtle spectral diffraction dispersion along spike arms (Hubble WFC3 signature)
+      vec3 spectral = vec3(
+        1.0 + 0.18 * sin(fi * 0.85),
+        1.0,
+        1.0 - 0.18 * sin(fi * 0.85)
+      );
+
+      vec3 s1 = texture2D(uSceneTex, clamp(uvG + armA * distPx, vec2(0.001), vec2(0.999))).rgb;
+      vec3 s2 = texture2D(uSceneTex, clamp(uvG - armA * distPx, vec2(0.001), vec2(0.999))).rgb;
+      vec3 s3 = texture2D(uSceneTex, clamp(uvG + armB * distPx, vec2(0.001), vec2(0.999))).rgb;
+      vec3 s4 = texture2D(uSceneTex, clamp(uvG - armB * distPx, vec2(0.001), vec2(0.999))).rgb;
+
+      vec3 hi =
+        max(vec3(0.0), s1 - 0.68) +
+        max(vec3(0.0), s2 - 0.68) +
+        max(vec3(0.0), s3 - 0.68) +
+        max(vec3(0.0), s4 - 0.68);
+
+      spikeAcc += hi * spectral * w;
+    }
+    col += spikeAcc * uDiffractionSpikes * interiorDamp * uBlend;
+  }
+
+  // 3. Atmospheric Horizon Extinction (zero in Space Telescope mode!)
+  float extScale = (abs(uFilterType - 2.0) < 0.4 ? 0.15 : 1.0) * atmGate;
   vec3 warmExtinction = mix(vec3(1.0), vec3(1.06, 0.91, 0.72), clamp(uHorizonExtinction * uBlend * extScale, 0.0, 0.85));
   col *= warmExtinction;
 
-  // 4. Observer Local Sky Scatter (H-Alpha & IR-Pass suppress daytime blue sky dramatically!)
-  float skyCut = 1.0;
-  if (abs(uFilterType - 2.0) < 0.4) skyCut = 0.14;      // IR-Pass 685nm darkens daytime blue sky
-  else if (abs(uFilterType - 3.0) < 0.4) skyCut = 0.22; // H-Alpha 656nm darkens daytime blue sky
+  // 4. Observer Local Sky Scatter (zero in Space Telescope mode — pure deep-space vacuum black!)
+  float skyCut = atmGate;
+  if (abs(uFilterType - 2.0) < 0.4) skyCut *= 0.14;      // IR-Pass 685nm darkens daytime blue sky
+  else if (abs(uFilterType - 3.0) < 0.4) skyCut *= 0.22; // H-Alpha 656nm darkens daytime blue sky
   vec3 twilightSky = vec3(0.0055, 0.011, 0.028) * uTwilightFactor * skyCut;
   vec3 daySky = vec3(0.032, 0.088, 0.215) * uDaySkyFactor * skyCut;
   col += (twilightSky + daySky) * uBlend * (1.0 - uBelowHorizon * 0.85);
 
-  // Dim softly when observer's chosen location currently has Moon below horizon
-  col *= mix(1.0, 0.16, uBelowHorizon * uBlend);
+  // Dim softly when Ground observer's chosen location currently has target below horizon (never in Space!)
+  col *= mix(1.0, 0.16, uBelowHorizon * uBlend * atmGate);
 
   // 5. Sensor Exposure Multiplier (true 2^ΔEV physical stop scaling)
   col *= uExposureMult;
@@ -285,17 +404,18 @@ void main() {
     col = pow(max(col, vec3(0.0)), vec3(1.0 / max(0.2, uGamma)));
   }
 
-  // 10. Authentic High-Gain Sensor Shot & Read Noise (damped cleanly by Lucky Imaging Stacking!)
-  if (uNoiseAmount > 0.0004) {
+  // 10. Authentic Ground CMOS Read/Thermal Noise & High-Gain Shot Noise (zero background floor in Space mode!)
+  float totalNoise = uNoiseAmount + uGroundReadNoise * atmGate * uBlend;
+  if (totalNoise > 0.0004) {
     vec2 seed = gl_FragCoord.xy + fract(uTime * 17.3) * 193.0;
     float n1 = hash21(seed) - 0.5;
     float n2 = hash21(seed + vec2(37.1, 19.7)) - 0.5;
     float shot = sqrt(max(0.002, lum));
     if (uMonoSensor > 0.5) {
-      col = max(vec3(0.0), col + vec3((n1 + n2) * uNoiseAmount * (0.35 + shot * 0.85)));
+      col = max(vec3(0.0), col + vec3((n1 + n2) * totalNoise * (0.35 + shot * 0.85)));
     } else {
       float n3 = hash21(seed + vec2(71.9, 53.3)) - 0.5;
-      col = max(vec3(0.0), col + vec3(n1, n2, n3) * uNoiseAmount * (0.45 + shot * 0.95));
+      col = max(vec3(0.0), col + vec3(n1, n2, n3) * totalNoise * (0.42 + shot * 0.90));
     }
   }
 
@@ -309,6 +429,12 @@ void main() {
   // Crisp subtle viewfinder border on prime-focus rectangular cameras (never printed on 4K export!)
   if (sensorBorder > 0.001 && uCaptureCropMode < 0.5) {
     col = mix(col, vec3(0.32, 0.36, 0.44), sensorBorder * 0.72);
+  }
+
+  // Offscreen 4K WebGLRenderTarget export bypasses Three.js screen tonemapping/colorspace chunks:
+  // apply exact Three.js ACES Filmic + sRGB transfer so 4K PNG plates match live view 1:1!
+  if (uCaptureCropMode > 0.5) {
+    col = linearToSrgbExact(applyThreeAcesFilmic(max(col, vec3(0.0)), uToneMappingExposure));
   }
 
   gl_FragColor = vec4(col, 1.0);
@@ -366,6 +492,10 @@ export function createTelescopePostProcessor(renderer) {
     uVignetteStrength: { value: 0.34 },
     uBloomStrength: { value: 0.05 },
     uCaptureCropMode: { value: 0.0 },
+    uSpaceMode: { value: 0.0 },
+    uDiffractionSpikes: { value: 0.0 },
+    uGroundReadNoise: { value: 0.006 },
+    uToneMappingExposure: { value: 0.62 },
   };
 
   const postMat = new THREE.ShaderMaterial({
@@ -409,11 +539,14 @@ export function createTelescopePostProcessor(renderer) {
       sunAltitudeDeg,
       isAboveHorizon,
       bloomStrength = 0.05,
+      spaceMode = false,
+      targetId = 'moon',
       cameraProfile = null,
     } = params;
 
     uniforms.uTime.value = timeSec;
     uniforms.uBlend.value = THREE.MathUtils.clamp(blend, 0, 1);
+    uniforms.uSpaceMode.value = spaceMode ? 1.0 : 0.0;
 
     const camActive = Boolean(cameraProfile && cameraProfile.enabled);
     const sensorMode = camActive ? cameraProfile.sensorMode : 0.0;
@@ -428,51 +561,60 @@ export function createTelescopePostProcessor(renderer) {
     const exposureMult = camActive ? (cameraProfile.exposureMult || 1.0) : 1.0;
     const noiseBase = camActive ? (cameraProfile.noiseAmount || 0.0) : 0.0;
     const caFactor = camActive ? (cameraProfile.caFactor ?? 1.0) : 1.0;
-    const vignetteStrength = camActive ? (cameraProfile.vignetteStrength ?? 0.34) : 0.34;
+    const defaultVig = spaceMode ? 0.06 : 0.34;
+    const vignetteStrength = camActive
+      ? (spaceMode ? Math.min(0.10, cameraProfile.vignetteStrength ?? 0.08) : (cameraProfile.vignetteStrength ?? 0.34))
+      : defaultVig;
 
-    // Physical Lucky Imaging & IR-Pass seeing attenuation:
-    // - IR-Pass 685nm (filterType === 2) cuts atmospheric turbulence by ~58%!
-    // - H-Alpha 656nm (filterType === 3) cuts turbulence by ~35%!
-    // - Stacking N frames damps seeing shimmer by 1 / sqrt(N) down to ~12% residual!
+    // Physical Lucky Imaging & IR-Pass seeing attenuation (zeroed cleanly in Space Telescope mode!)
     let wavelengthSeeingMul = 1.0;
     if (filterType === 2) wavelengthSeeingMul = 0.42;
     else if (filterType === 3) wavelengthSeeingMul = 0.65;
-    else if (filterType === 4) wavelengthSeeingMul = 1.18; // Blue/UV suffers more seeing!
+    else if (filterType === 4) wavelengthSeeingMul = 1.18;
 
     const stackDamp = stackFrames > 1 ? Math.max(0.08, 1.0 / Math.sqrt(stackFrames * 0.45)) : 1.0;
 
     const airmassFactor = THREE.MathUtils.clamp((airmass - 0.85) / 2.8, 0.18, 2.2);
     const magBoost = THREE.MathUtils.clamp(Math.sqrt(magnification / 60), 0.55, 2.0);
-    uniforms.uSeeingStrength.value = seeingEnabled
+    uniforms.uSeeingStrength.value = !spaceMode && seeingEnabled
       ? THREE.MathUtils.clamp(0.24 * airmassFactor * magBoost * seeingScale * wavelengthSeeingMul * stackDamp, 0, 1.45)
       : 0.0;
 
-    // Lateral CA (zeroed by monochrome narrowband / IR-Pass / prime-focus apochromatic sensors)
+    // Lateral CA (zeroed in Space mode or monochrome narrowband / IR-Pass)
     const isNarrowband = filterType === 2 || filterType === 3 || filterType === 4;
     const caMag = THREE.MathUtils.clamp((magnification - 20) / 260, 0, 1);
-    uniforms.uChromaticStrength.value = isNarrowband
+    uniforms.uChromaticStrength.value = spaceMode || isNarrowband
       ? 0.0
       : (0.00055 + caMag * 0.00145) * caFactor;
 
-    // Vertical atmospheric prism dispersion (cancelled when ADC is ON or using narrowband/IR filter!)
-    const lowDisp = seeingEnabled && !adcOn && !isNarrowband
+    // Vertical atmospheric prism dispersion (zeroed in Space mode, when ADC is ON, or narrowband)
+    const lowDisp = !spaceMode && seeingEnabled && !adcOn && !isNarrowband
       ? THREE.MathUtils.clamp((25 - Math.max(0, altitudeDeg)) / 25, 0, 1)
       : 0.0;
     uniforms.uDispersionStrength.value = lowDisp * lowDisp * 0.0014 * Math.min(1.5, magBoost);
 
-    // Low-altitude Rayleigh horizon reddening (< 14 deg)
-    uniforms.uHorizonExtinction.value = isAboveHorizon
+    // Low-altitude Rayleigh horizon reddening (< 14 deg, zero in Space mode)
+    uniforms.uHorizonExtinction.value = !spaceMode && isAboveHorizon
       ? THREE.MathUtils.clamp((14 - Math.max(0, altitudeDeg)) / 14, 0, 1) * 0.55
       : 0.0;
 
-    // Real observer solar altitude -> night / twilight / daytime sky
-    const dayF = THREE.MathUtils.smoothstep(sunAltitudeDeg, -3, 12);
-    const twiF =
-      THREE.MathUtils.smoothstep(sunAltitudeDeg, -14, -4) *
-      (1.0 - THREE.MathUtils.smoothstep(sunAltitudeDeg, -1, 8));
+    // Real observer solar altitude -> night / twilight / daytime sky (zero in Space mode)
+    const dayF = spaceMode ? 0.0 : THREE.MathUtils.smoothstep(sunAltitudeDeg, -3, 12);
+    const twiF = spaceMode
+      ? 0.0
+      : THREE.MathUtils.smoothstep(sunAltitudeDeg, -14, -4) *
+        (1.0 - THREE.MathUtils.smoothstep(sunAltitudeDeg, -1, 8));
     uniforms.uDaySkyFactor.value = dayF;
     uniforms.uTwilightFactor.value = twiF;
-    uniforms.uBelowHorizon.value = isAboveHorizon ? 0.0 : 1.0;
+    uniforms.uBelowHorizon.value = !spaceMode && !isAboveHorizon ? 1.0 : 0.0;
+
+    // Subtle Ground CMOS thermal/read floor vs Space Telescope zero-noise deep space
+    uniforms.uGroundReadNoise.value = spaceMode ? 0.0 : (0.0072 / Math.sqrt(stackFrames));
+
+    // Space Telescope 4-spoke secondary-mirror Diffraction Spikes (crisp on moons, stars, ISS glints!)
+    uniforms.uDiffractionSpikes.value = spaceMode
+      ? (targetId === 'moon' ? 0.20 : 1.0)
+      : 0.0;
 
     // Sensor / Filter / Astro processing uniforms
     uniforms.uSensorMode.value = sensorMode;
@@ -483,7 +625,9 @@ export function createTelescopePostProcessor(renderer) {
     uniforms.uWaveletSharp.value = waveletSharp;
     uniforms.uGamma.value = gamma;
     uniforms.uExposureMult.value = exposureMult;
-    uniforms.uNoiseAmount.value = noiseBase / Math.sqrt(stackFrames);
+    uniforms.uNoiseAmount.value = spaceMode
+      ? (noiseBase * 0.25) / Math.sqrt(stackFrames)
+      : noiseBase / Math.sqrt(stackFrames);
     uniforms.uVignetteStrength.value = vignetteStrength;
     uniforms.uBloomStrength.value = THREE.MathUtils.clamp(bloomStrength || 0.0, 0.0, 0.75);
     uniforms.uCaptureCropMode.value = 0.0;
@@ -518,7 +662,7 @@ export function createTelescopePostProcessor(renderer) {
    * @param {boolean} freezeSeeingForSharpStack
    * @returns {HTMLCanvasElement}
    */
-  function renderCapture4K(scene, camera, outW, outH, freezeSeeingForSharpStack = false) {
+  function renderCapture4K(scene, camera, outW, outH, freezeSeeingForSharpStack = false, roiFovDeg = null) {
     const maxTex = renderer.capabilities.maxTextureSize || 4096;
     const w = Math.max(256, Math.min(maxTex, Math.round(outW)));
     const h = Math.max(256, Math.min(maxTex, Math.round(outH)));
@@ -547,44 +691,56 @@ export function createTelescopePostProcessor(renderer) {
     const prevResY = uniforms.uResolution.value.y;
     const prevCropMode = uniforms.uCaptureCropMode.value;
     const prevSeeing = uniforms.uSeeingStrength.value;
+    const prevSensorMode = uniforms.uSensorMode.value;
 
     try {
-      // Match the exact sensor crop FOV so the 4K export captures the EXACT area inside the sensor viewfinder!
-      const liveAspect = Math.max(0.25, window.innerWidth / Math.max(1, window.innerHeight));
-      const sensorMode = uniforms.uSensorMode.value;
-      const sensorAspect = uniforms.uSensorAspect.value;
-      let cropHFrac = 1.0;
-
-      if (sensorMode > 0.5) {
-        const maxH = liveAspect >= 1.0 ? 0.82 : 0.70;
-        const maxW = liveAspect >= 1.0 ? 0.76 : 0.92;
-        let boxH = maxH;
-        let boxW = (boxH * sensorAspect) / liveAspect;
-        if (boxW > maxW) {
-          boxW = maxW;
-          boxH = (boxW * liveAspect) / sensorAspect;
-        }
-        cropHFrac = boxH;
+      const useRoi = Number.isFinite(roiFovDeg) && roiFovDeg > 0;
+      if (useRoi) {
+        // Native 4K UHD Auto-Frame / Planetary Crop (ROI): render directly at exact telephoto FOV!
+        camera.fov = THREE.MathUtils.clamp(roiFovDeg, 0.002, 50.0);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        uniforms.uSensorMode.value = 1.0; // Edge-to-edge full-frame planetary astro-photo
       } else {
-        // Circular eyepiece export: fit exact circular field stop cleanly inside square 4K frame
-        const minHalf = Math.min(0.5, 0.5 * liveAspect);
-        cropHFrac = (minHalf * 0.915 * 2.0) / 0.96;
+        // Match the exact sensor crop FOV so the 4K export captures the EXACT area inside the sensor viewfinder!
+        const liveAspect = Math.max(0.25, window.innerWidth / Math.max(1, window.innerHeight));
+        const sensorMode = uniforms.uSensorMode.value;
+        const sensorAspect = uniforms.uSensorAspect.value;
+        const spaceMode = uniforms.uSpaceMode.value > 0.5;
+        let cropHFrac = 1.0;
+
+        if (sensorMode > 0.5) {
+          const maxH = liveAspect >= 1.0 ? 0.82 : 0.70;
+          const maxW = liveAspect >= 1.0 ? 0.76 : 0.92;
+          let boxH = maxH;
+          let boxW = (boxH * sensorAspect) / liveAspect;
+          if (boxW > maxW) {
+            boxW = maxW;
+            boxH = (boxW * liveAspect) / sensorAspect;
+          }
+          cropHFrac = boxH;
+        } else if (!spaceMode) {
+          // Circular eyepiece export: fit exact circular field stop cleanly inside square 4K frame
+          const minHalf = Math.min(0.5, 0.5 * liveAspect);
+          cropHFrac = (minHalf * 0.915 * 2.0) / 0.96;
+        }
+
+        const halfTan = Math.tan(THREE.MathUtils.degToRad(prevFov * 0.5)) * cropHFrac;
+        camera.fov = 2 * Math.atan(halfTan) * (180 / Math.PI);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
       }
 
-      const halfTan = Math.tan(THREE.MathUtils.degToRad(prevFov * 0.5)) * cropHFrac;
-      camera.fov = 2 * Math.atan(halfTan) * (180 / Math.PI);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-
-      // 1. Render 3D Moon scene into full 4K HDR MSAA target
+      // 1. Render 3D scene into full 4K HDR MSAA target
       renderer.setRenderTarget(capSceneRT);
       renderer.clear();
       renderer.render(scene, camera);
 
-      // 2. Composite Telescope + Camera + Filter + Wavelet + Mineral post shader into 4K RGBA8 target
+      // 2. Composite Telescope + Camera + Filter + Wavelet + Mineral + Diffraction Spikes into 4K RGBA8 target
       uniforms.uSceneTex.value = capSceneRT.texture;
       uniforms.uResolution.value.set(w, h);
       uniforms.uCaptureCropMode.value = 1.0;
+      uniforms.uToneMappingExposure.value = renderer ? renderer.toneMappingExposure : 0.62;
       if (freezeSeeingForSharpStack) {
         uniforms.uSeeingStrength.value = prevSeeing * 0.15;
       }
@@ -619,6 +775,7 @@ export function createTelescopePostProcessor(renderer) {
       uniforms.uResolution.value.set(prevResX, prevResY);
       uniforms.uCaptureCropMode.value = prevCropMode;
       uniforms.uSeeingStrength.value = prevSeeing;
+      uniforms.uSensorMode.value = prevSensorMode;
       renderer.setRenderTarget(prevTarget);
       capSceneRT.dispose();
       capFinalRT.dispose();

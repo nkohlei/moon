@@ -1,4 +1,5 @@
 import { searchLocalLocations, searchWorldwideLocations } from './worldLocations.js';
+import { EYEPIECE_PRESETS, SPACE_OPTICS_PRESETS } from './telescopeController.js';
 import {
   TELESCOPE_TARGETS,
   computeTargetObservation,
@@ -108,6 +109,9 @@ export function createTelescopeHUD({
   const horizonRiseBtn = document.getElementById('scope-horizon-rise-btn');
 
   // Top-Right Action Strip & Controls Deck
+  const platformQuickBtn = document.getElementById('scope-platform-quick');
+  const platformGroundBtn = document.getElementById('scope-platform-ground');
+  const platformSpaceBtn = document.getElementById('scope-platform-space');
   const exitBtn = document.getElementById('scope-exit-btn');
   const hudToggleBtn = document.getElementById('scope-hud-toggle');
   const hudRestoreBtn = document.getElementById('scope-hud-restore');
@@ -126,6 +130,7 @@ export function createTelescopeHUD({
   const lonInputEl = document.getElementById('scope-lon-input');
   const coordApplyBtn = document.getElementById('scope-coord-apply');
   const magSliderEl = document.getElementById('scope-mag-slider');
+  const magScaleEl = document.getElementById('scope-mag-scale');
   const magValEl = document.getElementById('scope-mag-val');
   const fovValEl = document.getElementById('scope-fov-val');
   const presetBtns = Array.from(document.querySelectorAll('.scope-eyepiece-btn'));
@@ -474,15 +479,44 @@ export function createTelescopeHUD({
       lonInputEl.value = state.observerLon.toFixed(2);
     }
 
-    if (magSliderEl && document.activeElement !== magSliderEl) {
-      magSliderEl.value = String(Math.round(state.targetMagnification));
+    const isSpace = state.platformMode === 'space';
+
+    if (platformGroundBtn) platformGroundBtn.classList.toggle('active', !isSpace);
+    if (platformSpaceBtn) platformSpaceBtn.classList.toggle('active', isSpace);
+    if (platformQuickBtn) {
+      platformQuickBtn.classList.toggle('active', isSpace);
+      platformQuickBtn.textContent = isSpace
+        ? (lang === 'tr' ? 'Uzay · 4000×' : 'Space · 4000×')
+        : (lang === 'tr' ? 'Yer · 400×' : 'Ground · 400×');
+    }
+
+    if (magSliderEl) {
+      const nextMax = String(state.maxMag || (isSpace ? 4000 : 400));
+      if (magSliderEl.max !== nextMax) magSliderEl.max = nextMax;
+      if (document.activeElement !== magSliderEl) {
+        magSliderEl.value = String(Math.round(state.targetMagnification));
+      }
+    }
+    if (magScaleEl) {
+      magScaleEl.innerHTML = isSpace
+        ? '<span>20×</span><span>600×</span><span>2000×</span><span>4000×</span>'
+        : '<span>20×</span><span>100×</span><span>250×</span><span>400×</span>';
     }
     if (magValEl) magValEl.textContent = `${Math.round(state.magnification)}×`;
-    if (fovValEl) fovValEl.textContent = `${state.tfovDeg.toFixed(2)}°`;
+    if (fovValEl) {
+      fovValEl.textContent = state.tfovDeg < 0.05
+        ? `${(state.tfovDeg * 3600).toFixed(0)}″`
+        : `${state.tfovDeg.toFixed(2)}°`;
+    }
 
-    presetBtns.forEach((btn) => {
-      const m = Number(btn.dataset.mag);
-      btn.classList.toggle('active', Math.abs(state.targetMagnification - m) < 5);
+    const activePresets = isSpace ? SPACE_OPTICS_PRESETS : EYEPIECE_PRESETS;
+    presetBtns.forEach((btn, idx) => {
+      const p = activePresets[idx];
+      if (p) {
+        btn.dataset.mag = String(p.mag);
+        btn.textContent = lang === 'tr' ? p.labelTr : p.labelEn;
+        btn.classList.toggle('active', Math.abs(state.targetMagnification - p.mag) < (isSpace ? 45 : 6));
+      }
     });
 
     if (trackingBtn) {
@@ -504,22 +538,27 @@ export function createTelescopeHUD({
     }
 
     if (seeingBtn) {
-      seeingBtn.classList.toggle('active', state.seeingEnabled);
-      seeingBtn.textContent = state.seeingEnabled
-        ? (lang === 'tr' ? 'AÇIK' : 'ON')
-        : (lang === 'tr' ? 'KAPALI' : 'OFF');
+      seeingBtn.disabled = isSpace;
+      seeingBtn.classList.toggle('active', !isSpace && state.seeingEnabled);
+      seeingBtn.textContent = isSpace
+        ? (lang === 'tr' ? 'VAKUM' : 'VACUUM')
+        : (state.seeingEnabled
+            ? (lang === 'tr' ? 'AÇIK' : 'ON')
+            : (lang === 'tr' ? 'KAPALI' : 'OFF'));
     }
 
     if (seeingSliderEl) {
-      seeingSliderEl.disabled = !state.seeingEnabled;
+      seeingSliderEl.disabled = isSpace || !state.seeingEnabled;
       if (document.activeElement !== seeingSliderEl) {
         seeingSliderEl.value = String(Math.round(state.seeingScale * 100));
       }
     }
     if (seeingValEl) {
-      seeingValEl.textContent = state.seeingEnabled
-        ? `${state.seeingScale.toFixed(1)}×`
-        : (lang === 'tr' ? 'Kapalı' : 'Off');
+      seeingValEl.textContent = isSpace
+        ? (lang === 'tr' ? '0.0×' : '0.0×')
+        : (state.seeingEnabled
+            ? `${state.seeingScale.toFixed(1)}×`
+            : (lang === 'tr' ? 'Kapalı' : 'Off'));
     }
 
     if (reticleBtn) {
@@ -617,30 +656,48 @@ export function createTelescopeHUD({
       }
     }
 
+    const isSpace = frameState.platformMode === 'space';
     const card = formatCardinalAz(topo.azimuthDeg, lang);
     if (azValEl) azValEl.textContent = `${topo.azimuthDeg.toFixed(1)}° ${card}`;
     if (altValEl) {
       const sign = topo.altitudeDeg >= 0 ? '+' : '';
       altValEl.textContent = `${sign}${topo.altitudeDeg.toFixed(1)}°`;
-      altValEl.classList.toggle('warn', !topo.isAboveHorizon);
+      altValEl.classList.toggle('warn', !isSpace && !topo.isAboveHorizon);
     }
-    if (airmassEl) airmassEl.textContent = topo.isAboveHorizon ? `${topo.airmass.toFixed(2)}×` : '—';
-    if (skyCondEl) skyCondEl.textContent = formatSkyCondition(topo.sunAltitudeDeg, lang);
+    if (airmassEl) {
+      airmassEl.textContent = isSpace
+        ? (lang === 'tr' ? '0.00× (Vakum)' : '0.00× (Vacuum)')
+        : (topo.isAboveHorizon ? `${topo.airmass.toFixed(2)}×` : '—');
+    }
+    if (skyCondEl) {
+      skyCondEl.textContent = isSpace
+        ? (lang === 'tr' ? 'Derin Uzay (Yörünge)' : 'Deep Space (Orbital)')
+        : formatSkyCondition(topo.sunAltitudeDeg, lang);
+    }
 
+    const fovLabel = frameState.tfovDeg < 0.05
+      ? `${(frameState.tfovDeg * 3600).toFixed(0)}″`
+      : `${frameState.tfovDeg.toFixed(2)}°`;
     if (magReadoutEl) magReadoutEl.textContent = `${Math.round(frameState.magnification)}×`;
-    if (fovReadoutEl) fovReadoutEl.textContent = `${frameState.tfovDeg.toFixed(2)}°`;
+    if (fovReadoutEl) fovReadoutEl.textContent = fovLabel;
     if (magValEl) magValEl.textContent = `${Math.round(frameState.magnification)}×`;
-    if (fovValEl) fovValEl.textContent = `${frameState.tfovDeg.toFixed(2)}°`;
+    if (fovValEl) fovValEl.textContent = fovLabel;
 
     if (raDecValEl) {
       raDecValEl.textContent = `${formatRaHms(topo.raHours)} · ${formatDecDms(topo.decDeg)}`;
     }
 
     if (locReadoutEl) {
-      const ns = lang === 'tr' ? (topo.latDeg >= 0 ? 'K' : 'G') : (topo.latDeg >= 0 ? 'N' : 'S');
-      const ew = lang === 'tr' ? (topo.lonDeg >= 0 ? 'D' : 'B') : (topo.lonDeg >= 0 ? 'E' : 'W');
-      const coords = `${Math.abs(topo.latDeg).toFixed(2)}°${ns} · ${Math.abs(topo.lonDeg).toFixed(2)}°${ew}`;
-      locReadoutEl.textContent = frameState.observerName ? `${frameState.observerName} (${coords})` : coords;
+      if (isSpace) {
+        locReadoutEl.textContent = lang === 'tr'
+          ? 'Uzay Teleskobu · Kırınım Sınırlı Yörünge'
+          : 'Space Telescope · Diffraction-Limited Orbit';
+      } else {
+        const ns = lang === 'tr' ? (topo.latDeg >= 0 ? 'K' : 'G') : (topo.latDeg >= 0 ? 'N' : 'S');
+        const ew = lang === 'tr' ? (topo.lonDeg >= 0 ? 'D' : 'B') : (topo.lonDeg >= 0 ? 'E' : 'W');
+        const coords = `${Math.abs(topo.latDeg).toFixed(2)}°${ns} · ${Math.abs(topo.lonDeg).toFixed(2)}°${ew}`;
+        locReadoutEl.textContent = frameState.observerName ? `${frameState.observerName} (${coords})` : coords;
+      }
     }
 
     if (driftBadgeEl && !frameState.trackingLocked) {
@@ -653,9 +710,9 @@ export function createTelescopeHUD({
       );
     }
 
-    // Dynamic below-horizon banner with 1-click jump to visible site or next rise / pass!
+    // Dynamic below-horizon banner (never blocks Space Telescope in orbit!)
     if (horizonBannerEl) {
-      const showBelow = frameState.mode === 'active' && !topo.isAboveHorizon;
+      const showBelow = !isSpace && frameState.mode === 'active' && !topo.isAboveHorizon;
       horizonBannerEl.classList.toggle('visible', showBelow);
       if (showBelow && horizonAltTextEl && spec) {
         const tLabel = (lang === 'tr' ? spec.nameTr : spec.nameEn).toUpperCase();
@@ -666,9 +723,9 @@ export function createTelescopeHUD({
       }
     }
 
-    // Scale inner reticle ring dynamically for Moon; crisp reference ring for tiny planets/ISS
+    // Scale inner reticle ring accurately across both Ground (20x-400x) and Space (20x-4000x) FOVs!
     if (reticleInnerRing && reticleOuterRing) {
-      const targetFrac = Math.min(0.95, topo.angularDiameterDeg / Math.max(0.05, frameState.tfovDeg));
+      const targetFrac = Math.min(0.95, topo.angularDiameterDeg / Math.max(0.003, frameState.tfovDeg));
       const rInner = Math.max(7.5, Math.min(44, targetFrac * 50));
       reticleInnerRing.setAttribute('r', rInner.toFixed(2));
       reticleOuterRing.setAttribute('r', '48.8');
@@ -683,6 +740,13 @@ export function createTelescopeHUD({
   }
 
   // --- EVENT WIRING ---
+  platformGroundBtn?.addEventListener('click', () => telescopeController.setPlatformMode('ground'));
+  platformSpaceBtn?.addEventListener('click', () => telescopeController.setPlatformMode('space'));
+  platformQuickBtn?.addEventListener('click', () => {
+    const s = telescopeController.getStateSnapshot();
+    telescopeController.setPlatformMode(s.platformMode === 'space' ? 'ground' : 'space');
+  });
+
   exitBtn?.addEventListener('click', () => telescopeController.exit());
   hudToggleBtn?.addEventListener('click', () => {
     const s = telescopeController.getStateSnapshot();

@@ -16,10 +16,18 @@ export const EYEPIECE_PRESETS = [
   { id: 'ultra', mag: 400, labelTr: '400× Detay', labelEn: '400× Ultra' },
 ];
 
+export const SPACE_OPTICS_PRESETS = [
+  { id: 'wide', mag: 100, labelTr: '100× Geniş', labelEn: '100× Wide' },
+  { id: 'mid', mag: 600, labelTr: '600× Orta', labelEn: '600× Mid' },
+  { id: 'planet', mag: 1600, labelTr: '1600× Gezegen', labelEn: '1600× Planet' },
+  { id: 'ultra', mag: 4000, labelTr: '4000× Derin', labelEn: '4000× Deep' },
+];
+
 const AFOV_DEG = 52.0;        // Authentic Plössl / Nagler-class eyepiece apparent field of view
 const FIELD_STOP_FRAC = 0.915;// Circular eyepiece diameter as fraction of min viewport dimension
 const MIN_MAG = 20;
-const MAX_MAG = 400;
+const GROUND_MAX_MAG = 400;
+const SPACE_MAX_MAG = 4000;
 const RAD2DEG = 180 / Math.PI;
 const DEG2RAD = Math.PI / 180;
 
@@ -60,6 +68,9 @@ export function createTelescopeController({
     fov: 44,
     up: new THREE.Vector3(0, 1, 0),
   };
+
+  // Active Observation Platform ('ground' = Ground-Based Amateur Telescope, 'space' = Orbital Space Telescope)
+  let platformMode = 'ground';
 
   // Active Celestial Target ('moon' | 'mercury' | 'venus' | 'mars' | 'jupiter' | 'saturn' | 'uranus' | 'neptune' | 'iss')
   let targetId = 'moon';
@@ -137,19 +148,35 @@ export function createTelescopeController({
     return mode === 'active';
   }
 
+  function getMaxMag() {
+    return platformMode === 'space' ? SPACE_MAX_MAG : GROUND_MAX_MAG;
+  }
+
   function getTrueFovDeg(mag = magnification) {
-    return AFOV_DEG / THREE.MathUtils.clamp(mag, MIN_MAG, MAX_MAG);
+    return AFOV_DEG / THREE.MathUtils.clamp(mag, MIN_MAG, getMaxMag());
   }
 
   function computeCameraVerticalFovDeg(mag = magnification) {
     const tfovDeg = getTrueFovDeg(mag);
     const aspect = Math.max(0.2, window.innerWidth / Math.max(1, window.innerHeight));
+    const stopFrac = platformMode === 'space' ? 0.98 : FIELD_STOP_FRAC;
     if (aspect >= 1.0) {
-      return tfovDeg / FIELD_STOP_FRAC;
+      return tfovDeg / stopFrac;
     }
     const halfRad = THREE.MathUtils.degToRad(tfovDeg * 0.5);
-    const tanV = Math.tan(halfRad) / (FIELD_STOP_FRAC * aspect);
+    const tanV = Math.tan(halfRad) / (stopFrac * aspect);
     return 2 * Math.atan(tanV) * RAD2DEG;
+  }
+
+  function computeRecommendedMag(spec, topo) {
+    if (platformMode !== 'space') return spec.defaultMag;
+    if (topo && Number.isFinite(topo.angularDiameterDeg) && topo.angularDiameterDeg > 0) {
+      // Auto-frame target cleanly to ~48% of Space Telescope FOV regardless of orbital distance!
+      const desiredTfovDeg = (topo.angularDiameterDeg * (spec.roiSpanMult || 1.5)) / 0.50;
+      const autoMag = Math.round(AFOV_DEG / Math.max(0.005, desiredTfovDeg));
+      return THREE.MathUtils.clamp(autoMag, 60, SPACE_MAX_MAG);
+    }
+    return spec.spaceDefaultMag || spec.defaultMag;
   }
 
   function emitState() {
@@ -165,6 +192,8 @@ export function createTelescopeController({
       mode,
       active: mode === 'entering' || mode === 'active',
       blend,
+      platformMode,
+      maxMag: getMaxMag(),
       targetId,
       targetSpec: getTargetSpec(targetId),
       siteId,
@@ -344,6 +373,7 @@ export function createTelescopeController({
     transitionStartMs = performance.now();
     transitionDurationMs = targetId === 'moon' ? 1100 : 650;
     document.body.classList.add('telescope-mode-active');
+    document.body.classList.toggle('telescope-space-platform', platformMode === 'space');
     emitState();
   }
 
@@ -366,20 +396,53 @@ export function createTelescopeController({
     else enter();
   }
 
+  function setPlatformMode(nextPlatform) {
+    const normalized = nextPlatform === 'space' ? 'space' : 'ground';
+    if (normalized === platformMode) return;
+    platformMode = normalized;
+    document.body.classList.toggle('telescope-space-platform', platformMode === 'space');
+
+    const spec = getTargetSpec(targetId);
+    const date = getSimulationDate ? getSimulationDate() : new Date();
+    const eph = latestEphemeris || computeRealTimeEphemeris(date, moonRadius);
+    let topo = latestTelemetry || computeTargetObservation(
+      targetId,
+      date,
+      observerLat,
+      observerLon,
+      observerElevM,
+      eph,
+      issTracker,
+      moonRadius
+    );
+
+    // In Space Telescope Mode, if inspecting ISS while observer is on far side of Earth,
+    // lock onto ISS's live orbital track (~425 km range) instead of peering 12,000 km through Earth!
+    if (platformMode === 'space' && targetId === 'iss' && (!topo || topo.altitudeDeg < 20)) {
+      const picked = findBestVisibleLocationForTarget('iss', date, issTracker);
+      if (picked) {
+        observerLat = picked.lat;
+        observerLon = picked.lon;
+        observerElevM = picked.elevM || 0;
+        observerName = picked.name;
+        topo = computeTargetObservation('iss', date, observerLat, observerLon, observerElevM, eph, issTracker, moonRadius);
+      }
+    }
+    latestTelemetry = topo;
+
+    // Smoothly transition magnification to platform-appropriate optimal framing
+    targetMagnification = computeRecommendedMag(spec, topo);
+    if (platformMode === 'ground') {
+      magnification = Math.min(magnification, GROUND_MAX_MAG);
+    }
+    emitState();
+  }
+
   function selectTarget(nextTargetId) {
     const spec = getTargetSpec(nextTargetId);
     if (!spec) return;
     const prevId = targetId;
     targetId = spec.id;
-
-    // Smart target-appropriate default magnification (Moon 50×, Jupiter 200×, Saturn 220×, ISS 110×, etc.)
-    targetMagnification = spec.defaultMag;
-    if (prevId !== targetId) {
-      // Subtle motorized Go-To slew approach animation!
-      const tfovRad = THREE.MathUtils.degToRad(getTrueFovDeg(spec.defaultMag));
-      slewOffsetRightRad = tfovRad * 0.65;
-      slewOffsetUpRad = -tfovRad * 0.35;
-    }
 
     panRightRad = 0;
     panUpRad = 0;
@@ -392,7 +455,7 @@ export function createTelescopeController({
     const date = getSimulationDate ? getSimulationDate() : new Date();
     const eph = computeRealTimeEphemeris(date, moonRadius);
     latestEphemeris = eph;
-    latestTelemetry = computeTargetObservation(
+    let topo = computeTargetObservation(
       targetId,
       date,
       observerLat,
@@ -402,14 +465,38 @@ export function createTelescopeController({
       issTracker,
       moonRadius
     );
+
+    // In Space Telescope Mode, auto-lock onto ISS's live orbital track when far away on Earth's opposite side!
+    if (platformMode === 'space' && targetId === 'iss' && (!topo || topo.altitudeDeg < 20)) {
+      const picked = findBestVisibleLocationForTarget('iss', date, issTracker);
+      if (picked) {
+        observerLat = picked.lat;
+        observerLon = picked.lon;
+        observerElevM = picked.elevM || 0;
+        observerName = picked.name;
+        topo = computeTargetObservation('iss', date, observerLat, observerLon, observerElevM, eph, issTracker, moonRadius);
+      }
+    }
+    latestTelemetry = topo;
+
     if (latestTelemetry && Number.isFinite(latestTelemetry.driftArcsecPerSec)) {
       lastDriftRateArcsecPerSec = latestTelemetry.driftArcsecPerSec;
     }
+
+    // Smart target & platform-appropriate default magnification!
+    const nextMag = computeRecommendedMag(spec, latestTelemetry);
+    targetMagnification = nextMag;
+    if (prevId !== targetId) {
+      const tfovRad = THREE.MathUtils.degToRad(getTrueFovDeg(nextMag));
+      slewOffsetRightRad = tfovRad * 0.18;
+      slewOffsetUpRad = -tfovRad * 0.10;
+    }
+
     emitState();
   }
 
   function setMagnification(mag, immediate = false) {
-    targetMagnification = THREE.MathUtils.clamp(Number(mag) || 50, MIN_MAG, MAX_MAG);
+    targetMagnification = THREE.MathUtils.clamp(Number(mag) || 50, MIN_MAG, getMaxMag());
     if (immediate) magnification = targetMagnification;
     emitState();
   }
@@ -772,7 +859,7 @@ export function createTelescopeController({
     panRightRad = THREE.MathUtils.lerp(panRightRad, targetPanRightRad, panLerp);
     panUpRad = THREE.MathUtils.lerp(panUpRad, targetPanUpRad, panLerp);
 
-    const slewDecay = Math.exp(-dt * 6.5);
+    const slewDecay = Math.exp(-dt * 9.5);
     slewOffsetRightRad *= slewDecay;
     slewOffsetUpRad *= slewDecay;
     if (Math.abs(slewOffsetRightRad) < 1e-6) slewOffsetRightRad = 0;
@@ -878,6 +965,8 @@ export function createTelescopeController({
     return {
       mode,
       blend,
+      platformMode,
+      maxMag: getMaxMag(),
       targetId,
       targetSpec: getTargetSpec(targetId),
       magnification,
@@ -909,7 +998,12 @@ export function createTelescopeController({
     controls.enabled = true;
     controls.enableRotate = true;
     controls.update();
-    document.body.classList.remove('telescope-mode-active', 'telescope-hud-hidden', 'telescope-dragging');
+    document.body.classList.remove(
+      'telescope-mode-active',
+      'telescope-hud-hidden',
+      'telescope-dragging',
+      'telescope-space-platform'
+    );
     hudVisible = true;
     emitState();
     return null;
@@ -921,6 +1015,7 @@ export function createTelescopeController({
     toggle,
     isEngaged,
     isFullyActive,
+    setPlatformMode,
     selectTarget,
     setMagnification,
     setTrackingLocked,

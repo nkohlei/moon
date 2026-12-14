@@ -1289,6 +1289,8 @@ function animate() {
         sunAltitudeDeg: scopeFrame.telemetry.sunAltitudeDeg,
         isAboveHorizon: scopeFrame.telemetry.isAboveHorizon,
         bloomStrength: scopeFrame.telemetry.bloomStrength ?? 0.05,
+        spaceMode: scopeFrame.platformMode === 'space',
+        targetId: scopeFrame.targetId,
         cameraProfile: telescopeCamera ? telescopeCamera.getShaderProfile() : null,
       });
       telescopePost.render(activeScene, activeCam);

@@ -467,8 +467,9 @@
                 </div>
             </section>
 
-            <!-- Top-Right Action Strip (Camera, Time, Mobile Controls, HUD Hide, Exit) -->
+            <!-- Top-Right Action Strip (Platform Switch, Camera, Time, Mobile Controls, HUD Hide, Exit) -->
             <div class="scope-top-actions">
+                <button id="scope-platform-quick" class="scope-pill-btn scope-platform-quick mono" title="Yer / Uzay Teleskobu Geçişi">Yer · 400×</button>
                 <button id="scope-cam-toggle" class="scope-pill-btn" data-i18n="scopeCamBtn">Kamera</button>
                 <button id="scope-time-btn" class="scope-pill-btn" data-i18n="timeBtn">Zaman</button>
                 <button id="scope-controls-toggle" class="scope-pill-btn scope-mobile-only" data-i18n="scopeControlsBtn">Ayarlar</button>
@@ -534,6 +535,15 @@
                 <div class="sheet-handle mobile-only-handle" id="scope-sheet-handle"></div>
                 <div class="scope-ctrl-block">
                     <div class="scope-ctrl-head">
+                        <span class="scope-k" data-i18n="scopePlatformLbl">TELESKOP PLATFORMU</span>
+                    </div>
+                    <div class="scope-platform-switch" role="group" aria-label="Telescope Platform">
+                        <button id="scope-platform-ground" type="button" class="scope-platform-btn active" data-platform="ground" data-i18n="scopePlatformGround">Yer Teleskobu</button>
+                        <button id="scope-platform-space" type="button" class="scope-platform-btn" data-platform="space" data-i18n="scopePlatformSpace">Uzay Teleskobu</button>
+                    </div>
+                </div>
+                <div class="scope-ctrl-block">
+                    <div class="scope-ctrl-head">
                         <span class="scope-k" data-i18n="scopeTargetLbl">GÖZLEM HEDEFİ (GO-TO)</span>
                     </div>
                     <div id="scope-target-grid" class="scope-target-grid" role="group" aria-label="Celestial Target Selector"></div>
@@ -577,7 +587,7 @@
                         <button class="scope-eyepiece-btn mono" data-mag="400" data-i18n="scopePreset400">400× Detay</button>
                     </div>
                     <input id="scope-mag-slider" class="pp-slider" type="range" min="20" max="400" step="1" value="50">
-                    <div class="pp-scale mono"><span>20×</span><span>100×</span><span>250×</span><span>400×</span></div>
+                    <div id="scope-mag-scale" class="pp-scale mono"><span>20×</span><span>100×</span><span>250×</span><span>400×</span></div>
                 </div>
 
                 <div class="scope-ctrl-block scope-toggles-block">
@@ -709,6 +719,10 @@
                     </div>
 
                     <div class="scope-ctrl-block scope-toggles-block">
+                        <div class="scope-toggle-row">
+                            <span class="pp-lbl" data-i18n="scopeCamRoiLbl">Auto-Frame / Gezegen ROI</span>
+                            <button id="scope-roi-toggle" class="tc-btn tc-live active">AÇIK</button>
+                        </div>
                         <div class="scope-toggle-row">
                             <span class="pp-lbl" data-i18n="scopeCamAdcLbl">ADC Dispersiyon Düzeltici</span>
                             <button id="scope-adc-toggle" class="tc-btn tc-live">KAPALI</button>

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { formatRaHms, formatDecDms } from './ephemerisService.js';
 
 /**
  * Professional Ground-Based Telescope Astrophotography & Scientific Camera Suite.
@@ -164,6 +165,7 @@ export function createTelescopeCameraController({
   let waveletPct = 0;    // 0 .. 100%
   let mineralPct = 0;    // 0 .. 100%
   let stackFrames = 1;   // 1, 16, 64, 256
+  let roiCropEnabled = true;
   let adcEnabled = false;
   let stampEnabled = true;
 
@@ -189,6 +191,7 @@ export function createTelescopeCameraController({
   const mineralSliderEl = document.getElementById('scope-mineral-slider');
   const mineralValEl = document.getElementById('scope-mineral-val');
   const stackBtns = Array.from(document.querySelectorAll('.scope-stack-btn'));
+  const roiBtn = document.getElementById('scope-roi-toggle');
   const adcBtn = document.getElementById('scope-adc-toggle');
   const stampBtn = document.getElementById('scope-stamp-toggle');
   const presetBtns = Array.from(document.querySelectorAll('.scope-cam-preset-btn'));
@@ -264,9 +267,12 @@ export function createTelescopeCameraController({
       const showSensorPill = engaged && (open || cam.sensorMode === 1 || filterId !== 0 || stackFrames > 1);
       sensorHudBadgeEl.classList.toggle('visible', showSensorPill);
       if (showSensorPill) {
+        const st = telescopeController ? telescopeController.getStateSnapshot() : null;
+        const platTag = st && st.platformMode === 'space' ? 'SPACE · ' : '';
         const stackTag = stackFrames > 1 ? ` · STACK ${stackFrames}×` : '';
+        const roiTag = roiCropEnabled ? ' · ROI' : '';
         const adcTag = adcEnabled ? ' · ADC' : '';
-        sensorHudBadgeEl.textContent = `${cam.badge} · ${filt.code}${stackTag}${adcTag}`;
+        sensorHudBadgeEl.textContent = `${platTag}${cam.badge} · ${filt.code}${stackTag}${roiTag}${adcTag}`;
       }
     }
 
@@ -308,6 +314,13 @@ export function createTelescopeCameraController({
       btn.classList.toggle('active', Number(btn.dataset.stack) === stackFrames);
     });
 
+    if (roiBtn) {
+      roiBtn.classList.toggle('active', roiCropEnabled);
+      roiBtn.textContent = roiCropEnabled
+        ? (lang === 'tr' ? 'AÇIK' : 'ON')
+        : (lang === 'tr' ? 'KAPALI' : 'OFF');
+    }
+
     if (adcBtn) {
       adcBtn.classList.toggle('active', adcEnabled);
       adcBtn.textContent = adcEnabled
@@ -323,9 +336,11 @@ export function createTelescopeCameraController({
     }
 
     if (shootBtn) {
+      const expW = roiCropEnabled && cam.sensorMode === 0 ? 3840 : cam.outW;
+      const expH = roiCropEnabled && cam.sensorMode === 0 ? 2160 : cam.outH;
       shootBtn.textContent = capturing
         ? (lang === 'tr' ? '4K Çekiliyor...' : 'Capturing 4K...')
-        : (lang === 'tr' ? `4K UHD Çek (${cam.outW}×${cam.outH})` : `Capture 4K (${cam.outW}×${cam.outH})`);
+        : (lang === 'tr' ? `4K UHD Çek (${expW}×${expH})` : `Capture 4K (${expW}×${expH})`);
       shootBtn.disabled = capturing;
     }
   }
@@ -473,7 +488,7 @@ export function createTelescopeCameraController({
   /**
    * Stamps a clean minimal Observatory / FITS-style scientific data strip on the bottom of the 4K PNG.
    */
-  function drawScientificPlateStamp(canvas, state) {
+  function drawScientificPlateStamp(canvas, state, roiUsed = false) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const w = canvas.width;
@@ -483,7 +498,7 @@ export function createTelescopeCameraController({
 
     ctx.save();
     // Sleek dark translucent observatory footer plate
-    ctx.fillStyle = 'rgba(4, 5, 8, 0.86)';
+    ctx.fillStyle = 'rgba(4, 5, 8, 0.88)';
     ctx.fillRect(0, h - barH, w, barH);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.fillRect(0, h - barH, w, Math.max(1, Math.round(h * 0.0008)));
@@ -493,7 +508,10 @@ export function createTelescopeCameraController({
     const expStr = EXP_STOPS[expIdx].label;
     const gainStr = `${GAIN_STOPS[gainIdx].db}dB / ISO ${GAIN_STOPS[gainIdx].iso}`;
     const stackStr = stackFrames > 1 ? `STACK ${stackFrames}×` : 'SINGLE FRAME';
-    const adcStr = adcEnabled ? ' · ADC ON' : '';
+    const isSpace = Boolean(state && state.platformMode === 'space');
+    const platformTag = isSpace ? 'SPACE TELESCOPE' : 'GROUND TELESCOPE';
+    const adcStr = !isSpace && adcEnabled ? ' · ADC ON' : '';
+    const roiStr = roiUsed ? ' · ROI AUTO-FRAME' : '';
     const lang = getLang();
 
     const topo = state && state.telemetry ? state.telemetry : null;
@@ -516,18 +534,22 @@ export function createTelescopeCameraController({
     const coords = topo
       ? `${Math.abs(topo.latDeg).toFixed(2)}°${topo.latDeg >= 0 ? 'N' : 'S'} ${Math.abs(topo.lonDeg).toFixed(2)}°${topo.lonDeg >= 0 ? 'E' : 'W'}`
       : '';
+    const raDecStr = topo ? `${formatRaHms(topo.raHours)} ${formatDecDms(topo.decDeg)}` : '';
     const utcStr = eph && eph.date ? eph.date.toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : new Date().toISOString().slice(0, 19) + ' UTC';
-    const magStr = state ? `${Math.round(state.magnification)}× · TFOV ${state.tfovDeg.toFixed(2)}°` : '';
+    const tfovLabel = state
+      ? (state.tfovDeg < 0.05 ? `${(state.tfovDeg * 3600).toFixed(0)}″` : `${state.tfovDeg.toFixed(2)}°`)
+      : '';
+    const magStr = state ? `${Math.round(state.magnification)}× · TFOV ${tfovLabel}` : '';
 
-    const fontMain = Math.round(barH * 0.29);
-    const fontSub = Math.round(barH * 0.23);
+    const fontMain = Math.round(barH * 0.28);
+    const fontSub = Math.round(barH * 0.22);
 
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
     ctx.font = `600 ${fontMain}px "IBM Plex Mono", monospace`;
     ctx.textAlign = 'left';
     ctx.fillText(
-      `SELENO OBSERVATORY · ${targetName} · ${cam.badge} · ${filt.code}`,
+      `SELENO OBSERVATORY · ${platformTag} · ${targetName} · ${cam.badge}`,
       padX,
       h - barH * 0.64
     );
@@ -535,7 +557,7 @@ export function createTelescopeCameraController({
     ctx.fillStyle = 'rgba(205, 212, 224, 0.78)';
     ctx.font = `400 ${fontSub}px "IBM Plex Mono", monospace`;
     ctx.fillText(
-      `EXP ${expStr} · GAIN ${gainStr} · γ ${gamma.toFixed(2)} · WVL ${Math.round(waveletPct)}% · ${stackStr}${adcStr}`,
+      `EXP ${expStr} · GAIN ${gainStr} · γ ${gamma.toFixed(2)} · WVL ${Math.round(waveletPct)}% · ${filt.code} · ${stackStr}${adcStr}${roiStr}`,
       padX,
       h - barH * 0.28
     );
@@ -543,8 +565,11 @@ export function createTelescopeCameraController({
     ctx.textAlign = 'right';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.90)';
     ctx.font = `500 ${fontMain}px "IBM Plex Mono", monospace`;
+    const rightTopText = isSpace
+      ? `ORBITAL DIFFRACTION-LIMITED · ${raDecStr}`
+      : `${obsName} (${coords}) · ${altAz}`;
     ctx.fillText(
-      `${obsName} (${coords}) · ${altAz}`,
+      rightTopText,
       w - padX,
       h - barH * 0.64
     );
@@ -564,6 +589,8 @@ export function createTelescopeCameraController({
 
   /**
    * Captures a true Native 4K UHD (3840px) scientific PNG directly from the active Telescope Camera!
+   * When Auto-Frame / Planetary Crop (ROI) is enabled, automatically computes the exact native telephoto FOV
+   * so planets, Saturn's rings, or the ISS fill ~56% of the 4K plate with zero upscaling blur!
    */
   async function capture4K() {
     if (capturing || !telescopeController || !telescopeController.isEngaged()) return;
@@ -575,10 +602,27 @@ export function createTelescopeCameraController({
     const filt = getActiveFilter();
     const state = telescopeController.getStateSnapshot();
 
+    // Compute optional native 4K Auto-Frame / Planetary Crop (ROI) FOV
+    let roiFovDeg = null;
+    if (roiCropEnabled && state && state.telemetry && state.targetSpec) {
+      const spanMult = state.targetSpec.roiSpanMult || 1.55;
+      const targetSpanDeg = Math.max(0.001, state.telemetry.angularDiameterDeg * spanMult);
+      const idealRoiFov = targetSpanDeg / 0.56;
+      // If user is already zoomed in closer than idealRoiFov (e.g. crater close-up or 3500x detail), keep their closer zoom!
+      if (state.targetId === 'moon' && state.tfovDeg < idealRoiFov) {
+        roiFovDeg = null;
+      } else {
+        roiFovDeg = Math.min(idealRoiFov, Math.max(idealRoiFov * 0.45, state.tfovDeg));
+      }
+    }
+
+    const outW = roiFovDeg && cam.sensorMode === 0 ? 3840 : cam.outW;
+    const outH = roiFovDeg && cam.sensorMode === 0 ? 2160 : cam.outH;
+
     showToast(
       lang === 'tr'
-        ? `4K UHD (${cam.outW}×${cam.outH}) hazırlanıyor · LROC karoları & gölgeler...`
-        : `Preparing 4K UHD (${cam.outW}×${cam.outH}) · LROC tiles & shadows...`
+        ? `4K UHD (${outW}×${outH}) hazırlanıyor${roiFovDeg ? ' · Auto-Frame ROI' : ''}...`
+        : `Preparing 4K UHD (${outW}×${outH})${roiFovDeg ? ' · Auto-Frame ROI' : ''}...`
     );
 
     let cleanupTiles = null;
@@ -596,20 +640,21 @@ export function createTelescopeCameraController({
         }
       }
 
-      // 2. Render native 4K UHD offscreen sensor frame through our full telescope+camera+filter GLSL pipeline
+      // 2. Render native 4K UHD offscreen sensor frame through full telescope+optics+diffraction GLSL pipeline
       const freezeSeeing = stackFrames >= 16;
-      const outCanvas = telescopePost.renderCapture4K(pair.scene, pair.camera, cam.outW, cam.outH, freezeSeeing);
+      const outCanvas = telescopePost.renderCapture4K(pair.scene, pair.camera, outW, outH, freezeSeeing, roiFovDeg);
 
       // 3. Optional Observatory Scientific Telemetry Strip at bottom edge
       if (stampEnabled) {
-        drawScientificPlateStamp(outCanvas, state);
+        drawScientificPlateStamp(outCanvas, state, Boolean(roiFovDeg));
       }
 
       // 4. Trigger crisp shutter flash & download lossless 4K PNG
       triggerFlash();
       const stampUtc = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       const tSlug = (state && state.targetId) || 'moon';
-      const filename = `SELENO_Telescope_${tSlug}_${cam.id}_${filt.code}_4K_${stampUtc}.png`;
+      const pSlug = state && state.platformMode === 'space' ? 'Space' : 'Ground';
+      const filename = `SELENO_${pSlug}Telescope_${tSlug}_${cam.id}_${filt.code}_4K_${stampUtc}.png`;
 
       await new Promise((resolve) => {
         outCanvas.toBlob(
@@ -632,8 +677,8 @@ export function createTelescopeCameraController({
 
       showToast(
         lang === 'tr'
-          ? `4K UHD Plaka İndirildi · ${cam.outW}×${cam.outH} (${filt.code})`
-          : `4K UHD Plate Saved · ${cam.outW}×${cam.outH} (${filt.code})`
+          ? `4K UHD Plaka İndirildi · ${outW}×${outH} (${filt.code})`
+          : `4K UHD Plate Saved · ${outW}×${outH} (${filt.code})`
       );
     } catch (err) {
       console.error('Telescope 4K Capture Error:', err);
@@ -759,6 +804,11 @@ export function createTelescopeCameraController({
         syncUI();
       }
     });
+  });
+
+  roiBtn?.addEventListener('click', () => {
+    roiCropEnabled = !roiCropEnabled;
+    syncUI();
   });
 
   adcBtn?.addEventListener('click', () => {

@@ -35,6 +35,8 @@ const RAD2DEG = 180 / Math.PI;
  * @property {number} poleDecDeg
  * @property {number} rotPeriodHours
  * @property {number} defaultMag
+ * @property {number} spaceDefaultMag
+ * @property {number} roiSpanMult
  * @property {number} bloomStrength
  */
 
@@ -53,6 +55,8 @@ export const TELESCOPE_TARGETS = [
     poleDecDeg: 66.54,
     rotPeriodHours: 655.72,
     defaultMag: 50,
+    spaceDefaultMag: 65,
+    roiSpanMult: 1.18,
     bloomStrength: 0.05,
   },
   {
@@ -68,6 +72,8 @@ export const TELESCOPE_TARGETS = [
     poleDecDeg: 61.45,
     rotPeriodHours: 1407.6,
     defaultMag: 280,
+    spaceDefaultMag: 3400,
+    roiSpanMult: 1.65,
     bloomStrength: 0.16,
   },
   {
@@ -83,6 +89,8 @@ export const TELESCOPE_TARGETS = [
     poleDecDeg: 67.16,
     rotPeriodHours: -5832.5,
     defaultMag: 180,
+    spaceDefaultMag: 1400,
+    roiSpanMult: 1.55,
     bloomStrength: 0.52,
   },
   {
@@ -98,6 +106,8 @@ export const TELESCOPE_TARGETS = [
     poleDecDeg: 52.89,
     rotPeriodHours: 24.6229,
     defaultMag: 260,
+    spaceDefaultMag: 2800,
+    roiSpanMult: 1.65,
     bloomStrength: 0.18,
   },
   {
@@ -113,6 +123,8 @@ export const TELESCOPE_TARGETS = [
     poleDecDeg: 64.50,
     rotPeriodHours: 9.925,
     defaultMag: 200,
+    spaceDefaultMag: 1350,
+    roiSpanMult: 1.95,
     bloomStrength: 0.34,
   },
   {
@@ -128,6 +140,8 @@ export const TELESCOPE_TARGETS = [
     poleDecDeg: 83.54,
     rotPeriodHours: 10.656,
     defaultMag: 220,
+    spaceDefaultMag: 2100,
+    roiSpanMult: 2.75,
     bloomStrength: 0.28,
   },
   {
@@ -143,6 +157,8 @@ export const TELESCOPE_TARGETS = [
     poleDecDeg: -15.18,
     rotPeriodHours: -17.24,
     defaultMag: 340,
+    spaceDefaultMag: 3800,
+    roiSpanMult: 2.1,
     bloomStrength: 0.14,
   },
   {
@@ -158,6 +174,8 @@ export const TELESCOPE_TARGETS = [
     poleDecDeg: 42.95,
     rotPeriodHours: 16.11,
     defaultMag: 360,
+    spaceDefaultMag: 4000,
+    roiSpanMult: 1.9,
     bloomStrength: 0.14,
   },
   {
@@ -173,6 +191,8 @@ export const TELESCOPE_TARGETS = [
     poleDecDeg: 90,
     rotPeriodHours: 1.55,
     defaultMag: 110,
+    spaceDefaultMag: 1550,
+    roiSpanMult: 1.48,
     bloomStrength: 0.42,
   },
 ];
