@@ -2677,18 +2677,151 @@ body.telescope-dragging #lunar-canvas {
   margin-bottom: 8px;
 }
 
+.scope-target-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.scope-target-name {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scope-target-type {
+  font-size: 0.50rem;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.52);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.scope-phase-foot {
+  display: none;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.58rem;
+  letter-spacing: 0.05em;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.scope-phase-foot.visible {
+  display: block;
+}
+
+.scope-iss-strip {
+  display: none;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.10);
+  flex-direction: column;
+  gap: 4px;
+}
+
+.scope-iss-strip.visible {
+  display: flex;
+}
+
+.scope-iss-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scope-iss-row .scope-v {
+  font-size: 0.68rem;
+}
+
+.scope-target-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.scope-target-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+  color: rgba(255, 255, 255, 0.78);
+  font-family: 'Inter', sans-serif;
+  font-size: 0.62rem;
+  padding: 5px 6px;
+  cursor: pointer;
+  min-width: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.scope-target-btn:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #ffffff;
+}
+
+.scope-target-btn.active {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: #ffffff;
+  color: #050507;
+  font-weight: 600;
+}
+
+.scope-target-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.scope-target-dot.up {
+  background: #6ee29f;
+  box-shadow: 0 0 6px rgba(110, 226, 159, 0.65);
+}
+
+.scope-target-dot.down {
+  background: #d98e5b;
+  opacity: 0.72;
+}
+
+.scope-target-btn.active .scope-target-dot.up {
+  background: #178a47;
+  box-shadow: none;
+}
+
+.scope-target-btn.active .scope-target-dot.down {
+  background: #b85c21;
+  opacity: 1;
+}
+
+.scope-target-lbl {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .scope-tele-tl {
   top: 16px;
   left: 16px;
-  width: 248px;
-  padding: 12px 14px;
+  width: 262px;
+  padding: 11px 14px;
 }
 
 .scope-tele-bl {
   bottom: 16px;
   left: 16px;
-  width: 248px;
-  padding: 12px 14px;
+  width: 262px;
+  padding: 11px 14px;
 }
 
 .scope-kv-grid {
@@ -2785,11 +2918,16 @@ body.telescope-dragging #lunar-canvas {
 .scope-controls {
   top: 60px;
   right: 16px;
-  width: 266px;
+  width: 274px;
+  max-height: calc(100vh - 76px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 10px;
 }
 
 .scope-ctrl-block {
@@ -3443,8 +3581,42 @@ body.telescope-mode-active .time-console {
     padding: 6px 9px;
   }
 
-  .scope-tele-tl .scope-eyebrow {
-    display: none;
+  .scope-tele-tl .scope-eyebrow,
+  .scope-tele-tl .scope-phase-foot {
+    display: none !important;
+  }
+
+  .scope-tele-tl .scope-target-header {
+    margin-bottom: 4px;
+    padding-bottom: 3px;
+  }
+
+  .scope-tele-tl .scope-target-name {
+    font-size: 0.74rem;
+  }
+
+  .scope-iss-strip {
+    margin-top: 5px;
+    padding-top: 4px;
+    flex-direction: row;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .scope-iss-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+
+  .scope-iss-row .scope-v {
+    font-size: 0.58rem;
+  }
+
+  .scope-target-btn {
+    min-height: 34px;
+    font-size: 0.68rem;
+    padding: 6px 7px;
   }
 
   .scope-tele-tl .scope-kv-grid {
@@ -3597,7 +3769,7 @@ body.telescope-mode-active .time-console {
   }
 
   .scope-drift-badge {
-    top: calc(100px + env(safe-area-inset-top, 0px));
+    top: calc(118px + env(safe-area-inset-top, 0px));
     font-size: 0.52rem;
     line-height: 1.3;
     padding: 4px 10px;

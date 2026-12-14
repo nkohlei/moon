@@ -141,6 +141,7 @@ const STACK_OPTIONS = [1, 16, 64, 256];
 export function createTelescopeCameraController({
   scene,
   camera,
+  getActiveRenderPair,
   renderer,
   telescopePost,
   telescopeController,
@@ -497,9 +498,19 @@ export function createTelescopeCameraController({
 
     const topo = state && state.telemetry ? state.telemetry : null;
     const eph = state && state.ephemeris ? state.ephemeris : null;
-    const phaseName = eph && getPhaseName ? getPhaseName(eph.phaseKey) : '';
-    const illumPct = eph ? `${(eph.illumination * 100).toFixed(1)}%` : '—';
-    const distKm = topo ? `${Math.round(topo.topocentricDistKm).toLocaleString()} km` : '—';
+    const spec = state && state.targetSpec ? state.targetSpec : null;
+    const targetName = spec ? (lang === 'tr' ? spec.nameTr : spec.nameEn).toUpperCase() : 'MOON';
+    const isMoon = !state || state.targetId === 'moon';
+    const isIss = Boolean(state && state.targetId === 'iss');
+
+    const phaseName = isMoon && eph && getPhaseName ? getPhaseName(eph.phaseKey) : '';
+    const illumPct = topo && Number.isFinite(topo.illumination) ? `${(topo.illumination * 100).toFixed(1)}%` : '—';
+    const distText = topo
+      ? (isMoon || isIss
+          ? `${Math.round(topo.distKm).toLocaleString()} km`
+          : `${topo.distAU.toFixed(3)} AU (${(topo.distKm / 1e6).toFixed(1)}M km)`)
+      : '—';
+    const magApp = topo && Number.isFinite(topo.magnitude) ? `${topo.magnitude >= 0 ? '+' : ''}${topo.magnitude.toFixed(1)}m` : '';
     const altAz = topo ? `ALT ${topo.altitudeDeg >= 0 ? '+' : ''}${topo.altitudeDeg.toFixed(1)}° · AZ ${topo.azimuthDeg.toFixed(1)}°` : '';
     const obsName = (state && state.observerName) || 'Earth Observatory';
     const coords = topo
@@ -516,7 +527,7 @@ export function createTelescopeCameraController({
     ctx.font = `600 ${fontMain}px "IBM Plex Mono", monospace`;
     ctx.textAlign = 'left';
     ctx.fillText(
-      `SELENO OBSERVATORY · ${cam.badge} · ${filt.code}`,
+      `SELENO OBSERVATORY · ${targetName} · ${cam.badge} · ${filt.code}`,
       padX,
       h - barH * 0.64
     );
@@ -540,9 +551,11 @@ export function createTelescopeCameraController({
 
     ctx.fillStyle = 'rgba(205, 212, 224, 0.78)';
     ctx.font = `400 ${fontSub}px "IBM Plex Mono", monospace`;
-    const phaseText = lang === 'tr' ? `${phaseName} (${illumPct})` : `${phaseName} (${illumPct})`;
+    const extraRight = isIss && topo
+      ? `${topo.speedKmS.toFixed(2)} km/s · ${Math.round(topo.orbitAltKm)} km LEO`
+      : (isMoon ? `${phaseName} (${illumPct})` : `${magApp} · ${illumPct}`);
     ctx.fillText(
-      `${magStr} · ${distKm} · ${phaseText} · ${utcStr}`,
+      `${magStr} · ${distText} · ${extraRight} · ${utcStr}`,
       w - padX,
       h - barH * 0.28
     );
@@ -570,30 +583,33 @@ export function createTelescopeCameraController({
 
     let cleanupTiles = null;
     try {
-      // 1. Enable full 116-step C2 Cubic B-Spline shadow quality for the 4K export
-      if (lunarSurface && lunarSurface.setCaptureQuality) {
-        lunarSurface.setCaptureQuality(true);
+      const pair = getActiveRenderPair ? getActiveRenderPair() : { scene, camera, isMoon: true };
+
+      // 1. For Moon: enable full 116-step C2 shadows & preload high-res zero-shadow LROC tiles
+      if (pair.isMoon) {
+        if (lunarSurface && lunarSurface.setCaptureQuality) {
+          lunarSurface.setCaptureQuality(true);
+        }
+        const mq = getMoonQuadtree ? getMoonQuadtree() : null;
+        if (mq && mq.prepareZeroShadow4KCapture) {
+          cleanupTiles = await mq.prepareZeroShadow4KCapture(pair.camera, () => {}, 6000);
+        }
       }
 
-      // 2. Preload zero-shadow high-res LROC wac_albedo tiles for the exact telescope FOV
-      const mq = getMoonQuadtree ? getMoonQuadtree() : null;
-      if (mq && mq.prepareZeroShadow4KCapture) {
-        cleanupTiles = await mq.prepareZeroShadow4KCapture(camera, () => {}, 6000);
-      }
-
-      // 3. Render native 4K UHD offscreen sensor frame through our full telescope+camera+filter GLSL pipeline
+      // 2. Render native 4K UHD offscreen sensor frame through our full telescope+camera+filter GLSL pipeline
       const freezeSeeing = stackFrames >= 16;
-      const outCanvas = telescopePost.renderCapture4K(scene, camera, cam.outW, cam.outH, freezeSeeing);
+      const outCanvas = telescopePost.renderCapture4K(pair.scene, pair.camera, cam.outW, cam.outH, freezeSeeing);
 
-      // 4. Optional Observatory Scientific Telemetry Strip at bottom edge
+      // 3. Optional Observatory Scientific Telemetry Strip at bottom edge
       if (stampEnabled) {
         drawScientificPlateStamp(outCanvas, state);
       }
 
-      // 5. Trigger crisp shutter flash & download lossless 4K PNG
+      // 4. Trigger crisp shutter flash & download lossless 4K PNG
       triggerFlash();
       const stampUtc = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-      const filename = `SELENO_Telescope_${cam.id}_${filt.code}_4K_${stampUtc}.png`;
+      const tSlug = (state && state.targetId) || 'moon';
+      const filename = `SELENO_Telescope_${tSlug}_${cam.id}_${filt.code}_4K_${stampUtc}.png`;
 
       await new Promise((resolve) => {
         outCanvas.toBlob(

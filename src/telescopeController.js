@@ -1,123 +1,48 @@
 import * as THREE from 'three';
+import { computeRealTimeEphemeris } from './ephemeris.js';
 import {
-  computeRealTimeEphemeris,
-  computeTopocentricObservation,
-  findNextMoonriseDate,
-} from './ephemeris.js';
-import { CURATED_LOCATIONS } from './worldLocations.js';
-
-/**
- * Curated real-world observatories & cities spanning Northern and Southern Hemispheres.
- * @typedef {{ id: string, nameTr: string, nameEn: string, lat: number, lon: number, elevM: number }} ObserverSite
- */
-
-/** @type {ObserverSite[]} */
-export const OBSERVER_SITES = [
-  { id: 'auto', nameTr: 'Otomatik (Ay Görünür Konum)', nameEn: 'Auto (Moon Visible Site)', lat: 41.0082, lon: 28.9784, elevM: 40 },
-  { id: 'istanbul', nameTr: 'İstanbul, Türkiye', nameEn: 'Istanbul, Turkey', lat: 41.0082, lon: 28.9784, elevM: 40 },
-  { id: 'tug', nameTr: 'TUG Bakırlıtepe, Antalya', nameEn: 'TUG Bakirlitepe Obs., Turkey', lat: 36.8242, lon: 30.3356, elevM: 2500 },
-  { id: 'paranal', nameTr: 'Paranal / Atacama, Şili (Güney)', nameEn: 'Paranal / Atacama, Chile (South)', lat: -24.6272, lon: -70.4042, elevM: 2635 },
-  { id: 'maunakea', nameTr: 'Mauna Kea, Hawaii', nameEn: 'Mauna Kea Obs., Hawaii', lat: 19.8207, lon: -155.4681, elevM: 4205 },
-  { id: 'lapalma', nameTr: 'Roque de los Muchachos, La Palma', nameEn: 'La Palma Obs., Canary Is.', lat: 28.7606, lon: -17.8947, elevM: 2396 },
-  { id: 'london', nameTr: 'Greenwich, Londra', nameEn: 'Greenwich, London', lat: 51.4769, lon: -0.0005, elevM: 46 },
-  { id: 'newyork', nameTr: 'New York, ABD', nameEn: 'New York, USA', lat: 40.7128, lon: -74.006, elevM: 15 },
-  { id: 'tokyo', nameTr: 'Tokyo, Japonya', nameEn: 'Tokyo, Japan', lat: 35.6762, lon: 139.6503, elevM: 40 },
-  { id: 'sydney', nameTr: 'Sidney, Avustralya (Güney)', nameEn: 'Sydney, Australia (South)', lat: -33.8688, lon: 151.2093, elevM: 25 },
-];
+  TELESCOPE_TARGETS,
+  getTargetSpec,
+  computeTargetObservation,
+  findBestVisibleLocationForTarget,
+  findNextTargetRiseDate,
+  azAltToEnu,
+} from './ephemerisService.js';
 
 export const EYEPIECE_PRESETS = [
-  { id: 'wide', mag: 25, eyepieceMm: 40 },
-  { id: 'medium', mag: 50, eyepieceMm: 20 },
-  { id: 'disc', mag: 100, eyepieceMm: 10 },
-  { id: 'crater', mag: 200, eyepieceMm: 5 },
+  { id: 'wide', mag: 25, labelTr: '25× Geniş', labelEn: '25× Wide' },
+  { id: 'mid', mag: 100, labelTr: '100× Orta', labelEn: '100× Mid' },
+  { id: 'planet', mag: 200, labelTr: '200× Gezegen', labelEn: '200× Planet' },
+  { id: 'ultra', mag: 400, labelTr: '400× Detay', labelEn: '400× Ultra' },
 ];
 
-const AFOV_DEG = 52.0; // Standard 52° apparent field-of-view Plössl eyepiece
+const AFOV_DEG = 52.0;        // Authentic Plössl / Nagler-class eyepiece apparent field of view
+const FIELD_STOP_FRAC = 0.915;// Circular eyepiece diameter as fraction of min viewport dimension
 const MIN_MAG = 20;
-const MAX_MAG = 350;
-const FIELD_STOP_FRAC = 0.915; // Must match fieldRadius = minHalf * 0.915 in telescopeShader.js
-const DEG2RAD = Math.PI / 180;
+const MAX_MAG = 400;
 const RAD2DEG = 180 / Math.PI;
+const DEG2RAD = Math.PI / 180;
 
 function easeInOutQuint(t) {
   return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
 }
 
 /**
- * Computes an optimal real Earth surface site where the Moon is cleanly ~42° above the horizon,
- * preferring the dark nightside of Earth when available so stars & lunar contrast shine.
- */
-function pickAutoVisibleLocation(date, ephemeris) {
-  // First check Istanbul: if Moon is comfortably above 12° altitude there right now, use Istanbul!
-  const ist = computeTopocentricObservation(date, 41.0082, 28.9784, 40, ephemeris);
-  if (ist.altitudeDeg >= 12.0) {
-    return { lat: 41.0082, lon: 28.9784, elevM: 40, labelId: 'istanbul', name: 'İstanbul, Türkiye' };
-  }
-
-  // Next scan our global curated observatories & cities to pick the clearest real location on Earth!
-  let bestReal = null;
-  let bestRealScore = -1e9;
-  for (let i = 0; i < CURATED_LOCATIONS.length; i++) {
-    const loc = CURATED_LOCATIONS[i];
-    const obs = computeTopocentricObservation(date, loc.lat, loc.lon, loc.elevM || 0, ephemeris);
-    if (obs.altitudeDeg < 18) continue;
-    const altScore = 100 - Math.abs(obs.altitudeDeg - 44) * 1.4;
-    const nightScore = obs.sunAltitudeDeg < -12 ? 95 : obs.sunAltitudeDeg < 0 ? 45 : 0;
-    const obsBonus = loc.elevM >= 1500 ? 8 : 0;
-    const score = altScore + nightScore + obsBonus;
-    if (score > bestRealScore) {
-      bestRealScore = score;
-      bestReal = loc;
-    }
-  }
-  if (bestReal) {
-    const displayName = bestReal.country ? `${bestReal.name}, ${bestReal.country}` : bestReal.name;
-    return {
-      lat: bestReal.lat,
-      lon: bestReal.lon,
-      elevM: bestReal.elevM || 0,
-      labelId: bestReal.id,
-      name: displayName,
-    };
-  }
-
-  // Geometric fallback (e.g. if sub-Moon point is over open ocean)
-  const subLat = ephemeris.subMoonEarthLatDeg;
-  const subLon = ephemeris.subMoonEarthLonDeg;
-  const candidates = [
-    { lat: THREE.MathUtils.clamp(subLat + 32, -55, 58), lon: subLon + 34 },
-    { lat: THREE.MathUtils.clamp(subLat + 32, -55, 58), lon: subLon - 34 },
-    { lat: THREE.MathUtils.clamp(subLat - 32, -55, 58), lon: subLon + 34 },
-    { lat: THREE.MathUtils.clamp(subLat - 32, -55, 58), lon: subLon - 34 },
-    { lat: THREE.MathUtils.clamp(subLat + 20, -55, 58), lon: subLon + 45 },
-    { lat: THREE.MathUtils.clamp(subLat + 20, -55, 58), lon: subLon - 45 },
-  ];
-
-  let best = { lat: THREE.MathUtils.clamp(subLat + 28, -50, 55), lon: subLon + 30, score: -1e9 };
-  for (const c of candidates) {
-    let lon = ((c.lon + 540) % 360) - 180;
-    const obs = computeTopocentricObservation(date, c.lat, lon, 300, ephemeris);
-    if (obs.altitudeDeg < 15) continue;
-    const altScore = 100 - Math.abs(obs.altitudeDeg - 44) * 1.4;
-    const nightScore = obs.sunAltitudeDeg < -12 ? 90 : obs.sunAltitudeDeg < 0 ? 45 : 0;
-    const score = altScore + nightScore;
-    if (score > best.score) {
-      best = { lat: Number(c.lat.toFixed(3)), lon: Number(lon.toFixed(3)), score };
-    }
-  }
-  return { lat: best.lat, lon: best.lon, elevM: 300, labelId: 'auto', name: 'Otomatik Konum' };
-}
-
-/**
- * Creates the modular TelescopeController managing Earth-surface topocentric positioning,
- * smooth space-to-eyepiece transitions, Equatorial Go-To tracking vs. real Earth-rotation drift,
- * optical magnification/FOV, and interactive eyepiece slewing.
+ * Multi-Target Ground-Based Equatorial Go-To Telescope Controller.
+ *
+ * Supports Moon, all 7 Solar System Planets (Mercury..Neptune), and the ISS:
+ *  - Smooth logarithmic space-to-eyepiece entry/exit transitions.
+ *  - Smooth motorized Go-To target slewing with smart default magnification per target.
+ *  - Equatorial Go-To Tracking Lock ON vs. Fixed Alt/Az Mount Drift OFF (authentic Earth rotation
+ *    drift for Moon/Planets AND high-speed LEO pass streaking for ISS!).
+ *  - Dynamic optical FOV (20× .. 400×) and interactive desktop/touch eyepiece slewing & pinch zoom.
  */
 export function createTelescopeController({
   camera,
   controls,
   domElement,
   moonRadius = 5,
+  issTracker = null,
   getSimulationDate,
   onDateJump,
   onStateChange,
@@ -125,18 +50,23 @@ export function createTelescopeController({
   /** @type {'inactive' | 'entering' | 'active' | 'exiting'} */
   let mode = 'inactive';
   let transitionStartMs = 0;
-  let transitionDurationMs = 1150;
-  let blend = 0; // 0 = space, 1 = full eyepiece optics
+  let transitionDurationMs = 1100;
+  let blend = 0;
 
   // Saved free-space orbital camera snapshot for clean smooth exit
   const savedOrbit = {
-    pos: new THREE.Vector3(1.8, 0.9, 14.5),
+    pos: new THREE.Vector3(0, 0, 18.5),
     target: new THREE.Vector3(0, 0, 0),
     fov: 44,
     up: new THREE.Vector3(0, 1, 0),
   };
 
-  // Observer coordinates & location metadata (supports any location on Earth!)
+  // Active Celestial Target ('moon' | 'mercury' | 'venus' | 'mars' | 'jupiter' | 'saturn' | 'uranus' | 'neptune' | 'iss')
+  let targetId = 'moon';
+  let slewOffsetRightRad = 0;
+  let slewOffsetUpRad = 0;
+
+  // Observer coordinates & metadata
   let siteId = 'auto';
   let observerName = 'İstanbul, Türkiye';
   let observerLat = 41.0082;
@@ -151,17 +81,17 @@ export function createTelescopeController({
   let targetMagnification = 50;
   let trackingLocked = true;
   let seeingEnabled = true;
-  let seeingScale = 1.0; // User multiplier (0.2 .. 2.0, default 1.0 = physical airmass)
+  let seeingScale = 1.0;
   let reticleVisible = true;
   let hudVisible = true;
 
-  // Fine manual eyepiece pan offsets when Tracking Lock is ON (radians in Moon sky plane)
+  // Fine manual eyepiece pan offsets when Tracking Lock is ON (radians in sky plane)
   let panRightRad = 0;
   let panUpRad = 0;
   let targetPanRightRad = 0;
   let targetPanUpRad = 0;
 
-  // Earth-fixed Alt/Az telescope pointing when Tracking Lock is OFF (produces real Earth-rotation drift!)
+  // Earth-fixed Alt/Az telescope pointing when Tracking Lock is OFF
   let fixedAzRad = 0;
   let fixedAltRad = 0;
   let hasFixedAltAz = false;
@@ -180,14 +110,18 @@ export function createTelescopeController({
   const pressedKeys = { left: false, right: false, up: false, down: false };
   let lastFrameMs = performance.now();
 
-  // Cached latest telemetry & ephemeris
   let latestTelemetry = null;
   let latestEphemeris = null;
 
-  // Reusable scratch vectors (zero per-frame GC allocation!)
+  // Scratch vectors (zero per-frame allocations)
   const _lookDir = new THREE.Vector3();
-  const _rightAxis = new THREE.Vector3();
   const _upAxis = new THREE.Vector3();
+  const _rightAxis = new THREE.Vector3();
+  const _lookDirHoriz = new THREE.Vector3(0, 0, 1);
+  const _upDirHoriz = new THREE.Vector3(0, 1, 0);
+  const _rightDirHoriz = new THREE.Vector3(1, 0, 0);
+  const _zenithY = new THREE.Vector3(0, 1, 0);
+  const _northZ = new THREE.Vector3(0, 0, 1);
   const _camTarget = new THREE.Vector3();
   const _interpDir = new THREE.Vector3();
   const _interpLook = new THREE.Vector3();
@@ -207,10 +141,6 @@ export function createTelescopeController({
     return AFOV_DEG / THREE.MathUtils.clamp(mag, MIN_MAG, MAX_MAG);
   }
 
-  /**
-   * Computes exact Three.js vertical camera FOV so the circular eyepiece stop
-   * spans EXACTLY `tfovDeg` on both landscape desktop and portrait mobile screens.
-   */
   function computeCameraVerticalFovDeg(mag = magnification) {
     const tfovDeg = getTrueFovDeg(mag);
     const aspect = Math.max(0.2, window.innerWidth / Math.max(1, window.innerHeight));
@@ -230,11 +160,13 @@ export function createTelescopeController({
 
   function getStateSnapshot() {
     const tfovDeg = getTrueFovDeg(magnification);
-    const transitSec = (tfovDeg * 3600) / Math.max(1.0, lastDriftRateArcsecPerSec);
+    const transitSec = (tfovDeg * 3600) / Math.max(0.5, lastDriftRateArcsecPerSec);
     return {
       mode,
       active: mode === 'entering' || mode === 'active',
       blend,
+      targetId,
+      targetSpec: getTargetSpec(targetId),
       siteId,
       observerName,
       customLocation,
@@ -244,7 +176,7 @@ export function createTelescopeController({
       magnification,
       targetMagnification,
       tfovDeg,
-      focalLengthMm: Math.round(magnification * 10), // equivalent 10mm eyepiece focal length
+      focalLengthMm: Math.round(magnification * 10),
       driftArcsecPerSec: lastDriftRateArcsecPerSec,
       transitSec,
       trackingLocked,
@@ -258,14 +190,12 @@ export function createTelescopeController({
   }
 
   /**
-   * Computes exact real-time instantaneous lunar drift rate across a stationary Earth telescope
-   * (in arcseconds per real second: Earth's 15.041″/s sidereal rotation × cos(dec) minus Moon's
-   * ~0.55″/s eastward orbital motion -> typically 13.0″–14.5″/s!).
+   * Computes exact instantaneous lunar drift rate across stationary Earth telescope (arcsec/s).
    */
-  function computeExactDriftRate(simDate, lat, lon, elevM, topo0) {
-    const tFuture = new Date(simDate.getTime() + 10000); // +10 real seconds
+  function computeExactMoonDriftRate(simDate, lat, lon, elevM, topo0) {
+    const tFuture = new Date(simDate.getTime() + 10000);
     const e1 = computeRealTimeEphemeris(tFuture, moonRadius);
-    const o1 = computeTopocentricObservation(tFuture, lat, lon, elevM, e1, moonRadius);
+    const o1 = computeTargetObservation('moon', tFuture, lat, lon, elevM, e1, issTracker, moonRadius);
     const v0n = topo0.moonDirFromObserver.dot(topo0.northTangentScene);
     const v0e = topo0.moonDirFromObserver.dot(topo0.eastTangentScene);
     const v0z = topo0.moonDirFromObserver.dot(topo0.zenithScene);
@@ -273,51 +203,40 @@ export function createTelescopeController({
     const v1e = o1.moonDirFromObserver.dot(o1.eastTangentScene);
     const v1z = o1.moonDirFromObserver.dot(o1.zenithScene);
     const dot = THREE.MathUtils.clamp(v0n * v1n + v0e * v1e + v0z * v1z, -1, 1);
-    const sepArcsec = Math.acos(dot) * RAD2DEG * 3600;
-    return sepArcsec / 10.0;
+    return (Math.acos(dot) * RAD2DEG * 3600) / 10.0;
   }
 
-  function buildPointingBasis(topo) {
-    // Base Moon direction from Earth surface observer
+  /**
+   * Computes camera basis in Lunar Scene Frame (when targetId === 'moon').
+   */
+  function buildMoonPointingBasis(topo) {
     const moonDir = topo.moonDirFromObserver;
-    // Project observer's local zenith perpendicular to moonDir -> authentic parallactic UP!
-    _upAxis
-      .copy(topo.zenithScene)
-      .addScaledVector(moonDir, -topo.zenithScene.dot(moonDir));
-    if (_upAxis.lengthSq() < 1e-6) {
-      _upAxis.copy(topo.northTangentScene);
-    } else {
-      _upAxis.normalize();
-    }
-    // Right vector in eyepiece view (look × up = right)
+    _upAxis.copy(topo.zenithScene).addScaledVector(moonDir, -topo.zenithScene.dot(moonDir));
+    if (_upAxis.lengthSq() < 1e-6) _upAxis.copy(topo.northTangentScene);
+    else _upAxis.normalize();
     _rightAxis.crossVectors(moonDir, _upAxis).normalize();
     _upAxis.crossVectors(_rightAxis, moonDir).normalize();
 
     if (trackingLocked) {
-      // Go-To Equatorial Tracking: stays centered on Moon + user's fine pan offset
       _lookDir
         .copy(moonDir)
-        .addScaledVector(_rightAxis, Math.tan(panRightRad))
-        .addScaledVector(_upAxis, Math.tan(panUpRad))
+        .addScaledVector(_rightAxis, Math.tan(panRightRad + slewOffsetRightRad))
+        .addScaledVector(_upAxis, Math.tan(panUpRad + slewOffsetUpRad))
         .normalize();
     } else {
-      // Un-tracked mount bolted to Earth's ground horizon at (fixedAzRad, fixedAltRad)!
-      // As Earth rotates in real time, north/east/zenith rotate -> authentic lunar sky drift!
-      const cosAlt = Math.cos(fixedAltRad);
-      const sinAlt = Math.sin(fixedAltRad);
-      const cosAz = Math.cos(fixedAzRad);
-      const sinAz = Math.sin(fixedAzRad);
+      if (!hasFixedAltAz) {
+        fixedAzRad = Math.atan2(moonDir.dot(topo.eastTangentScene), moonDir.dot(topo.northTangentScene));
+        fixedAltRad = Math.asin(THREE.MathUtils.clamp(moonDir.dot(topo.zenithScene), -1, 1));
+        hasFixedAltAz = true;
+      }
+      const cosA = Math.cos(fixedAltRad);
       _lookDir
         .set(0, 0, 0)
-        .addScaledVector(topo.northTangentScene, cosAlt * cosAz)
-        .addScaledVector(topo.eastTangentScene, cosAlt * sinAz)
-        .addScaledVector(topo.zenithScene, sinAlt)
+        .addScaledVector(topo.northTangentScene, cosA * Math.cos(fixedAzRad))
+        .addScaledVector(topo.eastTangentScene, cosA * Math.sin(fixedAzRad))
+        .addScaledVector(topo.zenithScene, Math.sin(fixedAltRad))
         .normalize();
-
-      // Re-orthogonalize UP to the fixed ground pointing direction
-      _upAxis
-        .copy(topo.zenithScene)
-        .addScaledVector(_lookDir, -topo.zenithScene.dot(_lookDir));
+      _upAxis.copy(topo.zenithScene).addScaledVector(_lookDir, -topo.zenithScene.dot(_lookDir));
       if (_upAxis.lengthSq() < 1e-6) _upAxis.copy(topo.northTangentScene);
       else _upAxis.normalize();
       _rightAxis.crossVectors(_lookDir, _upAxis).normalize();
@@ -325,65 +244,105 @@ export function createTelescopeController({
     }
   }
 
+  /**
+   * Computes camera basis in Observer Horizontal ENU Frame (+X=East, +Y=Up, +Z=North)
+   * for Solar System Planets & ISS (100% camera-relative anti-jitter!).
+   */
+  function buildHorizPointingBasis(topo) {
+    const tDir = topo.targetDirHoriz;
+    _upDirHoriz.copy(_zenithY).addScaledVector(tDir, -_zenithY.dot(tDir));
+    if (_upDirHoriz.lengthSq() < 1e-6) _upDirHoriz.copy(_northZ);
+    else _upDirHoriz.normalize();
+    _rightDirHoriz.crossVectors(tDir, _upDirHoriz).normalize();
+    _upDirHoriz.crossVectors(_rightDirHoriz, tDir).normalize();
+
+    if (trackingLocked) {
+      _lookDirHoriz
+        .copy(tDir)
+        .addScaledVector(_rightDirHoriz, Math.tan(panRightRad + slewOffsetRightRad))
+        .addScaledVector(_upDirHoriz, Math.tan(panUpRad + slewOffsetUpRad))
+        .normalize();
+    } else {
+      if (!hasFixedAltAz) {
+        fixedAzRad = topo.azimuthDeg * DEG2RAD;
+        fixedAltRad = topo.altitudeDeg * DEG2RAD;
+        hasFixedAltAz = true;
+      }
+      _lookDirHoriz.copy(azAltToEnu(fixedAzRad * RAD2DEG, fixedAltRad * RAD2DEG));
+      _upDirHoriz.copy(_zenithY).addScaledVector(_lookDirHoriz, -_zenithY.dot(_lookDirHoriz));
+      if (_upDirHoriz.lengthSq() < 1e-6) _upDirHoriz.copy(_northZ);
+      else _upDirHoriz.normalize();
+      _rightDirHoriz.crossVectors(_lookDirHoriz, _upDirHoriz).normalize();
+      _upDirHoriz.crossVectors(_rightDirHoriz, _lookDirHoriz).normalize();
+    }
+  }
+
   function snapshotCurrentAltAz(topo) {
-    buildPointingBasis(topo);
-    const nComp = _lookDir.dot(topo.northTangentScene);
-    const eComp = _lookDir.dot(topo.eastTangentScene);
-    const zComp = THREE.MathUtils.clamp(_lookDir.dot(topo.zenithScene), -1, 1);
-    fixedAzRad = Math.atan2(eComp, nComp);
-    fixedAltRad = Math.asin(zComp);
+    if (!topo) return;
+    if (targetId === 'moon') {
+      buildMoonPointingBasis(topo);
+      const nComp = _lookDir.dot(topo.northTangentScene);
+      const eComp = _lookDir.dot(topo.eastTangentScene);
+      const zComp = THREE.MathUtils.clamp(_lookDir.dot(topo.zenithScene), -1, 1);
+      fixedAzRad = Math.atan2(eComp, nComp);
+      fixedAltRad = Math.asin(zComp);
+    } else {
+      buildHorizPointingBasis(topo);
+      fixedAzRad = Math.atan2(_lookDirHoriz.x, _lookDirHoriz.z);
+      fixedAltRad = Math.asin(THREE.MathUtils.clamp(_lookDirHoriz.y, -1, 1));
+    }
     hasFixedAltAz = true;
   }
 
   function enter() {
     if (mode === 'entering' || mode === 'active') return;
 
-    // Save current free-space orbital camera pose
     savedOrbit.pos.copy(camera.position);
     savedOrbit.target.copy(controls.target);
     savedOrbit.fov = camera.fov;
     savedOrbit.up.copy(camera.up);
 
-    // Clear any leftover Photo Mode viewOffset cleanly
     if (camera.view && camera.view.enabled) {
       camera.clearViewOffset();
     }
 
-    // Lock OrbitControls completely while Telescope Mode owns the camera
     controls.enabled = false;
     controls.enableRotate = false;
 
-    // Auto-select an optimal visible site if siteId === 'auto'
     const date = getSimulationDate ? getSimulationDate() : new Date();
     const eph = computeRealTimeEphemeris(date, moonRadius);
     if (siteId === 'auto' && !customLocation) {
-      const picked = pickAutoVisibleLocation(date, eph);
+      const picked = findBestVisibleLocationForTarget(targetId, date, issTracker);
       observerLat = picked.lat;
       observerLon = picked.lon;
       observerElevM = picked.elevM;
-      observerName = picked.name || 'Otomatik Konum';
+      observerName = picked.name;
     }
 
     panRightRad = 0;
     panUpRad = 0;
     targetPanRightRad = 0;
     targetPanUpRad = 0;
+    slewOffsetRightRad = 0;
+    slewOffsetUpRad = 0;
     trackingLocked = true;
     hasFixedAltAz = false;
 
     latestEphemeris = eph;
-    latestTelemetry = computeTopocentricObservation(
+    latestTelemetry = computeTargetObservation(
+      targetId,
       date,
       observerLat,
       observerLon,
       observerElevM,
       eph,
+      issTracker,
       moonRadius
     );
 
     mode = 'entering';
     transitionStartMs = performance.now();
-    transitionDurationMs = 1150;
+    transitionDurationMs = targetId === 'moon' ? 1100 : 650;
     document.body.classList.add('telescope-mode-active');
     emitState();
   }
@@ -395,15 +354,58 @@ export function createTelescopeController({
     pressedKeys.left = pressedKeys.right = pressedKeys.up = pressedKeys.down = false;
     document.body.classList.remove('telescope-dragging');
 
+    // If exiting while observing a Planet/ISS, jump straight back cleanly so space orbit camera restores smoothly
     mode = 'exiting';
     transitionStartMs = performance.now();
-    transitionDurationMs = 900;
+    transitionDurationMs = targetId === 'moon' ? 880 : 420;
     emitState();
   }
 
   function toggle() {
     if (mode === 'entering' || mode === 'active') exit();
     else enter();
+  }
+
+  function selectTarget(nextTargetId) {
+    const spec = getTargetSpec(nextTargetId);
+    if (!spec) return;
+    const prevId = targetId;
+    targetId = spec.id;
+
+    // Smart target-appropriate default magnification (Moon 50×, Jupiter 200×, Saturn 220×, ISS 110×, etc.)
+    targetMagnification = spec.defaultMag;
+    if (prevId !== targetId) {
+      // Subtle motorized Go-To slew approach animation!
+      const tfovRad = THREE.MathUtils.degToRad(getTrueFovDeg(spec.defaultMag));
+      slewOffsetRightRad = tfovRad * 0.65;
+      slewOffsetUpRad = -tfovRad * 0.35;
+    }
+
+    panRightRad = 0;
+    panUpRad = 0;
+    targetPanRightRad = 0;
+    targetPanUpRad = 0;
+    trackingLocked = true;
+    hasFixedAltAz = false;
+    lastDriftCalcMs = 0;
+
+    const date = getSimulationDate ? getSimulationDate() : new Date();
+    const eph = computeRealTimeEphemeris(date, moonRadius);
+    latestEphemeris = eph;
+    latestTelemetry = computeTargetObservation(
+      targetId,
+      date,
+      observerLat,
+      observerLon,
+      observerElevM,
+      eph,
+      issTracker,
+      moonRadius
+    );
+    if (latestTelemetry && Number.isFinite(latestTelemetry.driftArcsecPerSec)) {
+      lastDriftRateArcsecPerSec = latestTelemetry.driftArcsecPerSec;
+    }
+    emitState();
   }
 
   function setMagnification(mag, immediate = false) {
@@ -417,22 +419,10 @@ export function createTelescopeController({
     if (next === trackingLocked) return;
 
     if (!next && latestTelemetry) {
-      // Transitioning ON -> OFF: bolt telescope to current ground Alt/Az so drift starts seamlessly!
       snapshotCurrentAltAz(latestTelemetry);
-    } else if (next && latestTelemetry) {
-      // Transitioning OFF -> ON: compute current offset from Moon center so re-locking doesn't snap harshly,
-      // then smoothly damp back or preserve current offset cleanly!
-      buildPointingBasis(latestTelemetry);
-      const curLook = _lookDir.clone();
-      const moonDir = latestTelemetry.moonDirFromObserver;
-      const up = latestTelemetry.zenithScene
-        .clone()
-        .addScaledVector(moonDir, -latestTelemetry.zenithScene.dot(moonDir))
-        .normalize();
-      const right = new THREE.Vector3().crossVectors(moonDir, up).normalize();
-      const fwd = Math.max(0.1, curLook.dot(moonDir));
-      panRightRad = THREE.MathUtils.clamp(Math.atan2(curLook.dot(right), fwd), -0.06, 0.06);
-      panUpRad = THREE.MathUtils.clamp(Math.atan2(curLook.dot(up), fwd), -0.06, 0.06);
+    } else if (next) {
+      panRightRad = 0;
+      panUpRad = 0;
       targetPanRightRad = 0;
       targetPanUpRad = 0;
     }
@@ -444,13 +434,20 @@ export function createTelescopeController({
   function recenterOnMoon() {
     targetPanRightRad = 0;
     targetPanUpRad = 0;
+    slewOffsetRightRad = 0;
+    slewOffsetUpRad = 0;
     if (!trackingLocked && latestTelemetry) {
-      const mDir = latestTelemetry.moonDirFromObserver;
-      fixedAzRad = Math.atan2(
-        mDir.dot(latestTelemetry.eastTangentScene),
-        mDir.dot(latestTelemetry.northTangentScene)
-      );
-      fixedAltRad = Math.asin(THREE.MathUtils.clamp(mDir.dot(latestTelemetry.zenithScene), -1, 1));
+      if (targetId === 'moon') {
+        const mDir = latestTelemetry.moonDirFromObserver;
+        fixedAzRad = Math.atan2(
+          mDir.dot(latestTelemetry.eastTangentScene),
+          mDir.dot(latestTelemetry.northTangentScene)
+        );
+        fixedAltRad = Math.asin(THREE.MathUtils.clamp(mDir.dot(latestTelemetry.zenithScene), -1, 1));
+      } else {
+        fixedAzRad = latestTelemetry.azimuthDeg * DEG2RAD;
+        fixedAltRad = latestTelemetry.altitudeDeg * DEG2RAD;
+      }
       hasFixedAltAz = true;
     }
     emitState();
@@ -477,47 +474,24 @@ export function createTelescopeController({
     emitState();
   }
 
-  function selectSite(id) {
+  function jumpToVisibleLocation() {
     const date = getSimulationDate ? getSimulationDate() : new Date();
-    const eph = computeRealTimeEphemeris(date, moonRadius);
-
-    if (id === 'auto') {
-      siteId = 'auto';
-      customLocation = false;
-      const picked = pickAutoVisibleLocation(date, eph);
-      observerLat = picked.lat;
-      observerLon = picked.lon;
-      observerElevM = picked.elevM;
-      observerName = picked.name || 'Otomatik Konum';
-    } else {
-      const found = OBSERVER_SITES.find((s) => s.id === id);
-      if (!found) return;
-      siteId = found.id;
-      customLocation = false;
-      observerLat = found.lat;
-      observerLon = found.lon;
-      observerElevM = found.elevM;
-      observerName = found.nameTr;
-    }
-
-    latestEphemeris = eph;
-    latestTelemetry = computeTopocentricObservation(
-      date,
-      observerLat,
-      observerLon,
-      observerElevM,
-      eph,
-      moonRadius
-    );
-    lastDriftCalcMs = 0;
-    recenterOnMoon();
-    emitState();
+    const picked = findBestVisibleLocationForTarget(targetId, date, issTracker);
+    siteId = 'auto';
+    customLocation = false;
+    observerLat = picked.lat;
+    observerLon = picked.lon;
+    observerElevM = picked.elevM || 0;
+    observerName = picked.name;
+    refreshTelemetryNow(date);
   }
 
-  /**
-   * Moves the telescope observer to ANY searched location on Earth (city, town, observatory, GPS).
-   * @param {{ id?: string, name: string, region?: string, country?: string, lat: number, lon: number, elevM?: number }} loc
-   */
+  function selectSite(id) {
+    if (id === 'auto') {
+      jumpToVisibleLocation();
+    }
+  }
+
   function setLocation(loc) {
     if (!loc) return;
     const lat = THREE.MathUtils.clamp(Number(loc.lat), -89.5, 89.5);
@@ -528,24 +502,13 @@ export function createTelescopeController({
     customLocation = true;
     observerLat = lat;
     observerLon = lon;
-    observerElevM = Number.isFinite(Number(loc.elevM)) ? Number(loc.elevM) : 50;
-    const suffix = loc.country && !String(loc.name).includes(loc.country) ? `, ${loc.country}` : '';
-    observerName = `${loc.name || 'Özel Konum'}${suffix}`;
+    observerElevM = Number.isFinite(Number(loc.elevM)) ? Number(loc.elevM) : 0;
+    observerName = loc.name
+      ? (loc.country && !String(loc.name).includes(loc.country) ? `${loc.name}, ${loc.country}` : loc.name)
+      : `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`;
 
     const date = getSimulationDate ? getSimulationDate() : new Date();
-    const eph = computeRealTimeEphemeris(date, moonRadius);
-    latestEphemeris = eph;
-    latestTelemetry = computeTopocentricObservation(
-      date,
-      observerLat,
-      observerLon,
-      observerElevM,
-      eph,
-      moonRadius
-    );
-    lastDriftCalcMs = 0;
-    recenterOnMoon();
-    emitState();
+    refreshTelemetryNow(date);
   }
 
   function setCustomCoordinates(latDeg, lonDeg, elevM = 50, label = '') {
@@ -558,9 +521,27 @@ export function createTelescopeController({
     });
   }
 
+  function refreshTelemetryNow(date) {
+    const eph = computeRealTimeEphemeris(date, moonRadius);
+    latestEphemeris = eph;
+    latestTelemetry = computeTargetObservation(
+      targetId,
+      date,
+      observerLat,
+      observerLon,
+      observerElevM,
+      eph,
+      issTracker,
+      moonRadius
+    );
+    lastDriftCalcMs = 0;
+    recenterOnMoon();
+    emitState();
+  }
+
   function jumpToNextMoonrise() {
     const date = getSimulationDate ? getSimulationDate() : new Date();
-    const riseDate = findNextMoonriseDate(date, observerLat, observerLon);
+    const riseDate = findNextTargetRiseDate(targetId, date, observerLat, observerLon, observerElevM, issTracker);
     if (riseDate && onDateJump) {
       onDateJump(riseDate);
       recenterOnMoon();
@@ -573,12 +554,11 @@ export function createTelescopeController({
     const tfovRad = THREE.MathUtils.degToRad(getTrueFovDeg(magnification));
     const radPerPx = tfovRad / minDim;
 
-    // Dragging right pulls image right -> telescope pans left (negative right offset)
     const dRight = -dxPx * radPerPx;
     const dUp = dyPx * radPerPx;
 
     if (trackingLocked) {
-      const maxOff = THREE.MathUtils.degToRad(1.8);
+      const maxOff = THREE.MathUtils.degToRad(targetId === 'moon' ? 1.8 : 0.45);
       targetPanRightRad = THREE.MathUtils.clamp(targetPanRightRad + dRight, -maxOff, maxOff);
       targetPanUpRad = THREE.MathUtils.clamp(targetPanUpRad + dUp, -maxOff, maxOff);
       panRightRad = targetPanRightRad;
@@ -671,7 +651,6 @@ export function createTelescopeController({
         lastPinchMid = { x: midX, y: midY };
         return;
       }
-      // Simultaneous 2-finger midpoint pan + smooth optical pinch zoom!
       if (mode === 'active') {
         applySlewDelta(midX - lastPinchMid.x, midY - lastPinchMid.y);
       }
@@ -706,7 +685,6 @@ export function createTelescopeController({
       const wasMulti = hadMultiTouch;
       dragging = false;
       hadMultiTouch = false;
-      // Double-tap inside telescope eyepiece smoothly re-centers the Moon!
       if (!wasMulti && !touchMoved && e.changedTouches.length === 1) {
         const now = performance.now();
         const tx = e.changedTouches[0].clientX;
@@ -740,8 +718,7 @@ export function createTelescopeController({
     else if (e.key === 'ArrowDown') pressedKeys.down = false;
   }
 
-  // Register capture-phase listeners on domElement so Telescope Mode intercepts wheel/touch cleanly
-  domElement.addEventListener('mousedown', onMouseDown, { capture: true });
+  domElement.addEventListener('mousedown', onMouseDown);
   window.addEventListener('mousemove', onMouseMove);
   window.addEventListener('mouseup', onMouseUp);
   window.addEventListener('blur', onMouseUp);
@@ -755,50 +732,53 @@ export function createTelescopeController({
   window.addEventListener('keyup', onKeyUp);
 
   /**
-   * Per-frame update driven by main animate() loop whenever Telescope Mode is engaged.
-   * Recomputes exact real-time ephemeris & topocentric Alt/Az every frame for 60 FPS silky drift!
-   *
-   * @param {number} nowMs
-   * @param {Date} simDate
-   * @param {ReturnType<typeof computeRealTimeEphemeris>} [prebuiltEph]
+   * Per-frame update driving camera pose, smooth transitions, Go-To slew, optical zoom, and telemetry.
    */
-  function update(nowMs, simDate, prebuiltEph = null) {
+  function update(nowMs, simDate, ephemeris) {
+    if (mode === 'inactive') return null;
+
     const dt = THREE.MathUtils.clamp((nowMs - lastFrameMs) / 1000, 0.001, 0.05);
     lastFrameMs = nowMs;
 
-    if (mode === 'inactive') return null;
-
-    // 1. Real-time continuous ephemeris & topocentric observer astrometry
-    const eph = prebuiltEph || computeRealTimeEphemeris(simDate, moonRadius);
-    const topo = computeTopocentricObservation(
+    const eph = ephemeris || computeRealTimeEphemeris(simDate, moonRadius);
+    const topo = computeTargetObservation(
+      targetId,
       simDate,
       observerLat,
       observerLon,
       observerElevM,
       eph,
+      issTracker,
       moonRadius
     );
     latestEphemeris = eph;
     latestTelemetry = topo;
 
-    if (nowMs - lastDriftCalcMs > 4000 || lastDriftCalcMs === 0) {
-      lastDriftCalcMs = nowMs;
-      lastDriftRateArcsecPerSec = computeExactDriftRate(simDate, observerLat, observerLon, observerElevM, topo);
+    // Update exact instantaneous drift rate (arcsec/sec)
+    if (targetId === 'moon') {
+      if (nowMs - lastDriftCalcMs > 4000) {
+        lastDriftCalcMs = nowMs;
+        lastDriftRateArcsecPerSec = computeExactMoonDriftRate(simDate, observerLat, observerLon, observerElevM, topo);
+      }
+    } else if (topo && Number.isFinite(topo.driftArcsecPerSec)) {
+      lastDriftRateArcsecPerSec = topo.driftArcsecPerSec;
     }
 
-    // 2. Smooth magnification & pan damping
-    const lerpK = 1 - Math.exp(-dt * 12.0);
-    magnification += (targetMagnification - magnification) * lerpK;
-    if (Math.abs(targetMagnification - magnification) < 0.02) {
-      magnification = targetMagnification;
-    }
+    // Smooth magnification, pan & Go-To slew damping
+    const zoomLerp = 1 - Math.exp(-dt * 11.0);
+    magnification = THREE.MathUtils.lerp(magnification, targetMagnification, zoomLerp);
 
-    if (trackingLocked) {
-      panRightRad += (targetPanRightRad - panRightRad) * lerpK;
-      panUpRad += (targetPanUpRad - panUpRad) * lerpK;
-    }
+    const panLerp = 1 - Math.exp(-dt * 12.0);
+    panRightRad = THREE.MathUtils.lerp(panRightRad, targetPanRightRad, panLerp);
+    panUpRad = THREE.MathUtils.lerp(panUpRad, targetPanUpRad, panLerp);
 
-    // 3. Keyboard arrow gentle slewing
+    const slewDecay = Math.exp(-dt * 6.5);
+    slewOffsetRightRad *= slewDecay;
+    slewOffsetUpRad *= slewDecay;
+    if (Math.abs(slewOffsetRightRad) < 1e-6) slewOffsetRightRad = 0;
+    if (Math.abs(slewOffsetUpRad) < 1e-6) slewOffsetUpRad = 0;
+
+    // Keyboard fine eyepiece slew
     if (mode === 'active') {
       const ix = (pressedKeys.right ? 1 : 0) - (pressedKeys.left ? 1 : 0);
       const iy = (pressedKeys.up ? 1 : 0) - (pressedKeys.down ? 1 : 0);
@@ -806,7 +786,7 @@ export function createTelescopeController({
         const tfovRad = THREE.MathUtils.degToRad(getTrueFovDeg(magnification));
         const slewStep = tfovRad * 0.42 * dt;
         if (trackingLocked) {
-          const maxOff = THREE.MathUtils.degToRad(1.8);
+          const maxOff = THREE.MathUtils.degToRad(targetId === 'moon' ? 1.8 : 0.45);
           targetPanRightRad = THREE.MathUtils.clamp(targetPanRightRad + ix * slewStep, -maxOff, maxOff);
           targetPanUpRad = THREE.MathUtils.clamp(targetPanUpRad + iy * slewStep, -maxOff, maxOff);
           panRightRad = targetPanRightRad;
@@ -819,76 +799,78 @@ export function createTelescopeController({
       }
     }
 
-    // 4. Compute exact target Earth-surface telescope pose (position, lookDir, parallactic UP, vertical FOV)
-    buildPointingBasis(topo);
     const targetFovDeg = computeCameraVerticalFovDeg(magnification);
 
-    if (mode === 'active') {
-      blend = 1.0;
-      camera.position.copy(topo.observerPosScene);
-      camera.up.copy(_upAxis);
-      _camTarget.copy(topo.observerPosScene).addScaledVector(_lookDir, 100);
-      camera.lookAt(_camTarget);
-      if (Math.abs(camera.fov - targetFovDeg) > 1e-4) {
-        camera.fov = targetFovDeg;
+    if (targetId === 'moon') {
+      buildMoonPointingBasis(topo);
+
+      if (mode === 'active') {
+        blend = 1.0;
+        camera.position.copy(topo.observerPosScene);
+        camera.up.copy(_upAxis);
+        _camTarget.copy(topo.observerPosScene).addScaledVector(_lookDir, 100);
+        camera.lookAt(_camTarget);
+        if (Math.abs(camera.fov - targetFovDeg) > 1e-4) {
+          camera.fov = targetFovDeg;
+          camera.updateProjectionMatrix();
+        }
+      } else {
+        const rawT = THREE.MathUtils.clamp((nowMs - transitionStartMs) / transitionDurationMs, 0, 1);
+        const eased = easeInOutQuint(rawT);
+        const k = mode === 'entering' ? eased : 1.0 - eased;
+        blend = THREE.MathUtils.smoothstep(k, 0.35, 0.96);
+
+        const r0 = Math.max(moonRadius + 0.01, savedOrbit.pos.length());
+        const r1 = Math.max(moonRadius + 1.0, topo.observerPosScene.length());
+        const rNow = r0 * Math.pow(r1 / r0, k);
+
+        _savedDir.copy(savedOrbit.pos).normalize();
+        _interpDir.copy(topo.observerPosScene).normalize();
+        _savedDir.lerp(_interpDir, k).normalize();
+        camera.position.copy(_savedDir).multiplyScalar(rNow);
+
+        _interpUp.copy(savedOrbit.up).lerp(_upAxis, k).normalize();
+        camera.up.copy(_interpUp);
+
+        _savedLook.copy(savedOrbit.target).sub(savedOrbit.pos).normalize();
+        _interpLook.copy(_savedLook).lerp(_lookDir, k).normalize();
+        _camTarget.copy(camera.position).addScaledVector(_interpLook, 100);
+        camera.lookAt(_camTarget);
+
+        const tan0 = Math.tan(THREE.MathUtils.degToRad(savedOrbit.fov * 0.5));
+        const tan1 = Math.tan(THREE.MathUtils.degToRad(targetFovDeg * 0.5));
+        const tanNow = tan0 * Math.pow(tan1 / Math.max(1e-6, tan0), k);
+        camera.fov = 2 * Math.atan(tanNow) * RAD2DEG;
         camera.updateProjectionMatrix();
+
+        if (rawT >= 1.0) {
+          if (mode === 'entering') {
+            mode = 'active';
+            blend = 1.0;
+            emitState();
+          } else {
+            return finishExit();
+          }
+        }
       }
     } else {
-      // Smooth Logarithmic Dolly-Zoom transition between Free Space & Earth Surface Telescope!
-      const rawT = THREE.MathUtils.clamp((nowMs - transitionStartMs) / transitionDurationMs, 0, 1);
-      const eased = easeInOutQuint(rawT);
-      const k = mode === 'entering' ? eased : 1.0 - eased;
-      blend = THREE.MathUtils.smoothstep(k, 0.35, 0.96);
-
-      // Logarithmic radial distance + slerp direction -> Moon never shrinks to a speck mid-transition!
-      const r0 = Math.max(moonRadius + 0.01, savedOrbit.pos.length());
-      const r1 = Math.max(moonRadius + 1.0, topo.observerPosScene.length());
-      const rNow = r0 * Math.pow(r1 / r0, k);
-
-      _savedDir.copy(savedOrbit.pos).normalize();
-      _interpDir.copy(topo.observerPosScene).normalize();
-      _savedDir.lerp(_interpDir, k).normalize();
-      camera.position.copy(_savedDir).multiplyScalar(rNow);
-
-      // Smoothly blend UP vector from orbital Y-up to observer's real local Zenith!
-      _interpUp.copy(savedOrbit.up).lerp(_upAxis, k).normalize();
-      camera.up.copy(_interpUp);
-
-      // Smoothly blend LookAt direction
-      _savedLook.copy(savedOrbit.target).sub(savedOrbit.pos).normalize();
-      _interpLook.copy(_savedLook).lerp(_lookDir, k).normalize();
-      _camTarget.copy(camera.position).addScaledVector(_interpLook, 100);
-      camera.lookAt(_camTarget);
-
-      // Logarithmic tan(FOV/2) interpolation keeps apparent Moon disc scaling silky-smooth!
-      const tan0 = Math.tan(THREE.MathUtils.degToRad(savedOrbit.fov * 0.5));
-      const tan1 = Math.tan(THREE.MathUtils.degToRad(targetFovDeg * 0.5));
-      const tanNow = tan0 * Math.pow(tan1 / Math.max(1e-6, tan0), k);
-      camera.fov = 2 * Math.atan(tanNow) * RAD2DEG;
-      camera.updateProjectionMatrix();
-
-      if (rawT >= 1.0) {
-        if (mode === 'entering') {
-          mode = 'active';
-          blend = 1.0;
-          emitState();
-        } else {
-          // Completed clean exit back to free space!
-          mode = 'inactive';
-          blend = 0.0;
-          camera.position.copy(savedOrbit.pos);
-          camera.up.set(0, 1, 0);
-          camera.fov = savedOrbit.fov;
-          camera.updateProjectionMatrix();
-          controls.target.copy(savedOrbit.target);
-          controls.enabled = true;
-          controls.enableRotate = true;
-          controls.update();
-          document.body.classList.remove('telescope-mode-active', 'telescope-hud-hidden', 'telescope-dragging');
-          hudVisible = true;
-          emitState();
-          return null;
+      // Planet / ISS Camera-Relative Horizontal Basis
+      buildHorizPointingBasis(topo);
+      if (mode !== 'active') {
+        const rawT = THREE.MathUtils.clamp((nowMs - transitionStartMs) / transitionDurationMs, 0, 1);
+        const eased = easeInOutQuint(rawT);
+        blend = mode === 'entering' ? eased : 1.0 - eased;
+        if (rawT >= 1.0) {
+          if (mode === 'entering') {
+            mode = 'active';
+            blend = 1.0;
+            emitState();
+          } else {
+            return finishExit();
+          }
         }
+      } else {
+        blend = 1.0;
       }
     }
 
@@ -896,11 +878,16 @@ export function createTelescopeController({
     return {
       mode,
       blend,
+      targetId,
+      targetSpec: getTargetSpec(targetId),
       magnification,
       tfovDeg,
+      verticalFovDeg: targetFovDeg,
+      lookDirHoriz: _lookDirHoriz,
+      upDirHoriz: _upDirHoriz,
       observerName,
       driftArcsecPerSec: lastDriftRateArcsecPerSec,
-      transitSec: (tfovDeg * 3600) / Math.max(1.0, lastDriftRateArcsecPerSec),
+      transitSec: (tfovDeg * 3600) / Math.max(0.5, lastDriftRateArcsecPerSec),
       trackingLocked,
       seeingEnabled,
       seeingScale,
@@ -911,12 +898,30 @@ export function createTelescopeController({
     };
   }
 
+  function finishExit() {
+    mode = 'inactive';
+    blend = 0.0;
+    camera.position.copy(savedOrbit.pos);
+    camera.up.set(0, 1, 0);
+    camera.fov = savedOrbit.fov;
+    camera.updateProjectionMatrix();
+    controls.target.copy(savedOrbit.target);
+    controls.enabled = true;
+    controls.enableRotate = true;
+    controls.update();
+    document.body.classList.remove('telescope-mode-active', 'telescope-hud-hidden', 'telescope-dragging');
+    hudVisible = true;
+    emitState();
+    return null;
+  }
+
   return {
     enter,
     exit,
     toggle,
     isEngaged,
     isFullyActive,
+    selectTarget,
     setMagnification,
     setTrackingLocked,
     recenterOnMoon,
@@ -925,6 +930,7 @@ export function createTelescopeController({
     setReticleVisible,
     setHudVisible,
     selectSite,
+    jumpToVisibleLocation,
     setLocation,
     setCustomCoordinates,
     jumpToNextMoonrise,

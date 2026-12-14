@@ -424,25 +424,45 @@
                 <circle cx="50" cy="50" r="0.35" fill="rgba(255,255,255,0.45)" />
             </svg>
 
-            <!-- Top-Left Frosted-Glass Lunar Telemetry Card -->
-            <section class="scope-card scope-tele-tl" aria-label="Lunar Telemetry">
-                <div class="scope-eyebrow mono" data-i18n="scopeEyebrow">DÜNYA YÜZEYİ · TELESKOP GÖZLEM</div>
+            <!-- Top-Left Frosted-Glass Live Target & Ephemeris Telemetry Card -->
+            <section class="scope-card scope-tele-tl" aria-label="Target Telemetry">
+                <div class="scope-target-header">
+                    <strong id="scope-target-name" class="scope-target-name">Ay</strong>
+                    <span id="scope-target-type" class="scope-target-type mono">DOĞAL UYDU</span>
+                </div>
                 <div class="scope-kv-grid">
                     <div class="scope-kv">
-                        <span class="scope-k" data-i18n="scopePhase">AY EVRESİ</span>
-                        <span id="scope-phase-val" class="scope-v">—</span>
+                        <span class="scope-k" id="scope-phase-k" data-i18n="scopeMagApp">PARLAKLIK</span>
+                        <span id="scope-mag-app-val" class="scope-v mono">—</span>
                     </div>
                     <div class="scope-kv">
                         <span class="scope-k" data-i18n="scopeIllum">AYDINLANMA</span>
                         <span id="scope-illum-val" class="scope-v mono">—</span>
                     </div>
                     <div class="scope-kv">
-                        <span class="scope-k" data-i18n="scopeDist">DÜNYA–AY MESAFESİ</span>
+                        <span class="scope-k" data-i18n="scopeDist">MESAFE</span>
                         <span id="scope-dist-val" class="scope-v mono">—</span>
                     </div>
                     <div class="scope-kv">
                         <span class="scope-k" data-i18n="scopeAngDiam">AÇISAL ÇAP</span>
                         <span id="scope-angdiam-val" class="scope-v mono">—</span>
+                    </div>
+                </div>
+                <div id="scope-phase-foot" class="scope-phase-foot mono">
+                    <span id="scope-phase-val">—</span>
+                </div>
+                <div id="scope-iss-strip" class="scope-iss-strip">
+                    <div class="scope-iss-row">
+                        <span class="scope-k" data-i18n="scopeIssSpeed">YÖRÜNGE HIZI</span>
+                        <span id="scope-iss-speed-val" class="scope-v mono">7.66 km/s</span>
+                    </div>
+                    <div class="scope-iss-row">
+                        <span class="scope-k" data-i18n="scopeIssAlt">YÖRÜNGE İRTİFA</span>
+                        <span id="scope-iss-alt-val" class="scope-v mono">418 km</span>
+                    </div>
+                    <div class="scope-iss-row">
+                        <span class="scope-k" data-i18n="scopeIssSun">GÜNEŞ DURUMU</span>
+                        <span id="scope-iss-sun-val" class="scope-v mono">—</span>
                     </div>
                 </div>
             </section>
@@ -504,13 +524,21 @@
                     </div>
                 </div>
                 <div class="scope-loc-foot mono">
-                    <span data-i18n="scopeObserver">GÖZLEMCİ</span>: <span id="scope-loc-readout">—</span>
+                    <div><span data-i18n="scopeRaDec">RA / DEC</span>: <span id="scope-radec-val">—</span></div>
+                    <div><span data-i18n="scopeObserver">GÖZLEMCİ</span>: <span id="scope-loc-readout">—</span></div>
                 </div>
             </section>
 
             <!-- Right-Side Minimalist Frosted-Glass Telescope Controls Deck -->
             <aside id="scope-controls" class="scope-card scope-controls" aria-label="Telescope Controls">
                 <div class="sheet-handle mobile-only-handle" id="scope-sheet-handle"></div>
+                <div class="scope-ctrl-block">
+                    <div class="scope-ctrl-head">
+                        <span class="scope-k" data-i18n="scopeTargetLbl">GÖZLEM HEDEFİ (GO-TO)</span>
+                    </div>
+                    <div id="scope-target-grid" class="scope-target-grid" role="group" aria-label="Celestial Target Selector"></div>
+                </div>
+
                 <div class="scope-ctrl-block">
                     <div class="scope-ctrl-head">
                         <span class="scope-k" data-i18n="scopeLocationLbl">GÖZLEM KONUMU</span>
@@ -544,12 +572,12 @@
                     </div>
                     <div class="scope-presets">
                         <button class="scope-eyepiece-btn mono" data-mag="25" data-i18n="scopePreset25">25× Geniş</button>
-                        <button class="scope-eyepiece-btn mono active" data-mag="50" data-i18n="scopePreset50">50× Orta</button>
-                        <button class="scope-eyepiece-btn mono" data-mag="100" data-i18n="scopePreset100">100× Disk</button>
-                        <button class="scope-eyepiece-btn mono" data-mag="200" data-i18n="scopePreset200">200× Krater</button>
+                        <button class="scope-eyepiece-btn mono active" data-mag="100" data-i18n="scopePreset100">100× Orta</button>
+                        <button class="scope-eyepiece-btn mono" data-mag="200" data-i18n="scopePreset200">200× Gezegen</button>
+                        <button class="scope-eyepiece-btn mono" data-mag="400" data-i18n="scopePreset400">400× Detay</button>
                     </div>
-                    <input id="scope-mag-slider" class="pp-slider" type="range" min="20" max="350" step="1" value="50">
-                    <div class="pp-scale mono"><span>20×</span><span>100×</span><span>200×</span><span>350×</span></div>
+                    <input id="scope-mag-slider" class="pp-slider" type="range" min="20" max="400" step="1" value="50">
+                    <div class="pp-scale mono"><span>20×</span><span>100×</span><span>250×</span><span>400×</span></div>
                 </div>
 
                 <div class="scope-ctrl-block scope-toggles-block">

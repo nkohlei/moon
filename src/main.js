@@ -17,6 +17,8 @@ import { createTelescopePostProcessor } from './telescopeShader.js';
 import { createTelescopeController } from './telescopeController.js';
 import { createTelescopeHUD } from './telescopeHud.js';
 import { createTelescopeCameraController } from './telescopeCamera.js';
+import { createISSTracker } from './issTracker.js';
+import { createTargetDetailRenderer } from './targetDetailRenderer.js';
 import './style.css';
 
 // --- CONFIGURATION ---
@@ -27,7 +29,7 @@ const MOON_RADIUS = 5;
 // --- ENGINE STATE ---
 let scene, camera, renderer, labelRenderer, controls, moon;
 let sunSystem, lensFlare, spaceEnv, lunarSurface, moonQuadtree, ultraMaps, camController, timeController, photoExposure;
-let telescopePost, telescopeController, telescopeHUD, telescopeCamera;
+let telescopePost, telescopeController, telescopeHUD, telescopeCamera, issTracker, targetDetailRenderer;
 let currentEphemeris = null;
 let lastEphemerisMs = 0;
 let moonMaterial = null;
@@ -1255,7 +1257,27 @@ function animate() {
 
     const scopeFrame = telescopeController.update(now, simDate, currentEphemeris);
     if (scopeFrame) {
-      if (moonQuadtree) moonQuadtree.update(camera);
+      const isMoonTarget = scopeFrame.targetId === 'moon';
+      const starEv = telescopeCamera ? telescopeCamera.getStarExposureDeltaEV() : 0.35;
+
+      let activeScene = scene;
+      let activeCam = camera;
+      if (isMoonTarget) {
+        if (moonQuadtree) moonQuadtree.update(camera);
+      } else if (targetDetailRenderer) {
+        targetDetailRenderer.updateTargetScene({
+          targetTelemetry: scopeFrame.telemetry,
+          simDate,
+          lookDirHoriz: scopeFrame.lookDirHoriz,
+          upDirHoriz: scopeFrame.upDirHoriz,
+          verticalFovDeg: scopeFrame.verticalFovDeg,
+          starExposureDeltaEV: starEv,
+          timeSec: now * 0.001,
+        });
+        activeScene = targetDetailRenderer.scene;
+        activeCam = targetDetailRenderer.camera;
+      }
+
       telescopePost.updateOptics({
         timeSec: now * 0.001,
         blend: scopeFrame.blend,
@@ -1266,9 +1288,10 @@ function animate() {
         airmass: scopeFrame.telemetry.airmass,
         sunAltitudeDeg: scopeFrame.telemetry.sunAltitudeDeg,
         isAboveHorizon: scopeFrame.telemetry.isAboveHorizon,
+        bloomStrength: scopeFrame.telemetry.bloomStrength ?? 0.05,
         cameraProfile: telescopeCamera ? telescopeCamera.getShaderProfile() : null,
       });
-      telescopePost.render(scene, camera);
+      telescopePost.render(activeScene, activeCam);
       if (telescopeHUD) telescopeHUD.updateTelemetry(scopeFrame, now);
       if (telescopeCamera) telescopeCamera.updateHistogram(scopeFrame, now);
       return;
@@ -1414,12 +1437,15 @@ function init() {
       },
     });
 
+    issTracker = createISSTracker();
+    targetDetailRenderer = createTargetDetailRenderer();
     telescopePost = createTelescopePostProcessor(renderer);
     telescopeController = createTelescopeController({
       camera,
       controls,
       domElement: renderer.domElement,
       moonRadius: MOON_RADIUS,
+      issTracker,
       getSimulationDate: () => (timeController ? timeController.getDate() : new Date()),
       onDateJump: (d) => {
         if (timeController) timeController.setDate(d);
@@ -1447,6 +1473,7 @@ function init() {
     });
     telescopeHUD = createTelescopeHUD({
       telescopeController,
+      issTracker,
       getLang: () => currentLang,
       getPhaseName: (key) => (t().phases && t().phases[key]) || '',
       getSimulationDate: () => (timeController ? timeController.getDate() : new Date()),
@@ -1462,6 +1489,13 @@ function init() {
     telescopeCamera = createTelescopeCameraController({
       scene,
       camera,
+      getActiveRenderPair: () => {
+        const st = telescopeController ? telescopeController.getStateSnapshot() : null;
+        if (st && st.targetId !== 'moon' && targetDetailRenderer) {
+          return { scene: targetDetailRenderer.scene, camera: targetDetailRenderer.camera, isMoon: false };
+        }
+        return { scene, camera, isMoon: true };
+      },
       renderer,
       telescopePost,
       telescopeController,

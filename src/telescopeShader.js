@@ -55,6 +55,7 @@ uniform float uGamma;             // 0.60 .. 1.60 (tonal response gamma)
 uniform float uNoiseAmount;       // 0.0 .. 0.06 (sensor shot/read noise at high gain, reduced by stacking)
 uniform float uExposureMult;      // 2^ΔEV sensor exposure multiplier applied before tone mapping
 uniform float uVignetteStrength;  // 0.0 .. 1.0 (0.34 eyepiece, 0.14 prime-focus sensor)
+uniform float uBloomStrength;     // 0.0 .. 0.65 (subtle eyepiece optical halation on bright planets & ISS)
 uniform float uCaptureCropMode;   // 0 = viewport with letterbox frame, 1 = native 4K edge-to-edge sensor export
 
 varying vec2 vUv;
@@ -208,6 +209,22 @@ void main() {
     }
   }
 
+  // 2b. Subtle Bright-Target Eyepiece Optical Bloom / Halation (Venus, Jupiter, Saturn, sunlit ISS!)
+  if (uBloomStrength > 0.01) {
+    vec2 bStep = pxSize * 4.5;
+    vec2 bStep2 = pxSize * 11.0;
+    vec3 bAcc = vec3(0.0);
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep.x, 0.0), vec2(0.001), vec2(0.999))).rgb - 0.52);
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep.x, 0.0), vec2(0.001), vec2(0.999))).rgb - 0.52);
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(0.0, bStep.y), vec2(0.001), vec2(0.999))).rgb - 0.52);
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(0.0, bStep.y), vec2(0.001), vec2(0.999))).rgb - 0.52);
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep2.x, bStep2.y), vec2(0.001), vec2(0.999))).rgb - 0.45) * 0.65;
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep2.x, bStep2.y), vec2(0.001), vec2(0.999))).rgb - 0.45) * 0.65;
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep2.x, -bStep2.y), vec2(0.001), vec2(0.999))).rgb - 0.45) * 0.65;
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep2.x, -bStep2.y), vec2(0.001), vec2(0.999))).rgb - 0.45) * 0.65;
+    col += (bAcc * 0.14) * uBloomStrength * uBlend;
+  }
+
   // 3. Atmospheric Horizon Extinction (skipped for IR-Pass 685nm which pierces Rayleigh haze!)
   float extScale = abs(uFilterType - 2.0) < 0.4 ? 0.15 : 1.0;
   vec3 warmExtinction = mix(vec3(1.0), vec3(1.06, 0.91, 0.72), clamp(uHorizonExtinction * uBlend * extScale, 0.0, 0.85));
@@ -347,6 +364,7 @@ export function createTelescopePostProcessor(renderer) {
     uNoiseAmount: { value: 0.0 },
     uExposureMult: { value: 1.0 },
     uVignetteStrength: { value: 0.34 },
+    uBloomStrength: { value: 0.05 },
     uCaptureCropMode: { value: 0.0 },
   };
 
@@ -390,6 +408,7 @@ export function createTelescopePostProcessor(renderer) {
       airmass,
       sunAltitudeDeg,
       isAboveHorizon,
+      bloomStrength = 0.05,
       cameraProfile = null,
     } = params;
 
@@ -466,6 +485,7 @@ export function createTelescopePostProcessor(renderer) {
     uniforms.uExposureMult.value = exposureMult;
     uniforms.uNoiseAmount.value = noiseBase / Math.sqrt(stackFrames);
     uniforms.uVignetteStrength.value = vignetteStrength;
+    uniforms.uBloomStrength.value = THREE.MathUtils.clamp(bloomStrength || 0.0, 0.0, 0.75);
     uniforms.uCaptureCropMode.value = 0.0;
   }
 
