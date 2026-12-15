@@ -364,18 +364,29 @@ export function createTargetDetailRenderer(renderer = null) {
       ? renderer.capabilities.getMaxAnisotropy()
       : 16;
 
+  if (renderer && renderer.shadowMap) {
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  }
+
   const { pts: starDome, mat: starMat } = buildCelestialStarDome();
   targetScene.add(starDome);
 
-  // Harsh Vacuum Sunlight + Nadir-Directed Cool-Blue Earthshine Fill (for real NASA ISS GLB & Galilean Moons!)
-  const issSunLight = new THREE.DirectionalLight(0xffffff, 6.8);
+  // Harsh Vacuum Sunlight (with real-time self-shadowing for ISS!) + Nadir-Directed Cool-Blue Earthshine Fill
+  const issSunLight = new THREE.DirectionalLight(0xffffff, 6.2);
+  issSunLight.castShadow = false;
+  issSunLight.shadow.mapSize.set(2048, 2048);
+  issSunLight.shadow.bias = -0.00035;
+  issSunLight.shadow.normalBias = 0.0006;
   targetScene.add(issSunLight);
+  targetScene.add(issSunLight.target);
 
-  const issEarthshineDir = new THREE.DirectionalLight(0x5590e8, 0.45);
+  const issEarthshineDir = new THREE.DirectionalLight(0x5590e8, 0.42);
   targetScene.add(issEarthshineDir);
+  targetScene.add(issEarthshineDir.target);
 
-  // Near-zero vacuum ambient (keeps shadow faces authentically deep space-black!)
-  const vacuumAmbient = new THREE.AmbientLight(0x0c1018, 0.03);
+  // Near-zero vacuum ambient (keeps shadowed ISS faces in authentic deep space darkness!)
+  const vacuumAmbient = new THREE.AmbientLight(0x0c1018, 0.02);
   targetScene.add(vacuumAmbient);
 
   // --- AUTHENTIC 2K NASA / SOLAR SYSTEM SCOPE PLANET TEXTURE CACHE ---
@@ -515,22 +526,8 @@ export function createTargetDetailRenderer(renderer = null) {
         const model = gltf.scene;
         model.updateMatrixWorld(true);
 
-        // Hide detached helper cylinders present in NASA's raw Maya export (ISS (B).glb y > 35 outlier nodes)
-        model.traverse((obj) => {
-          if (obj.isMesh && /^(bendedtru|pCylinder)/i.test(obj.name || '')) {
-            obj.visible = false;
-          }
-        });
-
-        // Compute exact bounding box of visible station geometry only
-        const box = new THREE.Box3();
-        model.traverse((obj) => {
-          if (obj.isMesh && obj.visible) {
-            box.expandByObject(obj);
-          }
-        });
-        if (box.isEmpty()) box.setFromObject(model);
-
+        // Compute exact bounding box & center to (0, 0, 0), normalizing longest axis (~109 m span) to [-1, +1]
+        const box = new THREE.Box3().setFromObject(model);
         const size = new THREE.Vector3();
         const center = new THREE.Vector3();
         box.getSize(size);
@@ -542,10 +539,10 @@ export function createTargetDetailRenderer(renderer = null) {
         const wrapper = new THREE.Group();
         model.position.sub(center);
 
-        // Auto-align ANY NASA ISS GLB cleanly to LVLH orbital axes:
-        //   +X = Longest axis (109 m Integrated Truss & Solar Array Wings)
-        //   +Z = Medium axis (73 m Pressurized Modules Spine along Orbital Velocity)
-        //   +Y = Thinnest axis (20 m Zenith / Nadir normal facing Earth)
+        // Auto-align NASA ISS model cleanly to LVLH orbital axes:
+        //   +X = Longest axis (~109 m Integrated Truss & Solar Array Wings)
+        //   +Z = Medium axis (~73 m Pressurized Modules Spine along Orbital Velocity)
+        //   +Y = Thinnest axis (~30 m Zenith / Nadir normal facing Earth)
         const axes = [
           { len: size.x, vec: new THREE.Vector3(1, 0, 0) },
           { len: size.y, vec: new THREE.Vector3(0, 1, 0) },
@@ -555,31 +552,23 @@ export function createTargetDetailRenderer(renderer = null) {
         const xSrc = axes[0].vec.clone();
         const zSrc = axes[1].vec.clone();
         const ySrc = new THREE.Vector3().crossVectors(zSrc, xSrc).normalize();
-        // Basis mapping source (xSrc, ySrc, zSrc) -> target (+X, +Y, +Z) is the transpose of [xSrc, ySrc, zSrc]
         const alignMat = new THREE.Matrix4().makeBasis(xSrc, ySrc, zSrc).transpose();
         wrapper.quaternion.setFromRotationMatrix(alignMat);
 
-        // Calibrate NASA GLB PBR materials for harsh vacuum sunlight & specular solar array glints
+        // Preserve original NASA PBR MeshStandardMaterial & WebP textures untouched; enable shadows & max anisotropy!
         model.traverse((obj) => {
-          if (!obj.isMesh || !obj.visible || !obj.material) return;
+          if (!obj.isMesh) return;
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+          if (!obj.material) return;
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           for (const mat of mats) {
-            if (mat.map) configureScientificTexture(mat.map, maxAnisotropy, false);
-            if (mat.emissiveMap) configureScientificTexture(mat.emissiveMap, maxAnisotropy, false);
-            if ('envMapIntensity' in mat) mat.envMapIntensity = 0.0;
-            if (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) {
-              const c = mat.color;
-              const isWarmGoldSolar = c && c.r > 0.30 && c.r > c.b * 1.35;
-              if (isWarmGoldSolar) {
-                mat.metalness = Math.max(mat.metalness ?? 0, 0.80);
-                mat.roughness = Math.min(mat.roughness ?? 1, 0.22);
-              } else {
-                mat.metalness = THREE.MathUtils.clamp(mat.metalness ?? 0.35, 0.14, 0.82);
-                mat.roughness = THREE.MathUtils.clamp(mat.roughness ?? 0.44, 0.20, 0.70);
-              }
-              mat.side = THREE.DoubleSide;
-              mat.needsUpdate = true;
-            }
+            if (mat.map) mat.map.anisotropy = maxAnisotropy;
+            if (mat.normalMap) mat.normalMap.anisotropy = maxAnisotropy;
+            if (mat.roughnessMap) mat.roughnessMap.anisotropy = maxAnisotropy;
+            if (mat.metalnessMap) mat.metalnessMap.anisotropy = maxAnisotropy;
+            if (mat.emissiveMap) mat.emissiveMap.anisotropy = maxAnisotropy;
+            mat.needsUpdate = true;
           }
         });
 
@@ -675,6 +664,25 @@ export function createTargetDetailRenderer(renderer = null) {
       issGroup.position.set(tPosX, tPosY, tPosZ);
       issGroup.scale.setScalar(rSafe);
 
+      // Tight directional shadow frustum locked directly around the ISS for crisp orbital self-shadows!
+      const shadowPad = Math.max(0.002, rSafe * 1.35);
+      issSunLight.castShadow = true;
+      issSunLight.target.position.set(tPosX, tPosY, tPosZ);
+      issSunLight.target.updateMatrixWorld();
+      issSunLight.position.set(
+        tPosX + sunHoriz.x * rSafe * 3.5,
+        tPosY + sunHoriz.y * rSafe * 3.5,
+        tPosZ + sunHoriz.z * rSafe * 3.5
+      );
+      const sc = issSunLight.shadow.camera;
+      sc.left = -shadowPad;
+      sc.right = shadowPad;
+      sc.top = shadowPad;
+      sc.bottom = -shadowPad;
+      sc.near = rSafe * 0.25;
+      sc.far = rSafe * 7.0;
+      sc.updateProjectionMatrix();
+
       // Authentic LVLH orbital orientation (+Z = velocity, -Y = nadir toward Earth, +X = starboard truss)
       const nadir = targetTelemetry.nadirDirHoriz || _upY;
       _issZ.copy(targetTelemetry.velDirHoriz || targetDir).normalize();
@@ -687,29 +695,36 @@ export function createTargetDetailRenderer(renderer = null) {
       issGroup.quaternion.setFromRotationMatrix(_issMat);
 
       // Nadir-directed cool-blue Earthshine reflects upward from Earth onto ISS underside!
-      issEarthshineDir.position.copy(nadir).multiplyScalar(25);
+      issEarthshineDir.target.position.set(tPosX, tPosY, tPosZ);
+      issEarthshineDir.target.updateMatrixWorld();
+      issEarthshineDir.position.set(
+        tPosX + nadir.x * rSafe * 4.0,
+        tPosY + nadir.y * rSafe * 4.0,
+        tPosZ + nadir.z * rSafe * 4.0
+      );
       const sf = targetTelemetry.sunlitFactor ?? 1.0;
       if (sf > 0.92) {
         issSunLight.color.setRGB(1.0, 0.99, 0.95);
-        issSunLight.intensity = 7.2; // Harsh blazing orbital sunlight for metallic solar glints!
-        issEarthshineDir.intensity = 0.52;
-        vacuumAmbient.intensity = 0.025;
+        issSunLight.intensity = 6.4; // Harsh blazing orbital sunlight for authentic metallic solar glints!
+        issEarthshineDir.intensity = 0.44;
+        vacuumAmbient.intensity = 0.02;
       } else if (sf > 0.04) {
         // Warm coppery sunset penumbra passing through Earth's stratosphere
         issSunLight.color.setRGB(1.0, 0.52 + 0.46 * sf, 0.22 + 0.74 * sf);
-        issSunLight.intensity = 7.2 * sf;
-        issEarthshineDir.intensity = 0.34;
-        vacuumAmbient.intensity = 0.02;
+        issSunLight.intensity = 6.4 * sf;
+        issEarthshineDir.intensity = 0.30;
+        vacuumAmbient.intensity = 0.015;
       } else {
         // Deep Earth shadow -> dramatic dark silhouette with faint blue Earthshine
         issSunLight.intensity = 0.0;
-        issEarthshineDir.intensity = 0.26;
-        vacuumAmbient.intensity = 0.018;
+        issEarthshineDir.intensity = 0.22;
+        vacuumAmbient.intensity = 0.012;
       }
       return;
     }
 
     // --- AUTHENTIC 2K NASA / SOLAR SYSTEM SCOPE PLANET RENDERING ---
+    issSunLight.castShadow = false;
     issGroup.visible = false;
     planetGroup.visible = true;
 
