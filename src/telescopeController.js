@@ -77,13 +77,32 @@ export function createTelescopeController({
   let slewOffsetRightRad = 0;
   let slewOffsetUpRad = 0;
 
-  // Observer coordinates & metadata
-  let siteId = 'auto';
-  let observerName = 'İstanbul, Türkiye';
+  // Observer coordinates & metadata (defaults to user's GPS location on telescope entry!)
+  let siteId = 'gps';
+  let observerName = 'GPS Konumum';
   let observerLat = 41.0082;
   let observerLon = 28.9784;
   let observerElevM = 40;
   let customLocation = false;
+  let hasGpsFix = false;
+
+  // Hydrate last granted GPS fix immediately for instant Frame-0 positioning while live GPS refreshes
+  try {
+    const savedGps = localStorage.getItem('seleno_gps_location');
+    if (savedGps) {
+      const parsed = JSON.parse(savedGps);
+      const lat = Number(parsed?.lat);
+      const lon = Number(parsed?.lon);
+      if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 89.5 && Math.abs(lon) <= 180) {
+        observerLat = lat;
+        observerLon = lon;
+        observerElevM = Number.isFinite(Number(parsed?.elevM)) ? Number(parsed.elevM) : 0;
+        hasGpsFix = true;
+      }
+    }
+  } catch (_) {
+    // Ignore storage access errors in private browsing
+  }
   let lastDriftRateArcsecPerSec = 14.2;
   let lastDriftCalcMs = 0;
 
@@ -199,6 +218,7 @@ export function createTelescopeController({
       siteId,
       observerName,
       customLocation,
+      hasGpsFix,
       observerLat,
       observerLon,
       observerElevM,
@@ -340,7 +360,7 @@ export function createTelescopeController({
 
     const date = getSimulationDate ? getSimulationDate() : new Date();
     const eph = computeRealTimeEphemeris(date, moonRadius);
-    if (siteId === 'auto' && !customLocation) {
+    if ((siteId === 'auto' && !customLocation) || (siteId === 'gps' && !hasGpsFix)) {
       const picked = findBestVisibleLocationForTarget(targetId, date, issTracker);
       observerLat = picked.lat;
       observerLon = picked.lon;
@@ -593,6 +613,18 @@ export function createTelescopeController({
     observerName = loc.name
       ? (loc.country && !String(loc.name).includes(loc.country) ? `${loc.name}, ${loc.country}` : loc.name)
       : `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`;
+
+    if (siteId === 'gps') {
+      hasGpsFix = true;
+      try {
+        localStorage.setItem(
+          'seleno_gps_location',
+          JSON.stringify({ lat: observerLat, lon: observerLon, elevM: observerElevM })
+        );
+      } catch (_) {
+        // Ignore storage write errors
+      }
+    }
 
     const date = getSimulationDate ? getSimulationDate() : new Date();
     refreshTelemetryNow(date);
@@ -974,6 +1006,8 @@ export function createTelescopeController({
       verticalFovDeg: targetFovDeg,
       lookDirHoriz: _lookDirHoriz,
       upDirHoriz: _upDirHoriz,
+      siteId,
+      hasGpsFix,
       observerName,
       driftArcsecPerSec: lastDriftRateArcsecPerSec,
       transitSec: (tfovDeg * 3600) / Math.max(0.5, lastDriftRateArcsecPerSec),

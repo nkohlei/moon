@@ -240,6 +240,7 @@ export function createTelescopeHUD({
 
   function selectLocationResult(loc) {
     if (!loc) return;
+    locationSelectionVersion++;
     cancelPendingSearch();
     telescopeController.setLocation(loc);
     if (locSearchEl) {
@@ -417,10 +418,101 @@ export function createTelescopeHUD({
     reticleEl.style.height = `${dia}px`;
   }
 
+  let wasTelescopeActive = false;
+  let gpsRequestInFlight = false;
+  let autoGpsDenied = false;
+  let locationSelectionVersion = 0;
+
+  function getGpsBtnDefaultLabel(lang) {
+    return lang === 'tr' ? 'GPS Konumum' : 'My GPS Location';
+  }
+
+  function requestGpsLocation({ isAuto = false } = {}) {
+    if (gpsRequestInFlight) return;
+    const lang = getLang();
+
+    if (!navigator.geolocation) {
+      if (isAuto) {
+        const snap = telescopeController.getStateSnapshot();
+        if (!snap.hasGpsFix && snap.siteId === 'gps') {
+          telescopeController.jumpToVisibleLocation();
+        }
+      } else if (gpsBtn) {
+        gpsBtn.textContent = lang === 'tr' ? 'GPS Desteklenmiyor' : 'GPS Unavailable';
+        setTimeout(() => {
+          gpsBtn.textContent = getGpsBtnDefaultLabel(getLang());
+        }, 2200);
+      }
+      return;
+    }
+
+    if (!isAuto) {
+      autoGpsDenied = false;
+      locationSelectionVersion++;
+    }
+    const reqVersion = locationSelectionVersion;
+    gpsRequestInFlight = true;
+
+    if (gpsBtn) {
+      gpsBtn.textContent = lang === 'tr' ? 'Konum Alınıyor...' : 'Locating...';
+      gpsBtn.disabled = true;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        gpsRequestInFlight = false;
+        autoGpsDenied = false;
+        const curLang = getLang();
+        if (gpsBtn) {
+          gpsBtn.disabled = false;
+          gpsBtn.textContent = getGpsBtnDefaultLabel(curLang);
+        }
+        // Respect manual location change made while auto-GPS was resolving
+        if (isAuto && reqVersion !== locationSelectionVersion) return;
+        telescopeController.setLocation({
+          id: 'gps',
+          name: getGpsBtnDefaultLabel(curLang),
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+          elevM: Number.isFinite(pos.coords.altitude) ? pos.coords.altitude : 0,
+        });
+      },
+      () => {
+        gpsRequestInFlight = false;
+        const curLang = getLang();
+        if (gpsBtn) {
+          gpsBtn.disabled = false;
+        }
+        if (isAuto) {
+          autoGpsDenied = true;
+          if (gpsBtn) gpsBtn.textContent = getGpsBtnDefaultLabel(curLang);
+          if (reqVersion === locationSelectionVersion) {
+            const snap = telescopeController.getStateSnapshot();
+            if (!snap.hasGpsFix && snap.siteId === 'gps') {
+              telescopeController.jumpToVisibleLocation();
+            }
+          }
+        } else if (gpsBtn) {
+          gpsBtn.textContent = curLang === 'tr' ? 'GPS İzni Yok' : 'GPS Denied';
+          setTimeout(() => {
+            gpsBtn.textContent = getGpsBtnDefaultLabel(getLang());
+          }, 2200);
+        }
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+    );
+  }
+
   function syncControlsFromState(state) {
     if (!state) return;
     const lang = getLang();
     const isActive = state.active;
+    const justEntered = isActive && !wasTelescopeActive;
+    wasTelescopeActive = isActive;
+
+    if (justEntered && state.siteId === 'gps' && !autoGpsDenied) {
+      requestGpsLocation({ isAuto: true });
+    }
 
     if (rootEl) {
       rootEl.classList.toggle('active', isActive);
@@ -459,17 +551,30 @@ export function createTelescopeHUD({
       phaseFootEl.classList.toggle('visible', state.targetId === 'moon');
     }
 
+    const displayLocName = state.siteId === 'gps' && state.hasGpsFix
+      ? getGpsBtnDefaultLabel(lang)
+      : (state.observerName || (lang === 'tr' ? 'Özel Konum' : 'Custom Location'));
+
     if (activeLocNameEl) {
-      const label = state.observerName || (lang === 'tr' ? 'Özel Konum' : 'Custom Location');
-      activeLocNameEl.textContent = label;
-      activeLocNameEl.title = label;
+      activeLocNameEl.textContent = displayLocName;
+      activeLocNameEl.title = displayLocName;
+    }
+
+    if (gpsBtn) {
+      gpsBtn.classList.toggle('active', state.siteId === 'gps');
+      if (!gpsRequestInFlight) {
+        gpsBtn.textContent = getGpsBtnDefaultLabel(lang);
+      }
+    }
+    if (autoLocBtn) {
+      autoLocBtn.classList.toggle('active', state.siteId === 'auto');
     }
 
     if (locReadoutEl) {
       const ns = lang === 'tr' ? (state.observerLat >= 0 ? 'K' : 'G') : (state.observerLat >= 0 ? 'N' : 'S');
       const ew = lang === 'tr' ? (state.observerLon >= 0 ? 'D' : 'B') : (state.observerLon >= 0 ? 'E' : 'W');
       const coords = `${Math.abs(state.observerLat).toFixed(2)}°${ns} · ${Math.abs(state.observerLon).toFixed(2)}°${ew}`;
-      locReadoutEl.textContent = state.observerName ? `${state.observerName} (${coords})` : coords;
+      locReadoutEl.textContent = displayLocName ? `${displayLocName} (${coords})` : coords;
     }
 
     if (latInputEl && document.activeElement !== latInputEl) {
@@ -696,7 +801,10 @@ export function createTelescopeHUD({
         const ns = lang === 'tr' ? (topo.latDeg >= 0 ? 'K' : 'G') : (topo.latDeg >= 0 ? 'N' : 'S');
         const ew = lang === 'tr' ? (topo.lonDeg >= 0 ? 'D' : 'B') : (topo.lonDeg >= 0 ? 'E' : 'W');
         const coords = `${Math.abs(topo.latDeg).toFixed(2)}°${ns} · ${Math.abs(topo.lonDeg).toFixed(2)}°${ew}`;
-        locReadoutEl.textContent = frameState.observerName ? `${frameState.observerName} (${coords})` : coords;
+        const obsLabel = frameState.siteId === 'gps' && frameState.hasGpsFix
+          ? getGpsBtnDefaultLabel(lang)
+          : frameState.observerName;
+        locReadoutEl.textContent = obsLabel ? `${obsLabel} (${coords})` : coords;
       }
     }
 
@@ -800,47 +908,18 @@ export function createTelescopeHUD({
   controlsPanelEl?.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
 
   autoLocBtn?.addEventListener('click', () => {
+    locationSelectionVersion++;
     telescopeController.jumpToVisibleLocation();
     closeSearchDropdown();
   });
 
   gpsBtn?.addEventListener('click', () => {
-    const lang = getLang();
-    if (!navigator.geolocation) {
-      if (gpsBtn) {
-        const orig = gpsBtn.textContent;
-        gpsBtn.textContent = lang === 'tr' ? 'GPS Desteklenmiyor' : 'GPS Unavailable';
-        setTimeout(() => { gpsBtn.textContent = orig; }, 2200);
-      }
-      return;
-    }
-    const origText = gpsBtn.textContent;
-    gpsBtn.textContent = lang === 'tr' ? 'Konum Alınıyor...' : 'Locating...';
-    gpsBtn.disabled = true;
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        gpsBtn.disabled = false;
-        gpsBtn.textContent = origText;
-        telescopeController.setLocation({
-          id: 'gps',
-          name: lang === 'tr' ? 'GPS Konumum' : 'My GPS Location',
-          lat: pos.coords.latitude,
-          lon: pos.coords.longitude,
-          elevM: Number.isFinite(pos.coords.altitude) ? pos.coords.altitude : 0,
-        });
-      },
-      () => {
-        gpsBtn.disabled = false;
-        gpsBtn.textContent = lang === 'tr' ? 'GPS İzni Yok' : 'GPS Denied';
-        setTimeout(() => { gpsBtn.textContent = origText; }, 2200);
-      },
-      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
-    );
+    requestGpsLocation({ isAuto: false });
   });
 
   const applyCustomCoords = () => {
     if (!latInputEl || !lonInputEl) return;
+    locationSelectionVersion++;
     const lang = getLang();
     const lat = Number(latInputEl.value);
     const lon = Number(lonInputEl.value);
@@ -884,7 +963,10 @@ export function createTelescopeHUD({
     telescopeController.setReticleVisible(!s.reticleVisible);
   });
 
-  horizonAutoBtn?.addEventListener('click', () => telescopeController.jumpToVisibleLocation());
+  horizonAutoBtn?.addEventListener('click', () => {
+    locationSelectionVersion++;
+    telescopeController.jumpToVisibleLocation();
+  });
   horizonRiseBtn?.addEventListener('click', () => telescopeController.jumpToNextMoonrise());
 
   buildTargetGrid();
