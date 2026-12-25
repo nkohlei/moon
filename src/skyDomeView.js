@@ -5,20 +5,22 @@ import { computeDiurnalSkyTrack } from './ephemerisService.js';
 /**
  * Observatory-Grade 3D Celestial Hemisphere Sky-Dome View.
  *
- * - Gently curved realistic grassy hilltop earth terrain (with 3D instanced swaying grass blades
- *   and beveled soil cross-section rim) framed by an engraved 360° horizon compass bezel.
- * - Sculpted 3D Child + Refractor Telescope on Tripod standing on the hilltop at (0, 0, 0),
- *   tracking the Moon's exact live Azimuth & Altitude in real time.
- * - Exact unified optical origin O_EYE = (0, 0.96, 0): Telescope optical tube axis, 3D sightline ray,
- *   Altitude elevation wedge top edge, Celestial Hemisphere graticule, Moon position, and
- *   First-Person Center View camera are 100% collinear and mathematically aligned!
- * - Real 3D Moon oriented with the exact Lunar-ME/PA -> Local Horizontal ENU transformation matrix
- *   (exact real Near Side, libration, parallactic tilt, and live solar phase lighting!).
+ * - Gently curved lush green grassy hilltop seated FLUSH at y = 0 along the 360° horizon compass rim
+ *   (with procedural 2048px natural meadow grass/soil PBR textures + dense fine multi-blade curved
+ *   grass clumps — zero cartoon cones!).
+ * - Everything astronomical (Horizon 0° ring, Compass bezel, 15°..75° Almucantars, Meridians,
+ *   24h Diurnal Track, Rise/Peak/Set, Moon, Sightline, Altitude Wedge) originates cleanly at y = 0.
+ * - Sculpted 3D Child + Refractor Telescope stand firmly on the grassy ground and shift smoothly
+ *   along the Moon's azimuth so the telescope's optical pivot sits DEAD-ON the exact (0,0,0) -> Moon
+ *   sightline ray & Altitude Wedge upper edge (100% collinear telescope & elevation geometry!).
+ * - Full real-time Day / Golden-Hour / Twilight / Starry-Night Sky-Dome color & atmospheric lighting!
+ * - Real 3D Moon oriented with the exact Lunar-ME/PA -> Local Horizontal ENU transformation matrix.
  */
 
 const DOME_RADIUS = 10.0;
-const EYE_HEIGHT = 0.96;      // Unified optical origin: telescope pivot = horizon 0° = first-person eye!
-const GROUND_RIM_Y = -0.78;   // Gentle convex Earth hilltop curvature dropping smoothly from 0 at center to -0.78 at rim
+const HILL_PEAK_Y = 0.30;        // Gentle convex meadow hilltop: +0.30 at center, cleanly 0.0 at horizon rim!
+const TELESCOPE_PIVOT_H = 0.96;  // Mount optical pivot height above the ground under the tripod
+const MAX_HORIZ_OFFSET = 2.65;   // Keeps child & tripod gracefully inside the hilltop clearing
 const DEG2RAD = Math.PI / 180;
 
 function azAltToDomeVec(azDeg, altDeg, radius = DOME_RADIUS, target = new THREE.Vector3()) {
@@ -33,24 +35,20 @@ function azAltToDomeVec(azDeg, altDeg, radius = DOME_RADIUS, target = new THREE.
 }
 
 /**
- * Smooth gently curved convex Earth hilltop surface y(x, z):
- *  - Flat smooth hilltop plateau around center (r < 0.95) at y = 0.0 so child's boots & tripod sit flush.
- *  - Smooth convex Earth curvature tapering cleanly to GROUND_RIM_Y (-0.78) at r = DOME_RADIUS.
- *  - Subtle organic rolling meadow relief in the mid-zone (zero distortion at center or outer rim).
+ * Smooth gently curved green meadow hilltop seated FLUSH at y = 0 along the r = DOME_RADIUS rim:
+ *  - Smooth cosine convex rise to +HILL_PEAK_Y (+0.30) at center (0, 0).
+ *  - Guaranteed y = 0.000 at r = DOME_RADIUS so Horizon 0° ring, Compass Bezel & Grassy Earth meet cleanly!
  */
 function getGroundY(x, z) {
   const r = Math.hypot(x, z);
   const t = THREE.MathUtils.clamp(r / DOME_RADIUS, 0, 1);
-  // Smooth plateau near r=0 transitioning smoothly to convex curvature at rim
-  const tCurve = THREE.MathUtils.smoothstep(t, 0.06, 1.0);
-  const baseCurve = GROUND_RIM_Y * Math.pow(tCurve, 1.68);
-  // Gentle natural meadow undulations strictly between r=1.4 and r=9.2
-  const midMask = Math.sin(t * Math.PI) * THREE.MathUtils.smoothstep(t, 0.12, 0.32) * (1.0 - THREE.MathUtils.smoothstep(t, 0.80, 0.98));
+  const hill = HILL_PEAK_Y * 0.5 * (1.0 + Math.cos(t * Math.PI));
+  const undulMask = Math.sin(t * Math.PI) * THREE.MathUtils.smoothstep(t, 0.14, 0.32);
   const undul =
-    (Math.sin(x * 0.42 + 0.6) * Math.cos(z * 0.38 - 0.4) * 0.085 +
-      Math.sin((x + z) * 0.68) * 0.04) *
-    midMask;
-  return baseCurve + undul;
+    (Math.sin(x * 0.44 + 0.5) * Math.cos(z * 0.39 - 0.3) * 0.042 +
+      Math.sin((x - z) * 0.70) * 0.020) *
+    undulMask;
+  return hill + undul;
 }
 
 function formatCardinal(azDeg, lang) {
@@ -87,10 +85,90 @@ function createSoftGlowSpriteTexture(innerRgba, midRgba, outerRgba) {
   return tex;
 }
 
+/**
+ * Generates a rich, tactile 1024×1024 seamless procedural Meadow Grass & Topsoil texture
+ * painted with thousands of fine layered organic grass strokes, moss mottling & natural soil grain.
+ */
+function createMeadowGrassTexture(maxAniso = 8) {
+  const size = 1024;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+
+  // Rich organic meadow soil/moss undercoat
+  ctx.fillStyle = '#2c4223';
+  ctx.fillRect(0, 0, size, size);
+
+  let seed = 42071;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // 1. Soft organic mottled meadow & earthy soil patches (seamless wrap)
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 24 + rand() * 88;
+    const isSoil = rand() < 0.20;
+    const col = isSoil
+      ? `rgba(${56 + Math.floor(rand() * 26)}, ${45 + Math.floor(rand() * 18)}, ${31 + Math.floor(rand() * 14)}, ${0.14 + rand() * 0.16})`
+      : `rgba(${42 + Math.floor(rand() * 52)}, ${76 + Math.floor(rand() * 58)}, ${32 + Math.floor(rand() * 28)}, ${0.12 + rand() * 0.16})`;
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        if (x + ox + r < 0 || x + ox - r > size || y + oy + r < 0 || y + oy - r > size) continue;
+        const g = ctx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        g.addColorStop(0, col);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // 2. Thousands of fine overlapping curved grass micro-fibers (natural directionless turf!)
+  const palette = [
+    '#345427', '#3f632e', '#4b7335', '#58823c', '#2b4721',
+    '#668a44', '#4e6932', '#3a572a', '#75914d',
+  ];
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 16000; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const ang = rand() * Math.PI * 2;
+    const len = 5 + rand() * 14;
+    const bend = (rand() - 0.5) * 4.5;
+    const ex = x + Math.cos(ang) * len;
+    const ey = y + Math.sin(ang) * len;
+    const cx = (x + ex) * 0.5 - Math.sin(ang) * bend;
+    const cy = (y + ey) * 0.5 + Math.cos(ang) * bend;
+
+    ctx.strokeStyle = palette[Math.floor(rand() * palette.length)];
+    ctx.globalAlpha = 0.28 + rand() * 0.42;
+    ctx.lineWidth = 0.7 + rand() * 1.15;
+
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(cx, cy, ex, ey);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1.0;
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = Math.min(8, maxAniso);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 // ============================================================================
-// CUSTOM GLSL REALISTIC CURVED GRASSY EARTH HILLTOP SHADER
-// Procedural multi-octave organic meadow grass + rich dark loamy soil + subtle
-// clearing under the tripod, dynamically lit by real-time Moonlight & Sunlight!
+// CUSTOM GLSL REALISTIC LUSH GRASSY HILLTOP SHADER (y = 0 at rim, +0.30 at peak)
+// Stays clearly natural green grass in BOTH Moonlit Night AND Sunlit Day!
 // ============================================================================
 const TERRAIN_VERT = /* glsl */ `
 varying vec3 vWorldPos;
@@ -104,19 +182,21 @@ void main() {
 `;
 
 const TERRAIN_FRAG = /* glsl */ `
+uniform sampler2D uGrassMap;
 uniform float uRadius;
 uniform vec3 uSunDir;
 uniform float uSunAltDeg;
 uniform vec3 uMoonDir;
 uniform float uMoonIllum;
+uniform vec2 uObserverXZ;
 uniform float uSubHorizonActive;
 
 varying vec3 vWorldPos;
 varying vec3 vNormalW;
 
 float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.12);
   return fract(p.x * p.y);
 }
 
@@ -124,11 +204,11 @@ float noise2(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
 }
 
 float fbm(vec2 p) {
@@ -137,7 +217,7 @@ float fbm(vec2 p) {
   mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
   for (int i = 0; i < 4; i++) {
     v += a * noise2(p);
-    p = m * p * 2.03;
+    p = m * p * 2.02;
     a *= 0.5;
   }
   return v;
@@ -148,69 +228,72 @@ void main() {
   if (r > 1.002) discard;
 
   vec2 p = vWorldPos.xz;
-  float macro = fbm(p * 0.42 + vec2(3.1, 1.7));
-  float mid = fbm(p * 1.95 - vec2(1.4, 2.8));
-  float micro = noise2(p * 13.5) * 0.65 + noise2(p * 31.0) * 0.35;
 
-  // Natural worn earth / pebble observatory pad right beneath child & tripod (r < 0.088)
-  float padMask = 1.0 - smoothstep(0.058, 0.115, r);
-  // Organic soil patches scattered subtly across meadow slope
-  float soilNoise = smoothstep(0.56, 0.80, macro * 0.72 + mid * 0.28);
-  float soilMix = clamp(padMask * 0.86 + soilNoise * 0.46 + smoothstep(0.89, 1.0, r) * 0.38, 0.0, 1.0);
+  // Dual-scale seamless meadow turf sampling (zero repetition, razor sharp up close!)
+  vec3 turfFine = texture2D(uGrassMap, p * 0.26).rgb;
+  vec3 turfBroad = texture2D(uGrassMap, p * 0.078 + vec2(0.37, 0.19)).rgb;
+  vec3 meadowAlbedo = mix(turfBroad, turfFine, 0.64);
 
-  // Authentic natural meadow greens (never neon!) + rich dark loamy topsoil
-  vec3 deepGrass = vec3(0.11, 0.185, 0.095);
-  vec3 oliveGrass = vec3(0.18, 0.265, 0.125);
-  vec3 dryGrass = vec3(0.24, 0.275, 0.155);
-  vec3 grassCol = mix(deepGrass, oliveGrass, mid);
-  grassCol = mix(grassCol, dryGrass, smoothstep(0.45, 0.85, macro) * 0.42);
-  grassCol *= (0.82 + 0.36 * micro);
+  // Subtle organic meadow color modulation + gentle loamy soil peeking near footpaths & outer edge
+  float macro = fbm(p * 0.36 + vec2(2.3, 4.1));
+  float micro = noise2(p * 8.5);
+  meadowAlbedo *= (0.86 + 0.34 * macro);
+  meadowAlbedo = mix(meadowAlbedo, meadowAlbedo * vec3(0.92, 1.08, 0.85), 0.35);
 
-  vec3 darkSoil = vec3(0.15, 0.12, 0.092);
-  vec3 warmSoil = vec3(0.24, 0.19, 0.142);
-  vec3 soilCol = mix(darkSoil, warmSoil, mid * 0.75 + micro * 0.25);
+  // Small natural earth clearing directly beneath the child's boots & tripod
+  float distObs = length(p - uObserverXZ);
+  float obsDirt = (1.0 - smoothstep(0.42, 0.92, distObs)) * 0.55;
+  float rimSoil = smoothstep(0.92, 1.0, r) * 0.42;
+  vec3 loamySoil = vec3(0.24, 0.19, 0.14) * (0.82 + 0.36 * micro);
+  vec3 albedo = mix(meadowAlbedo, loamySoil, clamp(obsDirt + rimSoil, 0.0, 0.72));
 
-  vec3 albedo = mix(grassCol, soilCol, soilMix);
+  // Procedural grass turf micro-bump normal so moonlight & sunlight graze the curved hill organically
+  float h0 = dot(turfFine, vec3(0.3, 0.6, 0.1));
+  float hx = dot(texture2D(uGrassMap, (p + vec2(0.05, 0.0)) * 0.26).rgb, vec3(0.3, 0.6, 0.1));
+  float hz = dot(texture2D(uGrassMap, (p + vec2(0.0, 0.05)) * 0.26).rgb, vec3(0.3, 0.6, 0.1));
+  vec3 N = normalize(vNormalW + vec3((h0 - hx) * 1.35, 0.0, (h0 - hz) * 1.35));
 
-  // Fine procedural grass/soil bump normal perturbation
-  float h0 = mid * 0.55 + micro * 0.45;
-  float hx = fbm((p + vec2(0.07, 0.0)) * 1.95 - vec2(1.4, 2.8)) * 0.55 + noise2((p + vec2(0.07, 0.0)) * 13.5) * 0.45;
-  float hz = fbm((p + vec2(0.0, 0.07)) * 1.95 - vec2(1.4, 2.8)) * 0.55 + noise2((p + vec2(0.0, 0.07)) * 13.5) * 0.45;
-  vec3 N = normalize(vNormalW + vec3((h0 - hx) * 1.45, 0.0, (h0 - hz) * 1.45));
-
-  // Real-time atmospheric & astronomical lighting (Night Moonlit -> Twilight -> Daylight!)
-  float dayFactor = smoothstep(-5.0, 14.0, uSunAltDeg);
-  float twiFactor = smoothstep(-15.0, 1.0, uSunAltDeg) * (1.0 - smoothstep(1.0, 14.0, uSunAltDeg));
+  // Real-time Day / Golden-Hour / Twilight / Moonlit-Night meadow illumination!
+  float dayFactor = smoothstep(-3.0, 14.0, uSunAltDeg);
+  float golden = smoothstep(-6.0, 3.0, uSunAltDeg) * (1.0 - smoothstep(3.0, 16.0, uSunAltDeg));
+  float twilight = smoothstep(-16.0, -2.0, uSunAltDeg) * (1.0 - smoothstep(-2.0, 8.0, uSunAltDeg));
 
   float ndlSun = max(dot(N, normalize(uSunDir)), 0.0);
-  float ndlMoon = max(dot(N, normalize(uMoonDir)), 0.0) * smoothstep(-3.0, 6.0, uMoonDir.y * 90.0);
+  float ndlMoon = max(dot(N, normalize(uMoonDir)), 0.0) * smoothstep(-4.0, 6.0, uMoonDir.y * 90.0);
 
-  vec3 sunLight = vec3(1.05, 0.98, 0.88) * ndlSun * (dayFactor * 1.35 + twiFactor * 0.45);
-  vec3 twiLight = vec3(0.42, 0.30, 0.26) * twiFactor * (0.28 + 0.35 * ndlSun);
-  vec3 moonLightCol = vec3(0.46, 0.56, 0.74) * ndlMoon * (0.26 + 0.44 * uMoonIllum);
-  vec3 nightSkyAmbient = mix(vec3(0.11, 0.14, 0.20), vec3(0.28, 0.34, 0.42), dayFactor);
+  // Calibrated so night meadow is clearly readable lush moonlit green grass (never pitch black!)
+  vec3 nightAmbient = vec3(0.30, 0.42, 0.44);
+  vec3 dayAmbient = vec3(0.56, 0.66, 0.72);
+  vec3 ambient = mix(nightAmbient, dayAmbient, dayFactor);
 
-  // Subtle warm local observatory lantern/rim glow right around the child & telescope at center
-  float centerGlow = exp(-r * r * 38.0) * 0.34;
-  vec3 warmPadLight = vec3(0.95, 0.82, 0.64) * centerGlow;
+  vec3 sunKey = vec3(1.18, 1.08, 0.94) * ndlSun * dayFactor * 1.15;
+  vec3 goldenKey = vec3(1.22, 0.72, 0.42) * (0.25 + 0.75 * ndlSun) * golden * 0.85;
+  vec3 twiFill = vec3(0.42, 0.34, 0.52) * twilight * 0.45;
+  vec3 moonKey = vec3(0.62, 0.78, 0.94) * ndlMoon * (0.38 + 0.52 * uMoonIllum) * (1.0 - dayFactor * 0.7);
 
-  vec3 lit = albedo * (nightSkyAmbient + sunLight + twiLight + moonLightCol + warmPadLight);
+  // Gentle soft lantern warmth right around the child & telescope
+  float obsGlow = exp(-distObs * distObs * 1.15) * 0.32 * (1.0 - dayFactor * 0.75);
+  vec3 lanternLight = vec3(0.98, 0.86, 0.66) * obsGlow;
 
-  // Subtle translucent cardinal surveyor hairlines (discreet & refined)
-  float axX = smoothstep(0.022, 0.004, abs(p.x)) * smoothstep(0.08, 0.14, r);
-  float axZ = smoothstep(0.022, 0.004, abs(p.z)) * smoothstep(0.08, 0.14, r);
-  lit += vec3(0.68, 0.76, 0.86) * max(axX, axZ) * 0.045;
+  vec3 lit = albedo * (ambient + sunKey + goldenKey + twiFill + moonKey + lanternLight);
 
-  // Soft dark earth vignette right at the outer stone bezel seam
-  lit *= mix(1.0, 0.72, smoothstep(0.90, 1.0, r));
+  // Very subtle cardinal surveyor lines (never distracting from the natural grassy hill)
+  float axX = smoothstep(0.020, 0.004, abs(p.x)) * smoothstep(0.08, 0.14, r);
+  float axZ = smoothstep(0.020, 0.004, abs(p.z)) * smoothstep(0.08, 0.14, r);
+  lit += vec3(0.82, 0.90, 0.86) * max(axX, axZ) * 0.045;
 
-  // Gently translucent ONLY when Moon is below horizon so user can see sub-horizon trajectory beneath!
+  // Soft edge shadow meeting the compass bezel
+  lit *= mix(1.0, 0.78, smoothstep(0.91, 1.0, r));
+
   float alpha = mix(1.0, 0.68, uSubHorizonActive);
   gl_FragColor = vec4(lit, alpha);
 }
 `;
 
-// Custom GLSL Translucent Frosted-Glass Celestial Hemisphere Shell
+// ============================================================================
+// CUSTOM GLSL REAL-TIME DAY / GOLDEN-HOUR / TWILIGHT / NIGHT SKY-DOME SHADER
+// Physically responsive local sky color based on exact Sun Altitude & Azimuth!
+// ============================================================================
 const DOME_VERT = /* glsl */ `
 varying vec3 vNormalW;
 varying vec3 vPosW;
@@ -235,27 +318,60 @@ void main() {
   vec3 N = normalize(vNormalW);
   vec3 V = normalize(cameraPosition - vPosW);
   float ndotv = abs(dot(N, V));
-  float fresnel = pow(1.0 - ndotv, 2.35);
+  float fresnel = pow(1.0 - ndotv, 2.2);
 
   float altFrac = clamp(vLocalDir.y, 0.0, 1.0);
+  vec3 sunD = normalize(uSunDir);
+  float sunCos = max(dot(vLocalDir, sunD), 0.0);
 
-  float twilight = smoothstep(-16.0, 2.0, uSunAltDeg) * (1.0 - smoothstep(2.0, 18.0, uSunAltDeg));
-  float daylight = smoothstep(-2.0, 18.0, uSunAltDeg);
+  // Four smooth physical solar-elevation sky regimes:
+  //   1. Deep Night       (sunAlt < -14°)
+  //   2. Blue/Violet Twi  (-14° .. -2°)
+  //   3. Golden Hr/Sunset (-4° .. +10°)
+  //   4. Clear Blue Day   (+8° .. +90°)
+  float twiW = smoothstep(-16.0, -6.0, uSunAltDeg) * (1.0 - smoothstep(-2.0, 8.0, uSunAltDeg));
+  float goldW = smoothstep(-5.0, 2.0, uSunAltDeg) * (1.0 - smoothstep(4.0, 16.0, uSunAltDeg));
+  float dayW = smoothstep(0.0, 16.0, uSunAltDeg);
 
-  vec3 nightTint = mix(vec3(0.07, 0.10, 0.16), vec3(0.02, 0.03, 0.06), pow(altFrac, 0.65));
-  vec3 twilightTint = mix(vec3(0.22, 0.18, 0.24), vec3(0.07, 0.12, 0.24), pow(altFrac, 0.55));
-  vec3 dayTint = mix(vec3(0.18, 0.28, 0.44), vec3(0.08, 0.16, 0.30), pow(altFrac, 0.55));
+  // 1. Night Sky: velvety midnight indigo-navy gradient
+  vec3 nightZenith = vec3(0.025, 0.042, 0.095);
+  vec3 nightHorizon = vec3(0.068, 0.110, 0.205);
+  vec3 nightCol = mix(nightHorizon, nightZenith, pow(altFrac, 0.58));
 
-  vec3 skyCol = mix(nightTint, twilightTint, twilight * 0.72);
-  skyCol = mix(skyCol, dayTint, daylight * 0.52);
+  // 2. Twilight Sky: royal indigo zenith -> violet-rose & warm copper horizon toward Sun
+  vec3 twiZenith = vec3(0.055, 0.115, 0.285);
+  vec3 twiHorizon = vec3(0.24, 0.19, 0.34);
+  vec3 twiCol = mix(twiHorizon, twiZenith, pow(altFrac, 0.52));
+  twiCol += vec3(0.68, 0.32, 0.18) * pow(sunCos, 3.0) * pow(1.0 - altFrac, 1.8) * 0.72;
 
-  float sunAlign = pow(max(dot(vLocalDir, normalize(uSunDir)), 0.0), 4.0);
-  skyCol += vec3(0.45, 0.34, 0.22) * sunAlign * (twilight * 0.32 + daylight * 0.14);
+  // 3. Golden Hour / Sunrise-Sunset: azure zenith -> luminous amber-peach horizon glow
+  vec3 goldZenith = vec3(0.11, 0.26, 0.56);
+  vec3 goldHorizon = vec3(0.76, 0.48, 0.28);
+  vec3 goldCol = mix(goldHorizon, goldZenith, pow(altFrac, 0.46));
+  goldCol += vec3(0.95, 0.62, 0.30) * pow(sunCos, 2.6) * pow(1.0 - altFrac, 1.3) * 0.65;
 
-  float horizonBand = pow(1.0 - altFrac, 5.0) * 0.20;
-  vec3 rimCol = vec3(0.76, 0.83, 0.95);
-  vec3 finalCol = skyCol + rimCol * (fresnel * 0.32 + horizonBand * 0.42);
-  float alpha = clamp(0.04 + fresnel * 0.22 + horizonBand * 0.11 + daylight * 0.05, 0.035, 0.32);
+  // 4. Clear Atmospheric Daytime: deep sapphire azure zenith -> bright airy horizon blue
+  vec3 dayZenith = vec3(0.11, 0.34, 0.72);
+  vec3 dayMid = vec3(0.28, 0.56, 0.88);
+  vec3 dayHorizon = vec3(0.62, 0.80, 0.96);
+  vec3 dayCol = mix(dayHorizon, dayMid, smoothstep(0.0, 0.36, altFrac));
+  dayCol = mix(dayCol, dayZenith, smoothstep(0.30, 0.95, altFrac));
+  dayCol += vec3(0.45, 0.44, 0.38) * pow(sunCos, 6.0) * 0.35;
+
+  // Blend smoothly across regimes
+  vec3 skyCol = nightCol;
+  skyCol = mix(skyCol, twiCol, twiW);
+  skyCol = mix(skyCol, goldCol, goldW);
+  skyCol = mix(skyCol, dayCol, dayW);
+
+  // Subtle architectural glass rim sheen (stronger at night, airy & natural during day!)
+  float horizonGlow = pow(1.0 - altFrac, 4.5);
+  vec3 rimTint = mix(vec3(0.68, 0.78, 0.96), vec3(0.86, 0.94, 1.0), dayW);
+  vec3 finalCol = skyCol + rimTint * (fresnel * mix(0.28, 0.18, dayW) + horizonGlow * mix(0.10, 0.14, dayW));
+
+  // Clear unmistakable sky fill: translucent glass at night (~14%..34%), vivid atmospheric sky during day (~42%..68%)!
+  float baseAlpha = mix(0.13, 0.46, dayW) + twiW * 0.16 + goldW * 0.24;
+  float alpha = clamp(baseAlpha + fresnel * mix(0.24, 0.18, dayW) + horizonGlow * 0.12, 0.10, 0.72);
 
   gl_FragColor = vec4(finalCol, alpha);
 }
@@ -278,7 +394,6 @@ export function createSkyDomeView({
   const presetBtns = Array.from(document.querySelectorAll('.dome-preset-btn'));
   const hintRailEl = overlayEl ? overlayEl.querySelector('.dome-hint-rail') : null;
 
-  // HUD readout elements
   const targetTitleEl = document.getElementById('dome-target-title');
   const targetMetaEl = document.getElementById('dome-target-meta');
   const observerLocEl = document.getElementById('dome-observer-loc');
@@ -303,10 +418,10 @@ export function createSkyDomeView({
   let domeControls = null;
 
   // Dynamic 3D objects
+  let starFieldMat = null;
   let terrainMat = null;
+  let grassTuftsMat = null;
   let grassTuftsMesh = null;
-  let grassMat = null;
-  let celestialVaultGroup = null; // Centered at (0, EYE_HEIGHT, 0) — unified optical origin!
   let domeShellMat = null;
   let subHorizonGroup = null;
   let pulseRingMesh = null;
@@ -317,16 +432,16 @@ export function createSkyDomeView({
   let moonOrientGroup = null;
   let moonMesh = null;
   let moonLight = null;
+  let sceneAmbientLight = null;
   let targetHaloSprite = null;
   let targetReticleRing = null;
   let sunMarkerGroup = null;
 
   let sightlineGeom = null;
   let sightlineMat = null;
-  let horizonRefRayGeom = null;
   let plumbGeom = null;
   let plumbMat = null;
-  let groundRayGeom = null;
+  let groundRayLineMesh = null;
   let groundFootRing = null;
 
   let azSectorMesh = null;
@@ -342,18 +457,17 @@ export function createSkyDomeView({
   let transitMarkerMesh = null;
   let setMarkerMesh = null;
 
-  const CENTER_EYE = new THREE.Vector3(0, EYE_HEIGHT, 0);
+  const CENTER_EYE = new THREE.Vector3(0, HILL_PEAK_Y + TELESCOPE_PIVOT_H, 0);
   const EXTERIOR_FOV = 40;
   const CENTER_DEFAULT_FOV = 64;
   let targetCenterFov = CENTER_DEFAULT_FOV;
   let pinchStartDist = 0;
   let pinchStartFov = CENTER_DEFAULT_FOV;
 
-  // Projected DOM labels registry & scratch math objects
+  // Projected DOM labels registry & scratch vectors
   const labels = {};
   const _projV = new THREE.Vector3();
   const _tmpPos = new THREE.Vector3();
-  const _tmpWorldPos = new THREE.Vector3();
   const _tmpNorm = new THREE.Vector3();
   const _tmpLook = new THREE.Vector3();
   const _sunVec = new THREE.Vector3(1, 0.2, 0);
@@ -373,7 +487,6 @@ export function createSkyDomeView({
     endPreset: '3d',
   };
 
-  // Cached diurnal track & geometry memoization state (zero per-frame GC!)
   let lastTrackKey = '';
   let cachedTrack = null;
   let lastBuiltAz = NaN;
@@ -381,6 +494,7 @@ export function createSkyDomeView({
   let lastFrameState = null;
   let lastSimDate = null;
   let lastHudSyncMs = 0;
+  let lastBgSunBucket = NaN;
 
   function makeLabel(id, className, text = '') {
     if (!labelsLayerEl) return null;
@@ -412,10 +526,67 @@ export function createSkyDomeView({
   }
 
   /**
-   * Builds a high-resolution gently curved convex Earth hilltop terrain geometry
-   * + solid dark-soil diorama rim skirt meeting the 360° compass bezel cleanly.
+   * Builds a fine organic multi-blade curved grass-tuft BufferGeometry (7 delicate tapered,
+   * naturally arched grass blades per tuft, vertex-colored dark-root -> soft meadow-tip AO).
    */
-  function createCurvedGrassyTerrain() {
+  function createNaturalGrassTuftGeometry() {
+    const positions = [];
+    const normals = [];
+    const colors = [];
+
+    const bladeCount = 7;
+    for (let b = 0; b < bladeCount; b++) {
+      const yaw = (b / bladeCount) * Math.PI * 2 + (b % 2) * 0.35;
+      const baseOffR = b === 0 ? 0.0 : 0.012 + (b % 3) * 0.008;
+      const bx = Math.cos(yaw) * baseOffR;
+      const bz = Math.sin(yaw) * baseOffR;
+
+      const h = 0.068 + ((b * 37) % 10) * 0.0065; // Delicate, child-boot-scale meadow blades (7–13 cm!)
+      const lean = 0.025 + ((b * 19) % 7) * 0.006;
+      const w0 = 0.0085;
+      const w1 = 0.0052;
+
+      const dirX = Math.cos(yaw);
+      const dirZ = Math.sin(yaw);
+      const perpX = -dirZ;
+      const perpZ = dirX;
+
+      // 3-tier curved ribbon blade (base -> mid arch -> pointed tip)
+      const p0L = [bx - perpX * w0, 0.0, bz - perpZ * w0];
+      const p0R = [bx + perpX * w0, 0.0, bz + perpZ * w0];
+      const p1L = [bx + dirX * lean * 0.38 - perpX * w1, h * 0.54, bz + dirZ * lean * 0.38 - perpZ * w1];
+      const p1R = [bx + dirX * lean * 0.38 + perpX * w1, h * 0.54, bz + dirZ * lean * 0.38 + perpZ * w1];
+      const p2 = [bx + dirX * lean, h, bz + dirZ * lean];
+
+      const nrm = [dirX * 0.35, 0.92, dirZ * 0.35];
+      const cRoot = [0.42, 0.48, 0.38];
+      const cMid = [0.76, 0.88, 0.68];
+      const cTip = [1.0, 1.08, 0.88];
+
+      const pushTri = (a, bPt, cPt, ca, cb, cc) => {
+        positions.push(...a, ...bPt, ...cPt);
+        normals.push(...nrm, ...nrm, ...nrm);
+        colors.push(...ca, ...cb, ...cc);
+      };
+
+      pushTri(p0L, p0R, p1R, cRoot, cRoot, cMid);
+      pushTri(p0L, p1R, p1L, cRoot, cMid, cMid);
+      pushTri(p1L, p1R, p2, cMid, cMid, cTip);
+    }
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    return geom;
+  }
+
+  /**
+   * Builds the lush, gently curved grassy meadow hilltop seated FLUSH at y = 0 along r = DOME_RADIUS,
+   * complete with procedural 1024px meadow turf texture, beveled dark soil diorama base,
+   * and 1,600 fine curved multi-blade grass clumps (1 single InstancedMesh draw call!).
+   */
+  function createCurvedGrassyTerrain(maxAniso) {
     const group = new THREE.Group();
 
     const radialSegs = 64;
@@ -423,9 +594,7 @@ export function createSkyDomeView({
     const positions = [];
     const indices = [];
 
-    // Center vertex
     positions.push(0, getGroundY(0, 0), 0);
-
     for (let ir = 1; ir <= radialSegs; ir++) {
       const r = (ir / radialSegs) * DOME_RADIUS;
       for (let ia = 0; ia < angSegs; ia++) {
@@ -436,13 +605,10 @@ export function createSkyDomeView({
       }
     }
 
-    // Center fan
     for (let ia = 0; ia < angSegs; ia++) {
       const next = (ia + 1) % angSegs;
       indices.push(0, 1 + next, 1 + ia);
     }
-
-    // Concentric rings
     for (let ir = 1; ir < radialSegs; ir++) {
       const ringStart = 1 + (ir - 1) * angSegs;
       const nextStart = 1 + ir * angSegs;
@@ -462,15 +628,19 @@ export function createSkyDomeView({
     geom.setIndex(indices);
     geom.computeVertexNormals();
 
+    const grassMap = createMeadowGrassTexture(maxAniso);
+
     terrainMat = new THREE.ShaderMaterial({
       vertexShader: TERRAIN_VERT,
       fragmentShader: TERRAIN_FRAG,
       uniforms: {
+        uGrassMap: { value: grassMap },
         uRadius: { value: DOME_RADIUS },
         uSunDir: { value: new THREE.Vector3(0, -1, 0) },
         uSunAltDeg: { value: -20.0 },
         uMoonDir: { value: new THREE.Vector3(0, 1, 0) },
         uMoonIllum: { value: 0.9 },
+        uObserverXZ: { value: new THREE.Vector2(0, 0) },
         uSubHorizonActive: { value: 0.0 },
       },
       transparent: true,
@@ -481,61 +651,96 @@ export function createSkyDomeView({
     terrainMesh.renderOrder = 1;
     group.add(terrainMesh);
 
-    // Solid geological dark-earth beveled diorama rim skirt beneath the curved edge
-    const skirtGeom = new THREE.CylinderGeometry(DOME_RADIUS, DOME_RADIUS * 0.985, 0.42, 128, 1, true);
+    // Rich dark soil & stone beveled cross-section rim right beneath y = 0
+    const skirtGeom = new THREE.CylinderGeometry(DOME_RADIUS, DOME_RADIUS * 0.986, 0.36, 128, 1, true);
     const skirtMat = new THREE.MeshStandardMaterial({
-      color: 0x181512,
-      roughness: 0.95,
-      metalness: 0.05,
+      color: 0x261f18,
+      roughness: 0.94,
+      metalness: 0.04,
       side: THREE.DoubleSide,
     });
     const skirtMesh = new THREE.Mesh(skirtGeom, skirtMat);
-    skirtMesh.position.y = GROUND_RIM_Y - 0.21;
+    skirtMesh.position.y = -0.18;
     group.add(skirtMesh);
 
-    // Instanced 3D Meadow Grass Blades organically scattered across the curved hilltop (1 draw call!)
-    const bladeCount = 950;
-    const bladeGeom = new THREE.ConeGeometry(0.022, 0.16, 4);
-    bladeGeom.translate(0, 0.08, 0);
-    grassMat = new THREE.MeshStandardMaterial({
-      color: 0x354f2b,
-      roughness: 0.88,
-      metalness: 0.0,
+    // Subtle dark base cap underneath the diorama
+    const bottomCap = new THREE.Mesh(
+      new THREE.CircleGeometry(DOME_RADIUS * 0.986, 96),
+      new THREE.MeshBasicMaterial({ color: 0x0c0a08, side: THREE.DoubleSide })
+    );
+    bottomCap.rotation.x = Math.PI / 2;
+    bottomCap.position.y = -0.36;
+    group.add(bottomCap);
+
+    // Natural clustered fine curved multi-blade grass tufts (1,600 organic tufts = 11,200 slender blades in 1 draw call!)
+    const tuftCount = 1600;
+    const tuftGeom = createNaturalGrassTuftGeometry();
+    grassTuftsMat = new THREE.MeshLambertMaterial({
+      color: 0x466d37,
+      vertexColors: true,
+      side: THREE.DoubleSide,
     });
-    grassTuftsMesh = new THREE.InstancedMesh(bladeGeom, grassMat, bladeCount);
+    grassTuftsMesh = new THREE.InstancedMesh(tuftGeom, grassTuftsMat, tuftCount);
 
     const dummy = new THREE.Object3D();
-    const color = new THREE.Color();
-    let seed = 1337;
+    const instCol = new THREE.Color();
+    let seed = 918273;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
 
-    for (let i = 0; i < bladeCount; i++) {
-      // Keep the worn earth pad right beneath the child's boots & tripod clean (r >= 0.88)
-      const r = 0.88 + Math.sqrt(rand()) * (DOME_RADIUS - 1.25);
-      const a = rand() * Math.PI * 2;
-      const x = Math.sin(a) * r;
-      const z = -Math.cos(a) * r;
-      const y = getGroundY(x, z);
+    // Place organic meadow patches (natural clumping rather than uniform grid!)
+    const patchCenters = [];
+    for (let p = 0; p < 55; p++) {
+      const pr = 1.6 + Math.sqrt(rand()) * (DOME_RADIUS - 2.3);
+      const pa = rand() * Math.PI * 2;
+      patchCenters.push({ x: Math.sin(pa) * pr, z: -Math.cos(pa) * pr, spread: 0.55 + rand() * 1.15 });
+    }
 
-      dummy.position.set(x, y - 0.01, z);
-      dummy.rotation.set((rand() - 0.5) * 0.36, rand() * Math.PI * 2, (rand() - 0.5) * 0.36);
-      const scY = 0.65 + rand() * 0.95;
-      const scXZ = 0.75 + rand() * 0.55;
-      dummy.scale.set(scXZ, scY, scXZ);
+    for (let i = 0; i < tuftCount; i++) {
+      let x, z;
+      if (rand() < 0.72) {
+        const pc = patchCenters[Math.floor(rand() * patchCenters.length)];
+        const a = rand() * Math.PI * 2;
+        const d = Math.sqrt(rand()) * pc.spread;
+        x = pc.x + Math.cos(a) * d;
+        z = pc.z + Math.sin(a) * d;
+      } else {
+        const r = 1.15 + Math.sqrt(rand()) * (DOME_RADIUS - 1.55);
+        const a = rand() * Math.PI * 2;
+        x = Math.sin(a) * r;
+        z = -Math.cos(a) * r;
+      }
+
+      const rCur = Math.hypot(x, z);
+      if (rCur > DOME_RADIUS - 0.45) {
+        const s = (DOME_RADIUS - 0.55) / rCur;
+        x *= s;
+        z *= s;
+      }
+
+      const y = getGroundY(x, z);
+      // Align tuft subtly to the curved hill slope normal
+      const gx = (getGroundY(x + 0.08, z) - getGroundY(x - 0.08, z)) / 0.16;
+      const gz = (getGroundY(x, z + 0.08) - getGroundY(x, z - 0.08)) / 0.16;
+
+      dummy.position.set(x, y - 0.008, z);
+      dummy.rotation.set(gz * 0.5 + (rand() - 0.5) * 0.16, rand() * Math.PI * 2, -gx * 0.5 + (rand() - 0.5) * 0.16);
+      const scH = 0.72 + rand() * 0.68;
+      const scW = 0.80 + rand() * 0.55;
+      dummy.scale.set(scW, scH, scW);
       dummy.updateMatrix();
       grassTuftsMesh.setMatrixAt(i, dummy.matrix);
 
-      // Subtle natural variation across olive, deep meadow, and dry-tip greens
-      const gVar = rand();
-      color.setRGB(
-        0.16 + gVar * 0.12,
-        0.25 + gVar * 0.16,
-        0.11 + gVar * 0.06
+      // Subtle organic olive/meadow/sage variation
+      const v = rand();
+      instCol.setRGB(
+        0.72 + v * 0.28,
+        0.82 + v * 0.24,
+        0.66 + v * 0.20
       );
-      grassTuftsMesh.setColorAt(i, color);
+      grassTuftsMesh.setColorAt(i, instCol);
     }
     grassTuftsMesh.instanceMatrix.needsUpdate = true;
     if (grassTuftsMesh.instanceColor) grassTuftsMesh.instanceColor.needsUpdate = true;
@@ -545,10 +750,10 @@ export function createSkyDomeView({
   }
 
   /**
-   * Sculpted Museum-Grade 3D Miniature: Child Peering Through a Refractor Telescope at (0, 0, 0).
-   * Built in local -Z forward space so `root.rotation.y = -azRad` tracks any Azimuth,
-   * while `tubePivot` at (0, EYE_HEIGHT, 0) aims at the EXACT altitude angle (`altDeg`) collinear
-   * with the 3D Sightline and Altitude Elevation Wedge!
+   * Sculpted Museum-Grade 3D Miniature: Child Peering Through a Refractor Telescope.
+   * Stands cleanly on the grassy hillside; positioned along the Moon's azimuth at horizontal
+   * offset `dFwd = yPivot / tan(alt)` so the telescope barrel is 100% COLLINEAR with the
+   * exact (0, 0, 0) -> Moon sightline ray and Altitude Elevation Wedge!
    */
   function createObserverChildTelescopeModel() {
     const root = new THREE.Group();
@@ -583,11 +788,9 @@ export function createSkyDomeView({
       return mesh;
     };
 
-    // A. Precision Refractor Telescope on 3-Legged Tripod (pivot at exact (0, EYE_HEIGHT, 0))
     const tripodTop = new THREE.Vector3(0, 0.84, 0);
     const legAngles = [0, (2 * Math.PI) / 3, (4 * Math.PI) / 3];
-    const trayY = 0.44;
-    const trayCenter = new THREE.Vector3(0, trayY, 0);
+    const trayCenter = new THREE.Vector3(0, 0.44, 0);
 
     for (let i = 0; i < 3; i++) {
       const a = legAngles[i];
@@ -623,12 +826,12 @@ export function createSkyDomeView({
       root.add(arm);
       const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.022, 16), brassMat);
       knob.rotation.z = Math.PI / 2;
-      knob.position.set(side * 0.106, EYE_HEIGHT, 0);
+      knob.position.set(side * 0.106, TELESCOPE_PIVOT_H, 0);
       root.add(knob);
     }
 
     const tubePivot = new THREE.Group();
-    tubePivot.position.set(0, EYE_HEIGHT, 0);
+    tubePivot.position.set(0, TELESCOPE_PIVOT_H, 0);
     root.add(tubePivot);
 
     const mainOta = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 0.86, 28), otaMat);
@@ -699,7 +902,7 @@ export function createSkyDomeView({
     eyepieceGlint.position.set(0, 0.114, 0.395);
     tubePivot.add(eyepieceGlint);
 
-    // B. Sculpted Miniature Child Stargazer standing right behind the eyepiece at z = +0.60
+    // Sculpted Child Stargazer right behind the eyepiece
     const childGroup = new THREE.Group();
     childGroup.position.set(0, 0, 0.60);
     root.add(childGroup);
@@ -815,7 +1018,6 @@ export function createSkyDomeView({
       new THREE.Vector3(-0.11, 0.33, -0.28)
     );
 
-    // Localized monument lighting (distance <= 6.2 -> ZERO effect on Moon's exact solar phase at r=10!)
     const figureKeyLight = new THREE.PointLight(0xfff2e0, 2.3, 6.2, 1.8);
     figureKeyLight.position.set(1.2, 2.1, 1.4);
     root.add(figureKeyLight);
@@ -824,15 +1026,48 @@ export function createSkyDomeView({
     figureRimLight.position.set(-1.3, 1.6, -1.2);
     root.add(figureRimLight);
 
-    function updatePose(azDeg, altDeg) {
-      root.rotation.y = -azDeg * DEG2RAD;
-      // Exact collinear pitch matching Altitude Wedge & Sightline across full observable sky [-8°, +84°]
-      const clampedAltDeg = THREE.MathUtils.clamp(altDeg, -8, 84);
-      tubePivot.rotation.x = clampedAltDeg * DEG2RAD;
+    /**
+     * Positions the Child + Telescope on the curved grassy ground so that the telescope's optical
+     * pivot sits DEAD-ON the exact (0, 0, 0) -> Moon sightline ray (`dFwd = yPivot / tan(alt)`),
+     * making the Telescope Barrel, Sightline, and Altitude Wedge 100% collinear!
+     */
+    function updatePose(azDeg, altDeg, moonWorldPos) {
+      const azRad = azDeg * DEG2RAD;
+      const sinAz = Math.sin(azRad);
+      const cosAz = Math.cos(azRad);
 
-      const altNorm = THREE.MathUtils.clamp(clampedAltDeg / 84, 0, 1);
+      let dFwd = 0;
+      if (altDeg > 4.0) {
+        const tanAlt = Math.tan(altDeg * DEG2RAD);
+        // 2 quick fixed-point iterations solving dFwd = (getGroundY(dFwd) + TELESCOPE_PIVOT_H) / tan(alt)
+        let dEst = (HILL_PEAK_Y + TELESCOPE_PIVOT_H) / tanAlt;
+        dEst = THREE.MathUtils.clamp(dEst, 0, MAX_HORIZ_OFFSET);
+        const y1 = getGroundY(dEst * sinAz, -dEst * cosAz) + TELESCOPE_PIVOT_H;
+        dFwd = THREE.MathUtils.clamp(y1 / tanAlt, 0, MAX_HORIZ_OFFSET);
+      }
+
+      const ox = dFwd * sinAz;
+      const oz = -dFwd * cosAz;
+      const oy = getGroundY(ox, oz);
+
+      root.position.set(ox, oy, oz);
+      root.rotation.y = -azRad;
+
+      // Exact optical pitch from telescope pivot directly to Moon (identical to altDeg whenever dFwd isn't clamped!)
+      let aimDeg = altDeg;
+      if (moonWorldPos && altDeg > 0) {
+        const pivotY = oy + TELESCOPE_PIVOT_H;
+        const horizRem = Math.hypot(moonWorldPos.x - ox, moonWorldPos.z - oz);
+        aimDeg = Math.atan2(moonWorldPos.y - pivotY, Math.max(0.01, horizRem)) / DEG2RAD;
+      }
+      const clampedAim = THREE.MathUtils.clamp(aimDeg, -6, 84);
+      tubePivot.rotation.x = clampedAim * DEG2RAD;
+
+      const altNorm = THREE.MathUtils.clamp(clampedAim / 84, 0, 1);
       bodyPivot.rotation.x = -(0.10 + altNorm * 0.16);
       headPivot.rotation.x = -0.10 + altNorm * 0.30;
+
+      return { x: ox, y: oy, z: oz };
     }
 
     return { root, updatePose };
@@ -860,10 +1095,10 @@ export function createSkyDomeView({
     domeRenderer.setSize(w, h, false);
     domeRenderer.outputColorSpace = THREE.SRGBColorSpace;
     domeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-    domeRenderer.toneMappingExposure = 1.08;
+    domeRenderer.toneMappingExposure = 1.12;
 
     domeControls = new OrbitControls(domeCamera, canvasEl);
-    domeControls.target.set(0, 2.4, 0);
+    domeControls.target.set(0, 2.2, 0);
     domeControls.enableDamping = true;
     domeControls.dampingFactor = 0.075;
     domeControls.enablePan = false;
@@ -921,8 +1156,8 @@ export function createSkyDomeView({
       { passive: true }
     );
 
-    // 1. Subtle deep-space ambient starfield surrounding the observatory dome
-    const starCount = 520;
+    // 1. Deep-space starfield (fades naturally during daytime blue sky!)
+    const starCount = 560;
     const starPositions = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
       const u = Math.random();
@@ -936,35 +1171,30 @@ export function createSkyDomeView({
     }
     const starGeom = new THREE.BufferGeometry();
     starGeom.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-    domeScene.add(
-      new THREE.Points(
-        starGeom,
-        new THREE.PointsMaterial({
-          color: 0xdce6f7,
-          size: 0.16,
-          transparent: true,
-          opacity: 0.55,
-          sizeAttenuation: true,
-          depthWrite: false,
-        })
-      )
-    );
+    starFieldMat = new THREE.PointsMaterial({
+      color: 0xe0eaff,
+      size: 0.16,
+      transparent: true,
+      opacity: 0.62,
+      sizeAttenuation: true,
+      depthWrite: false,
+    });
+    domeScene.add(new THREE.Points(starGeom, starFieldMat));
 
-    // 2. Gently Curved Grassy Realistic Earth Hilltop + 3D Instanced Meadow Grass Blades
-    domeScene.add(createCurvedGrassyTerrain());
+    // 2. Gently Curved Green Grassy Earth Hilltop seated FLUSH at y = 0 + Natural 3D Meadow Grass Clumps
+    domeScene.add(createCurvedGrassyTerrain(domeRenderer.capabilities.getMaxAnisotropy()));
 
-    // 3. Precision Engraved 360° Compass Bezel Ring seated flush around the curved Earth rim (y = GROUND_RIM_Y)
-    const rimY = GROUND_RIM_Y + 0.015;
+    // 3. Precision Engraved 360° Horizon Compass Bezel Ring seated FLUSH at y = 0!
     domeScene.add(
       new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(createCirclePoints(DOME_RADIUS, 180, rimY)),
-        new THREE.LineBasicMaterial({ color: 0xc5bfb4, transparent: true, opacity: 0.72 })
+        new THREE.BufferGeometry().setFromPoints(createCirclePoints(DOME_RADIUS, 180, 0.01)),
+        new THREE.LineBasicMaterial({ color: 0xd4cec2, transparent: true, opacity: 0.78 })
       )
     );
     domeScene.add(
       new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(createCirclePoints(DOME_RADIUS + 0.62, 180, rimY)),
-        new THREE.LineBasicMaterial({ color: 0x97a6bc, transparent: true, opacity: 0.24 })
+        new THREE.BufferGeometry().setFromPoints(createCirclePoints(DOME_RADIUS + 0.62, 180, 0.01)),
+        new THREE.LineBasicMaterial({ color: 0xa2b2c8, transparent: true, opacity: 0.28 })
       )
     );
 
@@ -977,14 +1207,14 @@ export function createSkyDomeView({
       const r1 = DOME_RADIUS + (isMajor ? 0.58 : isMed ? 0.34 : 0.16);
       const sx = Math.sin(a);
       const cz = -Math.cos(a);
-      tickPositions.push(sx * r0, rimY, cz * r0, sx * r1, rimY, cz * r1);
+      tickPositions.push(sx * r0, 0.015, cz * r0, sx * r1, 0.015, cz * r1);
     }
     const tickGeom = new THREE.BufferGeometry();
     tickGeom.setAttribute('position', new THREE.Float32BufferAttribute(tickPositions, 3));
     domeScene.add(
       new THREE.LineSegments(
         tickGeom,
-        new THREE.LineBasicMaterial({ color: 0xb8c5d8, transparent: true, opacity: 0.44 })
+        new THREE.LineBasicMaterial({ color: 0xc2cfe0, transparent: true, opacity: 0.48 })
       )
     );
 
@@ -997,21 +1227,13 @@ export function createSkyDomeView({
     northGeom.rotateX(-Math.PI / 2);
     const northMesh = new THREE.Mesh(
       northGeom,
-      new THREE.MeshBasicMaterial({ color: 0xe6c896, transparent: true, opacity: 0.92, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: 0xe6c896, transparent: true, opacity: 0.94, side: THREE.DoubleSide })
     );
-    northMesh.position.set(0, rimY + 0.01, -(DOME_RADIUS + 0.12));
+    northMesh.position.set(0, 0.025, -(DOME_RADIUS + 0.12));
     domeScene.add(northMesh);
 
-    // 4. Unified Celestial Vault Group — Centered at EXACT Optical Origin O_EYE = (0, EYE_HEIGHT, 0)!
-    //    Everything astronomical (Dome Shell, 0°..90° Graticule, 24h Track, Moon, Sun, Sightline,
-    //    Altitude Wedge) shares this exact origin so Telescope Barrel == Sightline == Altitude Wedge!
-    celestialVaultGroup = new THREE.Group();
-    celestialVaultGroup.position.set(0, EYE_HEIGHT, 0);
-    domeScene.add(celestialVaultGroup);
-
-    // Extend the translucent sky-dome shell slightly below y=0 (down to meet the curved Earth rim cleanly!)
-    const rimDipRad = Math.asin(THREE.MathUtils.clamp((EYE_HEIGHT - GROUND_RIM_Y) / DOME_RADIUS, 0, 0.4));
-    const domeGeom = new THREE.SphereGeometry(DOME_RADIUS, 72, 44, 0, Math.PI * 2, 0, Math.PI * 0.5 + rimDipRad);
+    // 4. Real-Time Day/Twilight/Night Celestial Hemisphere Dome seated FLUSH at y = 0!
+    const domeGeom = new THREE.SphereGeometry(DOME_RADIUS, 72, 42, 0, Math.PI * 2, 0, Math.PI * 0.5);
     domeShellMat = new THREE.ShaderMaterial({
       vertexShader: DOME_VERT,
       fragmentShader: DOME_FRAG,
@@ -1025,28 +1247,20 @@ export function createSkyDomeView({
     });
     const domeShell = new THREE.Mesh(domeGeom, domeShellMat);
     domeShell.renderOrder = 2;
-    celestialVaultGroup.add(domeShell);
+    domeScene.add(domeShell);
 
-    // Astronomical 0° Eye-Level Horizon Ring + Almucantars (15°, 30°, 45°, 60°, 75°)
-    celestialVaultGroup.add(
-      new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(createCirclePoints(DOME_RADIUS, 160, 0)),
-        new THREE.LineBasicMaterial({ color: 0xd0d8e6, transparent: true, opacity: 0.34, depthWrite: false })
-      )
-    );
-
-    const altCircles = [15, 30, 45, 60, 75];
-    for (const altDeg of altCircles) {
+    // Precision Spherical Graticule (Almucantars 15°..75° + Azimuth Meridians every 30° + Zenith Crown)
+    for (const altDeg of [15, 30, 45, 60, 75]) {
       const r = DOME_RADIUS * Math.cos(altDeg * DEG2RAD);
       const y = DOME_RADIUS * Math.sin(altDeg * DEG2RAD);
       const isKey = altDeg === 30 || altDeg === 60;
-      celestialVaultGroup.add(
+      domeScene.add(
         new THREE.Line(
           new THREE.BufferGeometry().setFromPoints(createCirclePoints(r, 128, y)),
           new THREE.LineBasicMaterial({
-            color: isKey ? 0xb8c8de : 0x8ea2be,
+            color: isKey ? 0xc8d8ee : 0x9ab0cc,
             transparent: true,
-            opacity: isKey ? 0.24 : 0.12,
+            opacity: isKey ? 0.26 : 0.13,
             depthWrite: false,
           })
         )
@@ -1055,23 +1269,23 @@ export function createSkyDomeView({
 
     for (let azDeg = 0; azDeg < 360; azDeg += 30) {
       const isPrimary = azDeg % 90 === 0;
-      celestialVaultGroup.add(
+      domeScene.add(
         new THREE.Line(
           new THREE.BufferGeometry().setFromPoints(createMeridianPoints(azDeg, DOME_RADIUS, 48, 0, 90)),
           new THREE.LineBasicMaterial({
-            color: isPrimary ? 0xc8d4e6 : 0x8ea2be,
+            color: isPrimary ? 0xd2dff2 : 0x9ab0cc,
             transparent: true,
-            opacity: isPrimary ? 0.25 : 0.11,
+            opacity: isPrimary ? 0.26 : 0.12,
             depthWrite: false,
           })
         )
       );
     }
 
-    celestialVaultGroup.add(
+    domeScene.add(
       new THREE.Line(
         new THREE.BufferGeometry().setFromPoints(createCirclePoints(0.32, 36, DOME_RADIUS + 0.02)),
-        new THREE.LineBasicMaterial({ color: 0xc5bfb4, transparent: true, opacity: 0.65 })
+        new THREE.LineBasicMaterial({ color: 0xd4cec2, transparent: true, opacity: 0.72 })
       )
     );
 
@@ -1110,25 +1324,17 @@ export function createSkyDomeView({
       subHorizonGroup.add(l);
     }
     subHorizonGroup.visible = false;
-    celestialVaultGroup.add(subHorizonGroup);
+    domeScene.add(subHorizonGroup);
 
-    // 5. Observer Center Monument on the Hilltop at (0, 0, 0) — Child + Telescope
+    // 5. Observer Monument on the Grassy Hilltop (Child + Telescope shifted cleanly along azimuth onto sightline!)
     obsCenterGroup = new THREE.Group();
-    const obsBaseRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.72, 0.80, 64),
-      new THREE.MeshBasicMaterial({ color: 0xc5bfb4, transparent: true, opacity: 0.32, side: THREE.DoubleSide })
-    );
-    obsBaseRing.rotation.x = -Math.PI / 2;
-    obsBaseRing.position.y = 0.015;
-    obsCenterGroup.add(obsBaseRing);
-
     childTelescopeRig = createObserverChildTelescopeModel();
     obsCenterGroup.add(childTelescopeRig.root);
 
     const zenithAxis = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0, 1.38, 0),
-        new THREE.Vector3(0, EYE_HEIGHT + DOME_RADIUS, 0),
+        new THREE.Vector3(0, HILL_PEAK_Y + 0.05, 0),
+        new THREE.Vector3(0, DOME_RADIUS, 0),
       ]),
       new THREE.LineDashedMaterial({
         color: 0x9cb0cc,
@@ -1143,34 +1349,32 @@ export function createSkyDomeView({
     obsCenterGroup.add(zenithAxis);
 
     pulseRingMesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.92, 1.0, 64),
-      new THREE.MeshBasicMaterial({ color: 0xc5bfb4, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false })
+      new THREE.RingGeometry(0.90, 0.98, 64),
+      new THREE.MeshBasicMaterial({ color: 0xd8d2c6, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false })
     );
     pulseRingMesh.rotation.x = -Math.PI / 2;
-    pulseRingMesh.position.y = 0.022;
+    pulseRingMesh.position.y = HILL_PEAK_Y + 0.025;
     obsCenterGroup.add(pulseRingMesh);
     domeScene.add(obsCenterGroup);
 
-    // 6. Real 3D Phase-Lit Moon with EXACT Topocentric Orientation (Near Side + Real Parallactic Tilt!)
+    // 6. Real 3D Phase-Lit Moon with EXACT Topocentric Orientation (Near Side + Parallactic Tilt!)
     targetGroup = new THREE.Group();
     moonOrientGroup = new THREE.Group();
     targetGroup.add(moonOrientGroup);
 
     const moonLoader = new THREE.TextureLoader();
-    // Crisp high-contrast NASA LRO WAC map with authentic dark lunar maria (same equirectangular UV as main.js!)
     const moonTex = moonLoader.load('/moon_wac_base_4k.webp');
     moonTex.colorSpace = THREE.SRGBColorSpace;
     moonTex.anisotropy = Math.min(8, domeRenderer.capabilities.getMaxAnisotropy());
 
     const moonMat = new THREE.MeshStandardMaterial({
       map: moonTex,
-      roughness: 0.94,
+      roughness: 0.92,
       metalness: 0.0,
-      emissive: new THREE.Color(0x161c28),
-      emissiveIntensity: 0.22,
+      emissive: new THREE.Color(0x1b2330),
+      emissiveIntensity: 0.30,
     });
     moonMesh = new THREE.Mesh(new THREE.SphereGeometry(0.56, 48, 36), moonMat);
-    // Align Three.js SphereGeometry UV prime meridian with Lunar ME/PA +Z Near Side (identical to main.js!)
     moonMesh.rotation.y = -Math.PI / 2;
     moonOrientGroup.add(moonMesh);
 
@@ -1193,60 +1397,49 @@ export function createSkyDomeView({
 
     targetReticleRing = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(createCirclePoints(0.88, 64, 0)),
-      new THREE.LineBasicMaterial({ color: 0xe6e8ec, transparent: true, opacity: 0.72, depthWrite: false })
+      new THREE.LineBasicMaterial({ color: 0xe6e8ec, transparent: true, opacity: 0.74, depthWrite: false })
     );
     targetGroup.add(targetReticleRing);
-    celestialVaultGroup.add(targetGroup);
+    domeScene.add(targetGroup);
 
-    // Real-Time Solar Phase Light illuminating the 3D Moon from the Sun's true local horizontal direction!
-    moonLight = new THREE.DirectionalLight(0xfffdf6, 3.6);
+    moonLight = new THREE.DirectionalLight(0xfffdf6, 4.1);
     domeScene.add(moonLight);
-    domeScene.add(new THREE.AmbientLight(0x88a4cc, 0.24));
+    sceneAmbientLight = new THREE.AmbientLight(0x9cb4d6, 0.32);
+    domeScene.add(sceneAmbientLight);
 
-    // 7. Live 3D Sun Marker on Celestial Vault
+    // 7. Live 3D Sun Marker on Dome
     sunMarkerGroup = new THREE.Group();
     sunMarkerGroup.add(
       new THREE.Mesh(
-        new THREE.SphereGeometry(0.24, 24, 18),
-        new THREE.MeshBasicMaterial({ color: 0xffe6a8 })
+        new THREE.SphereGeometry(0.28, 24, 18),
+        new THREE.MeshBasicMaterial({ color: 0xfff0be })
       )
     );
     const sunHalo = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: createSoftGlowSpriteTexture(
-          'rgba(255, 242, 200, 0.88)',
-          'rgba(255, 205, 128, 0.34)',
-          'rgba(255, 175, 92, 0.06)'
+          'rgba(255, 248, 214, 0.94)',
+          'rgba(255, 212, 132, 0.40)',
+          'rgba(255, 180, 92, 0.08)'
         ),
         transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    sunHalo.scale.set(1.65, 1.65, 1);
+    sunHalo.scale.set(2.2, 2.2, 1);
     sunMarkerGroup.add(sunHalo);
-    celestialVaultGroup.add(sunMarkerGroup);
+    domeScene.add(sunMarkerGroup);
 
-    // 8. Unified Sightline Beam (100% collinear with Telescope Barrel & Altitude Wedge!),
-    //    Horizontal Reference Ray (y = EYE_HEIGHT), Vertical Plumb Line, & Curved Ground Azimuth Ray
+    // 8. Unified (0, 0, 0) -> Moon Sightline Beam (passes straight through the Telescope Barrel!),
+    //    Vertical Plumb Line, Ground Azimuth Ray & Ground Foot Ring
     sightlineGeom = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 5, 0)]);
-    sightlineMat = new THREE.LineBasicMaterial({ color: 0xeaf2ff, transparent: true, opacity: 0.90 });
-    celestialVaultGroup.add(new THREE.Line(sightlineGeom, sightlineMat));
-
-    horizonRefRayGeom = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(),
-      new THREE.Vector3(0, 0, -DOME_RADIUS),
-    ]);
-    celestialVaultGroup.add(
-      new THREE.Line(
-        horizonRefRayGeom,
-        new THREE.LineBasicMaterial({ color: 0xc5bfb4, transparent: true, opacity: 0.42 })
-      )
-    );
+    sightlineMat = new THREE.LineBasicMaterial({ color: 0xeef5ff, transparent: true, opacity: 0.90 });
+    domeScene.add(new THREE.Line(sightlineGeom, sightlineMat));
 
     plumbGeom = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 5, 0)]);
     plumbMat = new THREE.LineDashedMaterial({
-      color: 0xc5bfb4,
+      color: 0xd4cec2,
       dashSize: 0.24,
       gapSize: 0.20,
       transparent: true,
@@ -1259,17 +1452,17 @@ export function createSkyDomeView({
 
     groundRayLineMesh = new THREE.Line(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: 0x9ec0ea, transparent: true, opacity: 0.62 })
+      new THREE.LineBasicMaterial({ color: 0x9ec6f5, transparent: true, opacity: 0.68 })
     );
     domeScene.add(groundRayLineMesh);
 
     groundFootRing = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(createCirclePoints(0.28, 36, 0.03)),
-      new THREE.LineBasicMaterial({ color: 0xc5bfb4, transparent: true, opacity: 0.78 })
+      new THREE.LineBasicMaterial({ color: 0xd4cec2, transparent: true, opacity: 0.80 })
     );
     domeScene.add(groundFootRing);
 
-    // 9. Swept 3D Azimuth Sector draped smoothly over the curved grassy hillside!
+    // 9. Swept 3D Azimuth Sector draped smoothly over the gently curved grassy hill!
     azSectorMesh = new THREE.Mesh(
       new THREE.BufferGeometry(),
       new THREE.MeshBasicMaterial({
@@ -1285,11 +1478,11 @@ export function createSkyDomeView({
 
     azArcLine = new THREE.Line(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: 0x9dc6f5, transparent: true, opacity: 0.88 })
+      new THREE.LineBasicMaterial({ color: 0x9dc6f5, transparent: true, opacity: 0.90 })
     );
     domeScene.add(azArcLine);
 
-    // 10. Swept 3D Altitude Wedge inside celestialVaultGroup (origin = EXACT telescope pivot O_EYE!)
+    // 10. Swept 3D Altitude Wedge originating cleanly at (0, 0, 0) — 100% COINCIDENT with Sightline & Telescope!
     altWedgeMat = new THREE.MeshBasicMaterial({
       color: 0xd8cfc0,
       transparent: true,
@@ -1299,18 +1492,18 @@ export function createSkyDomeView({
     });
     altWedgeMesh = new THREE.Mesh(new THREE.BufferGeometry(), altWedgeMat);
     altWedgeMesh.renderOrder = 4;
-    celestialVaultGroup.add(altWedgeMesh);
+    domeScene.add(altWedgeMesh);
 
-    altArcMat = new THREE.LineBasicMaterial({ color: 0xe6decb, transparent: true, opacity: 0.92 });
+    altArcMat = new THREE.LineBasicMaterial({ color: 0xeae2d0, transparent: true, opacity: 0.92 });
     altArcLine = new THREE.Line(new THREE.BufferGeometry(), altArcMat);
-    celestialVaultGroup.add(altArcLine);
+    domeScene.add(altArcLine);
 
-    // 11. 24-Hour Curved Sky Trajectory Arc inside celestialVaultGroup
+    // 11. 24-Hour Curved Sky Trajectory Arc seated at y = 0
     trackAboveLine = new THREE.Line(
       new THREE.BufferGeometry(),
-      new THREE.LineBasicMaterial({ color: 0xe2ecfc, transparent: true, opacity: 0.78 })
+      new THREE.LineBasicMaterial({ color: 0xe6effd, transparent: true, opacity: 0.82 })
     );
-    celestialVaultGroup.add(trackAboveLine);
+    domeScene.add(trackAboveLine);
 
     trackBelowLine = new THREE.Line(
       new THREE.BufferGeometry(),
@@ -1322,7 +1515,7 @@ export function createSkyDomeView({
         opacity: 0.34,
       })
     );
-    celestialVaultGroup.add(trackBelowLine);
+    domeScene.add(trackBelowLine);
 
     const makeEventDot = (hex) => {
       const m = new THREE.Mesh(
@@ -1330,7 +1523,7 @@ export function createSkyDomeView({
         new THREE.MeshBasicMaterial({ color: hex })
       );
       m.visible = false;
-      celestialVaultGroup.add(m);
+      domeScene.add(m);
       return m;
     };
     riseMarkerMesh = makeEventDot(0x7ee0a8);
@@ -1358,21 +1551,19 @@ export function createSkyDomeView({
     makeLabel('transit', 'dome-lbl-event dome-lbl-transit');
     makeLabel('set', 'dome-lbl-event dome-lbl-set');
 
-    labels.north.worldPos.set(0, rimY + 0.28, -(DOME_RADIUS + 1.18));
-    labels.east.worldPos.set(DOME_RADIUS + 1.18, rimY + 0.28, 0);
-    labels.south.worldPos.set(0, rimY + 0.28, DOME_RADIUS + 1.18);
-    labels.west.worldPos.set(-(DOME_RADIUS + 1.18), rimY + 0.28, 0);
+    labels.north.worldPos.set(0, 0.28, -(DOME_RADIUS + 1.18));
+    labels.east.worldPos.set(DOME_RADIUS + 1.18, 0.28, 0);
+    labels.south.worldPos.set(0, 0.28, DOME_RADIUS + 1.18);
+    labels.west.worldPos.set(-(DOME_RADIUS + 1.18), 0.28, 0);
     const rInter = (DOME_RADIUS + 1.05) * Math.SQRT1_2;
-    labels.ne.worldPos.set(rInter, rimY + 0.20, -rInter);
-    labels.se.worldPos.set(rInter, rimY + 0.20, rInter);
-    labels.sw.worldPos.set(-rInter, rimY + 0.20, rInter);
-    labels.nw.worldPos.set(-rInter, rimY + 0.20, -rInter);
-    labels.zenith.worldPos.set(0, EYE_HEIGHT + DOME_RADIUS + 0.55, 0);
+    labels.ne.worldPos.set(rInter, 0.20, -rInter);
+    labels.se.worldPos.set(rInter, 0.20, rInter);
+    labels.sw.worldPos.set(-rInter, 0.20, rInter);
+    labels.nw.worldPos.set(-rInter, 0.20, -rInter);
+    labels.zenith.worldPos.set(0, DOME_RADIUS + 0.55, 0);
     azAltToDomeVec(0, 30, DOME_RADIUS + 0.28, labels.alt30.worldPos);
-    labels.alt30.worldPos.y += EYE_HEIGHT;
     azAltToDomeVec(0, 60, DOME_RADIUS + 0.28, labels.alt60.worldPos);
-    labels.alt60.worldPos.y += EYE_HEIGHT;
-    labels.observer.worldPos.set(0, -0.45, 0);
+    labels.observer.worldPos.set(0, -0.42, 0);
     labels.observer.el.addEventListener('click', (e) => {
       e.stopPropagation();
       flyToPreset('center');
@@ -1436,9 +1627,38 @@ export function createSkyDomeView({
   }
 
   /**
-   * Builds the translucent Azimuth Sector & Ground Azimuth Ray draped smoothly
-   * over the curved grassy hilltop surface `getGroundY(x, z) + 0.045`.
+   * Updates the overlay's ambient atmospheric backdrop smoothly between
+   * Starry Midnight -> Violet Twilight -> Golden Sunrise/Sunset -> Blue Sky Day!
    */
+  function updateBackdropAtmosphere(sunAltDeg) {
+    if (!overlayEl) return;
+    const bucket = Math.round(sunAltDeg * 2);
+    if (bucket === lastBgSunBucket) return;
+    lastBgSunBucket = bucket;
+
+    const twi = THREE.MathUtils.smoothstep(sunAltDeg, -15, -5) * (1 - THREE.MathUtils.smoothstep(sunAltDeg, -2, 8));
+    const gold = THREE.MathUtils.smoothstep(sunAltDeg, -5, 2) * (1 - THREE.MathUtils.smoothstep(4, 16, sunAltDeg));
+    const day = THREE.MathUtils.smoothstep(sunAltDeg, 0, 16);
+
+    const mixRGB = (a, b, t) => [
+      Math.round(a[0] + (b[0] - a[0]) * t),
+      Math.round(a[1] + (b[1] - a[1]) * t),
+      Math.round(a[2] + (b[2] - a[2]) * t),
+    ];
+
+    let inner = [12, 18, 30];
+    let outer = [4, 6, 11];
+    inner = mixRGB(inner, [26, 26, 54], twi);
+    outer = mixRGB(outer, [10, 10, 24], twi);
+    inner = mixRGB(inner, [56, 46, 58], gold);
+    outer = mixRGB(outer, [18, 17, 28], gold);
+    inner = mixRGB(inner, [32, 68, 118], day);
+    outer = mixRGB(outer, [11, 24, 48], day);
+
+    overlayEl.style.background =
+      `radial-gradient(ellipse at 50% 44%, rgb(${inner[0]}, ${inner[1]}, ${inner[2]}) 0%, rgb(${outer[0]}, ${outer[1]}, ${outer[2]}) 72%, rgb(${Math.max(2, outer[0] - 4)}, ${Math.max(3, outer[1] - 6)}, ${Math.max(5, outer[2] - 10)}) 100%)`;
+  }
+
   function rebuildAzimuthGeometry(azDeg) {
     const normAz = ((azDeg % 360) + 360) % 360;
     const azRad = normAz * DEG2RAD;
@@ -1448,8 +1668,8 @@ export function createSkyDomeView({
 
     const verts = [];
     for (let ir = 0; ir < radSteps; ir++) {
-      const r0 = 0.80 + (ir / radSteps) * (rSector - 0.80);
-      const r1 = 0.80 + ((ir + 1) / radSteps) * (rSector - 0.80);
+      const r0 = 0.35 + (ir / radSteps) * (rSector - 0.35);
+      const r1 = 0.35 + ((ir + 1) / radSteps) * (rSector - 0.35);
       for (let ia = 0; ia < angSteps; ia++) {
         const a0 = (ia / angSteps) * azRad;
         const a1 = ((ia + 1) / angSteps) * azRad;
@@ -1457,10 +1677,10 @@ export function createSkyDomeView({
         const x10 = Math.sin(a0) * r1, z10 = -Math.cos(a0) * r1;
         const x01 = Math.sin(a1) * r0, z01 = -Math.cos(a1) * r0;
         const x11 = Math.sin(a1) * r1, z11 = -Math.cos(a1) * r1;
-        const y00 = getGroundY(x00, z00) + 0.045;
-        const y10 = getGroundY(x10, z10) + 0.045;
-        const y01 = getGroundY(x01, z01) + 0.045;
-        const y11 = getGroundY(x11, z11) + 0.045;
+        const y00 = getGroundY(x00, z00) + 0.04;
+        const y10 = getGroundY(x10, z10) + 0.04;
+        const y01 = getGroundY(x01, z01) + 0.04;
+        const y11 = getGroundY(x11, z11) + 0.04;
         verts.push(x00, y00, z00, x10, y10, z10, x11, y11, z11);
         verts.push(x00, y00, z00, x11, y11, z11, x01, y01, z01);
       }
@@ -1476,20 +1696,19 @@ export function createSkyDomeView({
       const a = (i / angSteps) * azRad;
       const x = Math.sin(a) * rSector;
       const z = -Math.cos(a) * rSector;
-      arcPts.push(new THREE.Vector3(x, getGroundY(x, z) + 0.055, z));
+      arcPts.push(new THREE.Vector3(x, getGroundY(x, z) + 0.05, z));
     }
     azArcLine.geometry.dispose();
     azArcLine.geometry = new THREE.BufferGeometry().setFromPoints(arcPts);
 
-    // Ground azimuth line hugging the curved meadow from center out to the compass rim
     if (groundRayLineMesh) {
       const groundRayPts = [];
       const raySegs = 28;
       for (let i = 0; i <= raySegs; i++) {
-        const r = 0.80 + (i / raySegs) * (DOME_RADIUS - 0.80);
+        const r = (i / raySegs) * DOME_RADIUS;
         const x = Math.sin(azRad) * r;
         const z = -Math.cos(azRad) * r;
-        groundRayPts.push(new THREE.Vector3(x, getGroundY(x, z) + 0.055, z));
+        groundRayPts.push(new THREE.Vector3(x, getGroundY(x, z) + 0.05, z));
       }
       groundRayLineMesh.geometry.dispose();
       groundRayLineMesh.geometry = new THREE.BufferGeometry().setFromPoints(groundRayPts);
@@ -1504,11 +1723,6 @@ export function createSkyDomeView({
     }
   }
 
-  /**
-   * Builds the vertical Altitude Elevation Wedge & Curved Arc INSIDE `celestialVaultGroup`
-   * (origin = EXACT telescope pivot (0, EYE_HEIGHT, 0)), so its upper edge is 100% collinear
-   * with BOTH the Telescope Optical Tube and the White Sightline Beam!
-   */
   function rebuildAltitudeGeometry(azDeg, altDeg) {
     const azRad = azDeg * DEG2RAD;
     const altRad = altDeg * DEG2RAD;
@@ -1549,24 +1763,18 @@ export function createSkyDomeView({
     altArcLine.geometry.dispose();
     altArcLine.geometry = new THREE.BufferGeometry().setFromPoints(arcPts);
 
-    // Update horizontal eye-level base ray of the Altitude Wedge
-    const hrArr = horizonRefRayGeom.attributes.position.array;
-    hrArr[0] = 0; hrArr[1] = 0; hrArr[2] = 0;
-    hrArr[3] = sinAz * rWedge; hrArr[4] = 0; hrArr[5] = -cosAz * rWedge;
-    horizonRefRayGeom.attributes.position.needsUpdate = true;
-
     const isBelow = altDeg < 0;
     altWedgeMat.color.setHex(isBelow ? 0xd89652 : 0xd8cfc0);
-    altWedgeMat.opacity = isBelow ? 0.16 : 0.16;
-    altArcMat.color.setHex(isBelow ? 0xe5a45c : 0xece3d0);
-    sightlineMat.color.setHex(isBelow ? 0xe5a45c : 0xeaf2ff);
+    altWedgeMat.opacity = isBelow ? 0.16 : 0.15;
+    altArcMat.color.setHex(isBelow ? 0xe5a45c : 0xeae2d0);
+    sightlineMat.color.setHex(isBelow ? 0xe5a45c : 0xeef5ff);
 
     if (labels.altAngle) {
       const midAlt = altRad * 0.5;
       const rLbl = rWedge + 0.72;
       labels.altAngle.worldPos.set(
         rLbl * Math.cos(midAlt) * sinAz,
-        EYE_HEIGHT + rLbl * Math.sin(midAlt) + (absAlt < 8 ? (isBelow ? -0.45 : 0.45) : 0),
+        rLbl * Math.sin(midAlt) + (absAlt < 8 ? (isBelow ? -0.45 : 0.45) : 0),
         -rLbl * Math.cos(midAlt) * cosAz
       );
       labels.altAngle.el.classList.toggle('below', isBelow);
@@ -1625,7 +1833,7 @@ export function createSkyDomeView({
       azAltToDomeVec(track.riseEvent.azDeg, 0.5, DOME_RADIUS + 0.08, riseMarkerMesh.position);
       riseMarkerMesh.visible = true;
       if (labels.rise) {
-        labels.rise.worldPos.copy(riseMarkerMesh.position).add(new THREE.Vector3(0, EYE_HEIGHT + 0.52, 0));
+        labels.rise.worldPos.copy(riseMarkerMesh.position).add(new THREE.Vector3(0, 0.52, 0));
         labels.rise.el.textContent = `${lang === 'tr' ? 'DOĞUŞ' : 'RISE'} ${formatLocalHHMM(track.riseEvent.date)}`;
         labels.rise.visible = true;
       }
@@ -1638,7 +1846,7 @@ export function createSkyDomeView({
       azAltToDomeVec(track.transitEvent.azDeg, track.transitEvent.altDeg, DOME_RADIUS + 0.08, transitMarkerMesh.position);
       transitMarkerMesh.visible = true;
       if (labels.transit) {
-        labels.transit.worldPos.copy(transitMarkerMesh.position).add(new THREE.Vector3(0, EYE_HEIGHT + 0.55, 0));
+        labels.transit.worldPos.copy(transitMarkerMesh.position).add(new THREE.Vector3(0, 0.55, 0));
         labels.transit.el.textContent = `${lang === 'tr' ? 'TEPE' : 'PEAK'} ${formatLocalHHMM(track.transitEvent.date)} · ${track.transitEvent.altDeg.toFixed(0)}°`;
         labels.transit.visible = true;
       }
@@ -1651,7 +1859,7 @@ export function createSkyDomeView({
       azAltToDomeVec(track.setEvent.azDeg, 0.5, DOME_RADIUS + 0.08, setMarkerMesh.position);
       setMarkerMesh.visible = true;
       if (labels.set) {
-        labels.set.worldPos.copy(setMarkerMesh.position).add(new THREE.Vector3(0, EYE_HEIGHT + 0.52, 0));
+        labels.set.worldPos.copy(setMarkerMesh.position).add(new THREE.Vector3(0, 0.52, 0));
         labels.set.el.textContent = `${lang === 'tr' ? 'BATIŞ' : 'SET'} ${formatLocalHHMM(track.setEvent.date)}`;
         labels.set.visible = true;
       }
@@ -1660,8 +1868,6 @@ export function createSkyDomeView({
       if (labels.set) labels.set.visible = false;
     }
   }
-
-  let groundRayLineMesh = null;
 
   function flyToPreset(presetName, instant = false) {
     if (!initialized || !domeCamera || !domeControls) return;
@@ -1673,7 +1879,7 @@ export function createSkyDomeView({
     const altDeg = lastFrameState?.telemetry ? lastFrameState.telemetry.altitudeDeg : 35;
 
     const toPos = new THREE.Vector3();
-    const toTarget = new THREE.Vector3(0, 2.5, 0);
+    const toTarget = new THREE.Vector3(0, 2.2, 0);
     let toFov = EXTERIOR_FOV;
 
     if (presetName === 'center') {
@@ -1684,19 +1890,19 @@ export function createSkyDomeView({
       targetCenterFov = CENTER_DEFAULT_FOV;
       toFov = CENTER_DEFAULT_FOV;
     } else if (presetName === 'top') {
-      toPos.set(0, 25.5, 0.8);
-      toTarget.set(0, 0.4, 0);
+      toPos.set(0, 25.0, 0.8);
+      toTarget.set(0, 0, 0);
     } else if (presetName === 'horizon') {
       const sideAz = (azDeg - 78) * DEG2RAD;
       const dist = 20.5;
-      toPos.set(Math.sin(sideAz) * dist, altDeg < 0 ? 2.2 : 4.6, -Math.cos(sideAz) * dist);
-      toTarget.set(0, altDeg < 0 ? 1.0 : 3.2, 0);
+      toPos.set(Math.sin(sideAz) * dist, altDeg < 0 ? 1.8 : 4.2, -Math.cos(sideAz) * dist);
+      toTarget.set(0, altDeg < 0 ? 0.6 : 2.8, 0);
     } else {
       const camAz = (azDeg - 58) * DEG2RAD;
       const dist = 21.8;
-      const elevY = altDeg < -6 ? 7.6 : 11.4;
+      const elevY = altDeg < -6 ? 7.2 : 11.2;
       toPos.set(Math.sin(camAz) * dist, elevY, -Math.cos(camAz) * dist);
-      toTarget.set(0, altDeg < -6 ? 1.2 : 2.6, 0);
+      toTarget.set(0, altDeg < -6 ? 0.8 : 2.3, 0);
     }
 
     if (instant) {
@@ -1852,12 +2058,21 @@ export function createSkyDomeView({
       rebuildTrackGeometry(cachedTrack);
     }
 
-    // 1. Update Sun horizontal vector & sky/terrain illumination
+    // 1. Real-Time Day / Golden-Hour / Twilight / Night Sky-Dome & Atmospheric Backdrop
     const sunAz = cachedTrack ? cachedTrack.sunAzDeg : 180;
     const sunAlt = Number.isFinite(topo.sunAltitudeDeg) ? topo.sunAltitudeDeg : -20;
     azAltToDomeVec(sunAz, sunAlt, 1.0, _sunVec);
     domeShellMat.uniforms.uSunDir.value.copy(_sunVec);
     domeShellMat.uniforms.uSunAltDeg.value = sunAlt;
+    updateBackdropAtmosphere(sunAlt);
+
+    const dayFactor = THREE.MathUtils.smoothstep(sunAlt, -4, 14);
+    if (starFieldMat) {
+      starFieldMat.opacity = THREE.MathUtils.lerp(0.65, 0.0, THREE.MathUtils.smoothstep(sunAlt, -8, 6));
+    }
+    if (sceneAmbientLight) {
+      sceneAmbientLight.intensity = THREE.MathUtils.lerp(0.32, 0.72, dayFactor);
+    }
 
     const showSun = sunAlt > -18;
     sunMarkerGroup.visible = showSun;
@@ -1865,14 +2080,14 @@ export function createSkyDomeView({
       azAltToDomeVec(sunAz, sunAlt, DOME_RADIUS + 0.06, sunMarkerGroup.position);
       sunMarkerGroup.scale.setScalar(sunAlt >= 0 ? 1.0 : 0.72);
       if (labels.sun) {
-        labels.sun.worldPos.copy(sunMarkerGroup.position).add(new THREE.Vector3(0, EYE_HEIGHT + 0.56, 0));
+        labels.sun.worldPos.copy(sunMarkerGroup.position).add(new THREE.Vector3(0, 0.58, 0));
         labels.sun.visible = true;
       }
     } else if (labels.sun) {
       labels.sun.visible = false;
     }
 
-    // 2. Position real 3D Moon / Target on the curved hemisphere surface + EXACT astronomical orientation!
+    // 2. Real 3D Moon positioned at exact (az, alt) on y=0 hemisphere + EXACT Near-Side Orientation!
     azAltToDomeVec(topo.azimuthDeg, topo.altitudeDeg, DOME_RADIUS, _tmpPos);
     targetGroup.position.copy(_tmpPos);
     _tmpNorm.copy(_tmpPos).normalize();
@@ -1881,14 +2096,11 @@ export function createSkyDomeView({
 
     const isMoon = frameState.targetId === 'moon';
     if (isMoon && topo.eastTangentScene && topo.zenithScene && topo.northTangentScene) {
-      // Exact orthonormal change-of-basis: Lunar ME/PA Scene Frame -> Local Horizontal ENU Dome Frame!
-      // Guarantees the Moon displays its EXACT real Near Side, libration, and parallactic rotation angle!
       _southVec.copy(topo.northTangentScene).negate();
       _basisMat.makeBasis(topo.eastTangentScene, topo.zenithScene, _southVec);
       _basisMat.transpose();
       moonOrientGroup.quaternion.setFromRotationMatrix(_basisMat);
 
-      // Transform the real live Sun vector from Lunar Scene Frame into exact Dome coordinates
       if (frameState.ephemeris && frameState.ephemeris.sunDirScene) {
         const exactSunDome = frameState.ephemeris.sunDirScene.clone().applyMatrix4(_basisMat).normalize();
         moonLight.position.copy(exactSunDome).multiplyScalar(32);
@@ -1898,23 +2110,6 @@ export function createSkyDomeView({
     } else {
       moonLight.position.copy(_sunVec).multiplyScalar(32);
       moonOrientGroup.quaternion.identity();
-    }
-
-    // Update realistic grassy earth terrain lighting (real moonlight + sunlight!)
-    if (terrainMat) {
-      terrainMat.uniforms.uSunDir.value.copy(_sunVec);
-      terrainMat.uniforms.uSunAltDeg.value = sunAlt;
-      terrainMat.uniforms.uMoonDir.value.copy(_moonDirUnit);
-      terrainMat.uniforms.uMoonIllum.value = Number.isFinite(topo.illumination) ? topo.illumination : 0.85;
-      terrainMat.uniforms.uSubHorizonActive.value = topo.isAboveHorizon ? 0.0 : 1.0;
-    }
-    if (grassMat) {
-      const dayFactor = THREE.MathUtils.smoothstep(sunAlt, -5, 14);
-      grassMat.color.setRGB(
-        THREE.MathUtils.lerp(0.14, 0.28, dayFactor),
-        THREE.MathUtils.lerp(0.22, 0.42, dayFactor),
-        THREE.MathUtils.lerp(0.13, 0.18, dayFactor)
-      );
     }
 
     const targetTint =
@@ -1933,24 +2128,41 @@ export function createSkyDomeView({
     const isBelow = !topo.isAboveHorizon;
     subHorizonGroup.visible = isBelow;
 
-    // 3. Update Child + Telescope live pose & 100% COLLINEAR Sightline + Altitude Wedge!
+    // 3. Position Child + Telescope on the curved grassy ground so Telescope Barrel is 100% COLLINEAR
+    //    with the (0, 0, 0) -> Moon Sightline and Altitude Wedge!
+    let obsPos = { x: 0, y: HILL_PEAK_Y, z: 0 };
     if (childTelescopeRig) {
-      childTelescopeRig.updatePose(topo.azimuthDeg, topo.altitudeDeg);
+      obsPos = childTelescopeRig.updatePose(topo.azimuthDeg, topo.altitudeDeg, _tmpPos);
     }
 
-    // Sightline inside celestialVaultGroup: (0,0,0) [= world O_EYE] -> _tmpPos [= Moon center]
-    // 100.0% collinear with Telescope Barrel AND top edge of Altitude Wedge!
+    if (terrainMat) {
+      terrainMat.uniforms.uSunDir.value.copy(_sunVec);
+      terrainMat.uniforms.uSunAltDeg.value = sunAlt;
+      terrainMat.uniforms.uMoonDir.value.copy(_moonDirUnit);
+      terrainMat.uniforms.uMoonIllum.value = Number.isFinite(topo.illumination) ? topo.illumination : 0.85;
+      terrainMat.uniforms.uObserverXZ.value.set(obsPos.x, obsPos.z);
+      terrainMat.uniforms.uSubHorizonActive.value = isBelow ? 1.0 : 0.0;
+    }
+    if (grassTuftsMat) {
+      const twiGrass = THREE.MathUtils.smoothstep(sunAlt, -10, 2) * (1 - THREE.MathUtils.smoothstep(sunAlt, 2, 14));
+      grassTuftsMat.color.setRGB(
+        THREE.MathUtils.lerp(0.22, 0.42, dayFactor) + twiGrass * 0.14,
+        THREE.MathUtils.lerp(0.38, 0.62, dayFactor) + twiGrass * 0.04,
+        THREE.MathUtils.lerp(0.24, 0.28, dayFactor)
+      );
+    }
+
+    // Unified (0, 0, 0) -> Moon Sightline Beam (passes straight through the Telescope Pivot & Barrel!)
     const sightArr = sightlineGeom.attributes.position.array;
     sightArr[0] = 0; sightArr[1] = 0; sightArr[2] = 0;
     sightArr[3] = _tmpPos.x; sightArr[4] = _tmpPos.y; sightArr[5] = _tmpPos.z;
     sightlineGeom.attributes.position.needsUpdate = true;
 
-    // Vertical plumb line in world space from Moon down to curved grassy earth surface!
-    _tmpWorldPos.set(_tmpPos.x, EYE_HEIGHT + _tmpPos.y, _tmpPos.z);
+    // Vertical Plumb Line from Moon straight down to the curved grassy earth
     const groundFootY = getGroundY(_tmpPos.x, _tmpPos.z);
     const plumbArr = plumbGeom.attributes.position.array;
     plumbArr[0] = _tmpPos.x; plumbArr[1] = groundFootY + 0.03; plumbArr[2] = _tmpPos.z;
-    plumbArr[3] = _tmpWorldPos.x; plumbArr[4] = _tmpWorldPos.y; plumbArr[5] = _tmpWorldPos.z;
+    plumbArr[3] = _tmpPos.x; plumbArr[4] = _tmpPos.y; plumbArr[5] = _tmpPos.z;
     plumbGeom.attributes.position.needsUpdate = true;
     const plumbObj = domeScene.getObjectByName('PlumbLine');
     if (plumbObj) plumbObj.computeLineDistances();
@@ -1968,11 +2180,14 @@ export function createSkyDomeView({
       rebuildAltitudeGeometry(topo.azimuthDeg, topo.altitudeDeg);
     }
 
-    // 4. Floating 3D target & angle labels (offset cleanly ABOVE the Moon in camera-up space so it never covers craters!)
+    // 4. Floating 3D labels
+    if (labels.observer) {
+      labels.observer.worldPos.set(obsPos.x, obsPos.y - 0.35, obsPos.z);
+    }
     if (labels.target && frameState.targetSpec) {
       const tName = lang === 'tr' ? frameState.targetSpec.nameTr : frameState.targetSpec.nameEn;
       _tmpLook.set(0, 1, 0).applyQuaternion(domeCamera.quaternion);
-      labels.target.worldPos.copy(_tmpWorldPos).addScaledVector(_tmpLook, 1.08);
+      labels.target.worldPos.copy(_tmpPos).addScaledVector(_tmpLook, 1.08);
       labels.target.el.textContent = `${tName.toUpperCase()} · ${topo.altitudeDeg >= 0 ? '+' : ''}${topo.altitudeDeg.toFixed(1)}°`;
       labels.target.el.classList.toggle('below', isBelow);
     }
@@ -1983,15 +2198,16 @@ export function createSkyDomeView({
       labels.altAngle.el.textContent = `ALT ${topo.altitudeDeg >= 0 ? '+' : ''}${topo.altitudeDeg.toFixed(1)}°`;
     }
 
-    // 5. Animate subtle ground radar pulse around Observer
+    // 5. Pulse ring follows observer gently on the hilltop
     if (pulseRingMesh) {
       const p = (nowMs * 0.00042) % 1;
-      const sc = 0.72 + p * 2.0;
+      const sc = 0.68 + p * 1.9;
+      pulseRingMesh.position.set(obsPos.x, obsPos.y + 0.03, obsPos.z);
       pulseRingMesh.scale.setScalar(sc);
       pulseRingMesh.material.opacity = (1 - p) * (1 - p) * 0.24;
     }
 
-    // 6. Smooth preset camera transition + Center-View FOV & figure visibility management
+    // 6. Smooth preset camera transition + Center-View FOV & figure visibility
     if (_camAnim.active) {
       const rawT = THREE.MathUtils.clamp((nowMs - _camAnim.startMs) / _camAnim.durMs, 0, 1);
       const ease = 1 - Math.pow(1 - rawT, 3);
@@ -2063,6 +2279,7 @@ export function createSkyDomeView({
     lastTrackKey = '';
     lastBuiltAz = NaN;
     lastBuiltAlt = NaN;
+    lastBgSunBucket = NaN;
     lastHudSyncMs = 0;
     flyToPreset('3d', true);
     if (lastFrameState) {
