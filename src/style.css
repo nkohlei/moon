@@ -3933,13 +3933,13 @@ body.telescope-mode-active .time-console {
   transform: translateX(1px);
 }
 
-/* Fullscreen 3D Celestial Hemisphere Observatory View */
+/* Fullscreen 3D Celestial Hemisphere Observatory View (100% opaque to prevent telescope canvas bleed-through!) */
 .sky-dome-overlay {
   position: fixed;
   inset: 0;
   z-index: 1245;
   background:
-    radial-gradient(ellipse at 50% 45%, rgba(16, 22, 34, 0.96) 0%, rgba(5, 7, 11, 0.985) 68%, #020305 100%);
+    radial-gradient(ellipse at 50% 45%, rgb(13, 18, 28) 0%, rgb(5, 7, 11) 68%, #020305 100%);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
