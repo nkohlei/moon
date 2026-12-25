@@ -19,6 +19,7 @@ import * as Astronomy from 'astronomy-engine';
  */
 
 const CATALOG_URL = '/stars_hip8.bin';
+const AU_KM = 149597870.7;
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 
@@ -30,6 +31,11 @@ export const REAL_PLANETS = [
     nameEn: 'Mercury',
     colorHex: 0xd9d2c7,
     rgb: [0.89, 0.85, 0.80],
+    radiusKm: 2439.7,
+    poleRaDeg: 281.01,
+    poleDecDeg: 61.45,
+    rotPeriodHours: 1407.6,
+    spanMult: 1.0,
   },
   {
     id: 'venus',
@@ -38,6 +44,11 @@ export const REAL_PLANETS = [
     nameEn: 'Venus',
     colorHex: 0xfff6e0,
     rgb: [1.0, 0.96, 0.88],
+    radiusKm: 6051.8,
+    poleRaDeg: 272.76,
+    poleDecDeg: 67.16,
+    rotPeriodHours: -5832.5,
+    spanMult: 1.0,
   },
   {
     id: 'mars',
@@ -46,6 +57,11 @@ export const REAL_PLANETS = [
     nameEn: 'Mars',
     colorHex: 0xffaa74,
     rgb: [1.0, 0.72, 0.50],
+    radiusKm: 3396.2,
+    poleRaDeg: 317.68,
+    poleDecDeg: 52.89,
+    rotPeriodHours: 24.6229,
+    spanMult: 1.0,
   },
   {
     id: 'jupiter',
@@ -54,6 +70,11 @@ export const REAL_PLANETS = [
     nameEn: 'Jupiter',
     colorHex: 0xf8e7c8,
     rgb: [0.99, 0.92, 0.80],
+    radiusKm: 71492.0,
+    poleRaDeg: 268.06,
+    poleDecDeg: 64.50,
+    rotPeriodHours: 9.925,
+    spanMult: 1.0,
   },
   {
     id: 'saturn',
@@ -62,6 +83,11 @@ export const REAL_PLANETS = [
     nameEn: 'Saturn',
     colorHex: 0xecd9ad,
     rgb: [0.95, 0.86, 0.68],
+    radiusKm: 60268.0,
+    poleRaDeg: 40.59,
+    poleDecDeg: 83.54,
+    rotPeriodHours: 10.656,
+    spanMult: 2.34,
   },
   {
     id: 'uranus',
@@ -70,6 +96,11 @@ export const REAL_PLANETS = [
     nameEn: 'Uranus',
     colorHex: 0xa6e5ee,
     rgb: [0.68, 0.92, 0.96],
+    radiusKm: 25559.0,
+    poleRaDeg: 257.31,
+    poleDecDeg: -15.18,
+    rotPeriodHours: -17.24,
+    spanMult: 1.0,
   },
   {
     id: 'neptune',
@@ -78,8 +109,26 @@ export const REAL_PLANETS = [
     nameEn: 'Neptune',
     colorHex: 0x76a8ff,
     rgb: [0.50, 0.72, 1.0],
+    radiusKm: 24764.0,
+    poleRaDeg: 299.33,
+    poleDecDeg: 42.95,
+    rotPeriodHours: 16.11,
+    spanMult: 1.0,
   },
 ];
+
+// Precomputed IAU J2000 North Pole unit vectors for each planet (zero per-frame trig!)
+const PLANET_POLES_EQJ = {};
+for (let i = 0; i < REAL_PLANETS.length; i++) {
+  const p = REAL_PLANETS[i];
+  const ra = p.poleRaDeg * DEG2RAD;
+  const dec = p.poleDecDeg * DEG2RAD;
+  PLANET_POLES_EQJ[p.id] = new THREE.Vector3(
+    Math.cos(dec) * Math.cos(ra),
+    Math.cos(dec) * Math.sin(ra),
+    Math.sin(dec)
+  ).normalize();
+}
 
 /**
  * Physical Ballesteros (2012) B-V color index -> Effective Temperature (K) -> Natural Star RGB.
@@ -229,6 +278,8 @@ export function computeRealPlanetsState(date, options = {}) {
       const raRad = eqJ.ra * 15 * DEG2RAD;
       const decRad = eqJ.dec * DEG2RAD;
       const cosD = Math.cos(decRad);
+      const distKm = eqJ.dist * AU_KM;
+      const angularDiameterDeg = 2 * Math.asin(THREE.MathUtils.clamp(p.radiusKm / distKm, 0, 1)) * RAD2DEG;
 
       out.push({
         ...p,
@@ -238,6 +289,8 @@ export function computeRealPlanetsState(date, options = {}) {
         geoAltDeg: horGeo.altitude,
         mag: illum.mag,
         distAU: eqJ.dist,
+        distKm,
+        angularDiameterDeg,
         isAboveHorizon: hor.altitude > 0,
       });
     }
@@ -253,6 +306,8 @@ export function computeRealPlanetsState(date, options = {}) {
     const dy = gP.y - gMoon.y;
     const dz = gP.z - gMoon.z;
     const distAU = Math.max(1e-5, Math.hypot(dx, dy, dz));
+    const distKm = distAU * AU_KM;
+    const angularDiameterDeg = 2 * Math.asin(THREE.MathUtils.clamp(p.radiusKm / distKm, 0, 1)) * RAD2DEG;
     const illum = Astronomy.Illumination(p.body, aTime);
 
     out.push({
@@ -263,10 +318,59 @@ export function computeRealPlanetsState(date, options = {}) {
       geoAltDeg: 0,
       mag: illum.mag,
       distAU,
+      distKm,
+      angularDiameterDeg,
       isAboveHorizon: true,
     });
   }
   return out;
+}
+
+/**
+ * Computes complete real-time 3D rendering geometry (sun direction, IAU pole, axial spin,
+ * and for Jupiter its 4 real-time Galilean moons) for ONE planet in J2000 EQJ space!
+ * Can be transformed effortlessly to Horizontal space via `computeEqjToHorizQuaternion` or
+ * to Lunar ME/PA scene space via `ephemeris.eqjToSceneQuaternion`.
+ */
+export function computePlanet3DDetailsEqj(planetId, date) {
+  const p = REAL_PLANETS.find((x) => x.id === planetId);
+  if (!p) return null;
+  const aTime = Astronomy.MakeTime(date);
+
+  const helio = Astronomy.HelioVector(p.body, aTime);
+  const hLen = Math.max(1e-6, Math.hypot(helio.x, helio.y, helio.z));
+  const sunDirEqj = new THREE.Vector3(-helio.x / hLen, -helio.y / hLen, -helio.z / hLen);
+
+  const poleDirEqj = PLANET_POLES_EQJ[p.id].clone();
+  const hoursSinceJ2000 = aTime.tt * 24.0;
+  const spinAngleRad = ((hoursSinceJ2000 / p.rotPeriodHours) * Math.PI * 2) % (Math.PI * 2);
+
+  let jupiterMoonsEqj = null;
+  if (p.id === 'jupiter') {
+    const jm = Astronomy.JupiterMoons(aTime);
+    const invRj = AU_KM / p.radiusKm;
+    const mapMoon = (id, name, stateVec, radiusRj, colorHex) => ({
+      id,
+      name,
+      posRj: new THREE.Vector3(stateVec.x * invRj, stateVec.y * invRj, stateVec.z * invRj),
+      radiusRj,
+      colorHex,
+    });
+    jupiterMoonsEqj = [
+      mapMoon('io', 'Io', jm.io, 0.0255, 0xf2d179),
+      mapMoon('europa', 'Europa', jm.europa, 0.0218, 0xe8e4da),
+      mapMoon('ganymede', 'Ganymede', jm.ganymede, 0.0368, 0xc8c0b4),
+      mapMoon('callisto', 'Callisto', jm.callisto, 0.0337, 0x999086),
+    ];
+  }
+
+  return {
+    id: p.id,
+    sunDirEqj,
+    poleDirEqj,
+    spinAngleRad,
+    jupiterMoonsEqj,
+  };
 }
 
 // ============================================================================
@@ -569,11 +673,19 @@ export function createRealPlanetsSkyPoints({
 
   let lastPlanetsState = [];
 
-  function updatePlanets(planetsState, excludeId = null) {
+  function updatePlanets(planetsState, excludeIds = null) {
     lastPlanetsState = planetsState || [];
+    const isExcluded = (id) => {
+      if (!excludeIds) return false;
+      if (typeof excludeIds === 'string') return id === excludeIds;
+      if (excludeIds instanceof Set) return excludeIds.has(id);
+      if (Array.isArray(excludeIds)) return excludeIds.includes(id);
+      return false;
+    };
+
     for (let i = 0; i < count; i++) {
       const st = lastPlanetsState[i];
-      if (!st || st.id === excludeId) {
+      if (!st || isExcluded(st.id)) {
         visible[i] = 0.0;
         continue;
       }
@@ -588,11 +700,28 @@ export function createRealPlanetsSkyPoints({
     visAttr.needsUpdate = true;
   }
 
+  function setExcludedIds(excludeIds) {
+    if (!lastPlanetsState.length) return;
+    const isExcluded = (id) => {
+      if (!excludeIds) return false;
+      if (typeof excludeIds === 'string') return id === excludeIds;
+      if (excludeIds instanceof Set) return excludeIds.has(id);
+      if (Array.isArray(excludeIds)) return excludeIds.includes(id);
+      return false;
+    };
+    for (let i = 0; i < count; i++) {
+      const st = lastPlanetsState[i];
+      visible[i] = st && !isExcluded(st.id) ? 1.0 : 0.0;
+    }
+    visAttr.needsUpdate = true;
+  }
+
   return {
     points,
     material: mat,
     uniforms,
     updatePlanets,
+    setExcludedIds,
     getLastState: () => lastPlanetsState,
     dispose: () => {
       geo.dispose();

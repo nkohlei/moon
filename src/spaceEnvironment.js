@@ -3,7 +3,9 @@ import {
   createRealStarfieldPoints,
   createRealPlanetsSkyPoints,
   computeRealPlanetsState,
+  computePlanet3DDetailsEqj,
 } from './starCatalog.js';
+import { createSolarSystemPlanetRigs } from './planetMeshes.js';
 
 /**
  * Scientific Deep-Space Sky (41,411 Real ESA Hipparcos J2000 Stars + Live Real-Time Solar System Planets)
@@ -58,6 +60,18 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   });
   celestialSkyGroup.add(realPlanets.points);
 
+  // Simultaneous 3D Solar System Planet Rigs inside celestialSkyGroup (Mercury..Neptune + Saturn Rings
+  // + Jupiter's 4 Galilean Moons): automatically resolve into crisp 3D planets in Moon Telescope Mode
+  // (e.g. Lunar Occultation of Saturn/Jupiter/Mars) or Main Space telephoto zoom!
+  const maxAnisoInit = renderer && renderer.capabilities ? renderer.capabilities.getMaxAnisotropy() : 8;
+  const planetRigs3D = createSolarSystemPlanetRigs({
+    maxAnisotropy: maxAnisoInit,
+    sphereWidthSegs: 72,
+    sphereHeightSegs: 54,
+    includeCompanionMoon: false,
+  });
+  celestialSkyGroup.add(planetRigs3D.rootGroup);
+
   // Physical starfield & planet exposure, solar-glare suppression & Photo Mode visibility toggle
   let smoothedSunGlare = 0;
   let capturePointScale = 1.0;
@@ -66,6 +80,16 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   let starsEnabled = true;
 
   let lastPlanetsKey = '';
+  let lastPlanetsState = [];
+  let lastSimDate = initialEphemeris?.date || new Date();
+  const _camForwardWorld = new THREE.Vector3();
+  const _camForwardEqj = new THREE.Vector3();
+  const _invSkyQuat = new THREE.Quaternion();
+  const _pPosEqj = new THREE.Vector3();
+  const _pSunWorld = new THREE.Vector3();
+  const _resolved3DIds = new Set();
+  const _cachedPlanetDetails = {};
+  let _cachedDetailsBucket = -1;
 
   function applySkyMaterials(effEV) {
     if (!starsEnabled) {
@@ -127,12 +151,72 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
 
   /**
    * Centers the infinite-distance real Hipparcos star & planet sphere on the active camera position
-   * so there is ZERO artificial parallax between orbital space and Earth-surface Moon Telescope views!
+   * (zero artificial parallax!) AND automatically resolves any in-FOV planet whose apparent span
+   * is >= 1.4 px into a full 3D textured planet (with Saturn's rings & Jupiter's 4 Galilean moons)!
    */
   function syncCameraPosition(cam) {
-    if (cam) {
-      celestialSkyGroup.position.copy(cam.position);
+    if (!cam) return;
+    celestialSkyGroup.position.copy(cam.position);
+
+    if (!lastPlanetsState.length) return;
+
+    const viewportH = Math.max(1, window.innerHeight);
+    const effFovDeg =
+      cam.view && cam.view.enabled && cam.view.fullHeight > 0
+        ? cam.fov * (cam.view.height / cam.view.fullHeight)
+        : cam.fov;
+    const halfVRad = THREE.MathUtils.degToRad(Math.max(0.002, effFovDeg * 0.5));
+    const halfDiagRad = Math.atan(Math.tan(halfVRad) * Math.hypot(1, Math.max(0.25, cam.aspect)));
+    const fovMarginRad = Math.max(halfDiagRad * 1.45, THREE.MathUtils.degToRad(1.6));
+
+    cam.getWorldDirection(_camForwardWorld);
+    _invSkyQuat.copy(celestialSkyGroup.quaternion).invert();
+    _camForwardEqj.copy(_camForwardWorld).applyQuaternion(_invSkyQuat).normalize();
+
+    const detailsBucket = Math.floor(lastSimDate.getTime() / 1000);
+    if (detailsBucket !== _cachedDetailsBucket) {
+      _cachedDetailsBucket = detailsBucket;
+      for (const k in _cachedPlanetDetails) delete _cachedPlanetDetails[k];
     }
+
+    _resolved3DIds.clear();
+    for (let i = 0; i < lastPlanetsState.length; i++) {
+      const p = lastPlanetsState[i];
+      const pxSpan = ((p.angularDiameterDeg * (p.spanMult || 1.0)) / Math.max(0.002, effFovDeg)) * viewportH;
+      const sepRad = Math.acos(THREE.MathUtils.clamp(p.dirEqj.dot(_camForwardEqj), -1, 1));
+
+      if (pxSpan >= 1.4 && sepRad <= fovMarginRad) {
+        const dSky = 22000 + THREE.MathUtils.clamp(Math.log10(Math.max(0.2, p.distAU) / 0.2) * 1200, 0, 2600);
+        const rSky = dSky * Math.tan(THREE.MathUtils.degToRad(Math.max(0.00005, p.angularDiameterDeg * 0.5)));
+        _pPosEqj.copy(p.dirEqj).multiplyScalar(dSky);
+
+        let details = _cachedPlanetDetails[p.id];
+        if (!details) {
+          details = computePlanet3DDetailsEqj(p.id, lastSimDate);
+          _cachedPlanetDetails[p.id] = details;
+        }
+        if (details) {
+          _pSunWorld.copy(details.sunDirEqj).applyQuaternion(celestialSkyGroup.quaternion).normalize();
+          const minMoonR = dSky * Math.tan(THREE.MathUtils.degToRad(0.42 / 3600));
+          planetRigs3D.updatePlanet(p.id, {
+            visible: true,
+            position: _pPosEqj,
+            radius: rSky,
+            sunDir: details.sunDirEqj,
+            worldSunDir: _pSunWorld,
+            poleDir: details.poleDirEqj,
+            spinAngleRad: details.spinAngleRad,
+            jupiterMoons: details.jupiterMoonsEqj,
+            minMoonRadius: minMoonR,
+          });
+          if (pxSpan >= 2.2) _resolved3DIds.add(p.id);
+        }
+      } else {
+        planetRigs3D.updatePlanet(p.id, null);
+      }
+    }
+
+    realPlanets.setExcludedIds(_resolved3DIds);
   }
 
   // True 8K (8192x4096) Atmospheric Distant Earth (kept at EARTH_FAR_DISTANCE = 12,200 -> ZERO parallax!)
@@ -274,19 +358,23 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       celestialSkyGroup.quaternion.copy(ephemeris.eqjToSceneQuaternion);
     }
 
-    // Update exact real-time positions & magnitudes of Mercury..Neptune (cached cleanly per 30s sim bucket)
+    // Update exact real-time positions & magnitudes of Mercury..Neptune (cached cleanly per 1s sim bucket)
     const simDate = ephemeris.date || new Date();
+    lastSimDate = simDate;
     const mode = planetOptions?.mode === 'topocentric' ? 'topocentric' : 'selenocentric';
-    const timeBucket = Math.floor(simDate.getTime() / 30000);
+    const timeBucket = Math.floor(simDate.getTime() / 1000);
     const pKey =
       mode === 'topocentric'
-        ? `topo|${timeBucket}|${(planetOptions.latDeg || 0).toFixed(1)}|${(planetOptions.lonDeg || 0).toFixed(1)}`
+        ? `topo|${timeBucket}|${(planetOptions.latDeg || 0).toFixed(2)}|${(planetOptions.lonDeg || 0).toFixed(2)}`
         : `sel|${timeBucket}`;
 
     if (pKey !== lastPlanetsKey) {
       lastPlanetsKey = pKey;
-      const planetsState = computeRealPlanetsState(simDate, mode === 'topocentric' ? planetOptions : { mode: 'selenocentric' });
-      realPlanets.updatePlanets(planetsState, null);
+      lastPlanetsState = computeRealPlanetsState(
+        simDate,
+        mode === 'topocentric' ? planetOptions : { mode: 'selenocentric' }
+      );
+      realPlanets.updatePlanets(lastPlanetsState, _resolved3DIds);
     }
   }
 
