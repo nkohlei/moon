@@ -1981,7 +1981,7 @@ export function createSkyDomeView({
       starFieldMat.opacity = THREE.MathUtils.lerp(0.65, 0.0, THREE.MathUtils.smoothstep(sunAlt, -8, 6));
     }
     if (sceneAmbientLight) {
-      sceneAmbientLight.intensity = THREE.MathUtils.lerp(0.32, 0.72, dayFactor);
+      sceneAmbientLight.intensity = THREE.MathUtils.lerp(0.14, 0.62, dayFactor);
     }
 
     const showSun = sunAlt > -18;
@@ -2046,23 +2046,29 @@ export function createSkyDomeView({
     }
 
     if (terrainMat) {
-      const twiGrass = THREE.MathUtils.smoothstep(sunAlt, -12, 2) * (1 - THREE.MathUtils.smoothstep(sunAlt, 2, 14));
-      const moonBoost = topo.isAboveHorizon ? (0.08 + 0.14 * (Number.isFinite(topo.illumination) ? topo.illumination : 0.8)) : 0.0;
+      // Smooth physical 4-stage Day / Golden-Hour / Twilight / Moonlit-Night brightness curve:
+      //  - Deep Night (sunAlt < -12°): calm, dark moonlit forest-emerald green (clearly green, NOT glowing!)
+      //  - Twilight (-12° .. 0°): soft dusk/dawn green lift
+      //  - Golden Hour (-2° .. +12°): warm sunlit grazing green-gold
+      //  - Bright Day (sunAlt > +14°): vibrant, bright, sun-drenched meadow green (~3.5x brighter than night!)
+      const twiGrass = THREE.MathUtils.smoothstep(sunAlt, -14, -2) * (1 - THREE.MathUtils.smoothstep(sunAlt, -2, 10));
+      const goldGrass = THREE.MathUtils.smoothstep(sunAlt, -4, 3) * (1 - THREE.MathUtils.smoothstep(4, 16, sunAlt));
+      const moonAltFactor = topo.isAboveHorizon ? THREE.MathUtils.smoothstep(topo.altitudeDeg, 0, 45) : 0.0;
+      const moonIllum = Number.isFinite(topo.illumination) ? topo.illumination : 0.75;
+      const moonNightLift = moonAltFactor * (0.30 + 0.70 * moonIllum) * (1 - dayFactor);
 
-      // Smooth Day / Twilight / Moonlit-Night lush green calibration:
-      //  - Night: unmistakably rich moonlit emerald-meadow green (never black!)
-      //  - Day: vibrant sunlit park meadow green!
       terrainMat.color.setRGB(
-        THREE.MathUtils.lerp(0.32, 0.72, dayFactor) + twiGrass * 0.14,
-        THREE.MathUtils.lerp(0.68, 1.00, dayFactor) + twiGrass * 0.12 + moonBoost * 0.45,
-        THREE.MathUtils.lerp(0.32, 0.56, dayFactor) + moonBoost * 0.20
+        THREE.MathUtils.lerp(0.14, 0.76, dayFactor) + twiGrass * 0.06 + goldGrass * 0.22,
+        THREE.MathUtils.lerp(0.30, 1.00, dayFactor) + twiGrass * 0.12 + goldGrass * 0.18 + moonNightLift * 0.14,
+        THREE.MathUtils.lerp(0.18, 0.56, dayFactor) + twiGrass * 0.08 + moonNightLift * 0.08
       );
       terrainMat.emissive.setRGB(
-        THREE.MathUtils.lerp(0.14, 0.26, dayFactor) + twiGrass * 0.08,
-        THREE.MathUtils.lerp(0.42, 0.62, dayFactor) + twiGrass * 0.08 + moonBoost * 0.35,
-        THREE.MathUtils.lerp(0.14, 0.20, dayFactor)
+        THREE.MathUtils.lerp(0.022, 0.16, dayFactor) + goldGrass * 0.06,
+        THREE.MathUtils.lerp(0.085, 0.36, dayFactor) + twiGrass * 0.04 + goldGrass * 0.07 + moonNightLift * 0.055,
+        THREE.MathUtils.lerp(0.036, 0.12, dayFactor) + moonNightLift * 0.028
       );
-      terrainMat.emissiveIntensity = THREE.MathUtils.lerp(1.15, 1.45, dayFactor);
+      terrainMat.emissiveIntensity =
+        THREE.MathUtils.lerp(0.42, 0.85, dayFactor) + moonNightLift * 0.22 + goldGrass * 0.14;
 
       if (isBelow !== lastTerrainSubState) {
         lastTerrainSubState = isBelow;
@@ -2072,24 +2078,26 @@ export function createSkyDomeView({
       }
     }
     if (hemiSkyLight) {
-      hemiSkyLight.intensity = THREE.MathUtils.lerp(0.55, 1.25, dayFactor);
+      const goldHemi = THREE.MathUtils.smoothstep(sunAlt, -4, 3) * (1 - THREE.MathUtils.smoothstep(4, 16, sunAlt));
+      hemiSkyLight.intensity = THREE.MathUtils.lerp(0.24, 1.48, dayFactor) + goldHemi * 0.28;
       hemiSkyLight.color.setRGB(
-        THREE.MathUtils.lerp(0.45, 0.78, dayFactor),
-        THREE.MathUtils.lerp(0.60, 0.88, dayFactor),
-        THREE.MathUtils.lerp(0.84, 1.00, dayFactor)
+        THREE.MathUtils.lerp(0.22, 0.78, dayFactor) + goldHemi * 0.35,
+        THREE.MathUtils.lerp(0.34, 0.90, dayFactor) + goldHemi * 0.18,
+        THREE.MathUtils.lerp(0.58, 1.00, dayFactor)
       );
       hemiSkyLight.groundColor.setRGB(
-        THREE.MathUtils.lerp(0.14, 0.28, dayFactor),
-        THREE.MathUtils.lerp(0.36, 0.62, dayFactor),
-        THREE.MathUtils.lerp(0.16, 0.24, dayFactor)
+        THREE.MathUtils.lerp(0.06, 0.28, dayFactor),
+        THREE.MathUtils.lerp(0.16, 0.64, dayFactor),
+        THREE.MathUtils.lerp(0.08, 0.22, dayFactor)
       );
     }
     if (grassTuftsMat) {
-      const twiGrass = THREE.MathUtils.smoothstep(sunAlt, -10, 2) * (1 - THREE.MathUtils.smoothstep(sunAlt, 2, 14));
+      const twiGrass = THREE.MathUtils.smoothstep(sunAlt, -12, 2) * (1 - THREE.MathUtils.smoothstep(sunAlt, 2, 14));
+      const goldGrass = THREE.MathUtils.smoothstep(sunAlt, -4, 3) * (1 - THREE.MathUtils.smoothstep(4, 16, sunAlt));
       grassTuftsMat.color.setRGB(
-        THREE.MathUtils.lerp(0.18, 0.44, dayFactor) + twiGrass * 0.08,
-        THREE.MathUtils.lerp(0.48, 0.86, dayFactor) + twiGrass * 0.08,
-        THREE.MathUtils.lerp(0.22, 0.36, dayFactor)
+        THREE.MathUtils.lerp(0.08, 0.48, dayFactor) + goldGrass * 0.14,
+        THREE.MathUtils.lerp(0.22, 0.90, dayFactor) + twiGrass * 0.06 + goldGrass * 0.12,
+        THREE.MathUtils.lerp(0.11, 0.36, dayFactor)
       );
     }
 
