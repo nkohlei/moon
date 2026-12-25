@@ -310,6 +310,7 @@ export function createPhotoExposureController({
       spaceEnv.setStarsVisible(photoMode ? starsVisible : true);
       spaceEnv.setStarExposure(photoMode ? evDelta : 0, lensFlare.getSunGlare(), photoMode, true);
       spaceEnv.setCapturePointScale(starScale4k);
+      if (spaceEnv.syncCameraPosition) spaceEnv.syncCameraPosition(camera);
 
       // 3. Render selected frustum natively at true 4K Ultra HD resolution (hardware 4x MSAA backbuffer)
       renderer.setPixelRatio(1);

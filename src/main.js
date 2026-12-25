@@ -1266,6 +1266,15 @@ function animate() {
       let activeScene = scene;
       let activeCam = camera;
       if (isMoonTarget) {
+        if (spaceEnv) {
+          spaceEnv.update(currentEphemeris, {
+            mode: 'topocentric',
+            latDeg: scopeFrame.observerLat,
+            lonDeg: scopeFrame.observerLon,
+            elevM: scopeFrame.observerElevM || 0,
+          });
+          spaceEnv.syncCameraPosition(camera);
+        }
         if (moonQuadtree) moonQuadtree.update(camera);
       } else if (targetDetailRenderer) {
         targetDetailRenderer.updateTargetScene({
@@ -1275,6 +1284,8 @@ function animate() {
           upDirHoriz: scopeFrame.upDirHoriz,
           verticalFovDeg: scopeFrame.verticalFovDeg,
           starExposureDeltaEV: starEv,
+          spaceMode: scopeFrame.platformMode === 'space',
+          magnification: scopeFrame.magnification,
           timeSec: now * 0.001,
         });
         activeScene = targetDetailRenderer.scene;
@@ -1306,8 +1317,11 @@ function animate() {
       return;
     }
 
-    // Just finished smooth exit back to free space: restore distant Earth & normal shading!
-    if (spaceEnv && spaceEnv.earthGroup) spaceEnv.earthGroup.visible = true;
+    // Just finished smooth exit back to free space: restore distant Earth, selenocentric planets & normal shading!
+    if (spaceEnv) {
+      if (spaceEnv.earthGroup) spaceEnv.earthGroup.visible = true;
+      spaceEnv.update(currentEphemeris);
+    }
     if (lunarSurface && lunarSurface.setTelescopeMode) lunarSurface.setTelescopeMode(false);
   }
 
@@ -1339,6 +1353,9 @@ function animate() {
     updateReadouts(quadStats, ultraStatus, camState.altitudeKm);
   }
 
+  if (spaceEnv && spaceEnv.syncCameraPosition) {
+    spaceEnv.syncCameraPosition(camera);
+  }
   renderer.render(scene, camera);
   if (markersVisible && hudVisible) {
     labelRenderer.render(scene, camera);

@@ -4087,6 +4087,17 @@ body.telescope-mode-active .time-console {
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
 }
 
+.dome-lbl-planet {
+  font-size: 0.52rem;
+  letter-spacing: 0.06em;
+  padding: 1px 5px;
+  border-radius: 2px;
+  color: rgba(236, 240, 248, 0.92);
+  background: rgba(8, 11, 18, 0.62);
+  border: 1px solid rgba(210, 224, 246, 0.16);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
+}
+
 .dome-lbl-event {
   font-size: 0.54rem;
   letter-spacing: 0.06em;

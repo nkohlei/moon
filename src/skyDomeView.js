@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { computeDiurnalSkyTrack } from './ephemerisService.js';
+import {
+  REAL_PLANETS,
+  createRealStarfieldPoints,
+  computeEqjToHorizQuaternion,
+  computeRealPlanetsState,
+} from './starCatalog.js';
 
 /**
  * Observatory-Grade 3D Celestial Hemisphere Sky-Dome View.
@@ -294,7 +300,10 @@ export function createSkyDomeView({
   let domeControls = null;
 
   // Dynamic 3D objects
-  let starFieldMat = null;
+  let domeStarsGroup = null;
+  let domeInnerStars = null;
+  let domeOuterStars = null;
+  let domePlanetEntries = [];
   let terrainMat = null;
   let grassTuftsMat = null;
   let grassTuftsMesh = null;
@@ -352,6 +361,8 @@ export function createSkyDomeView({
   const _moonDirUnit = new THREE.Vector3(0, 1, 0);
   const _southVec = new THREE.Vector3();
   const _basisMat = new THREE.Matrix4();
+  const _domeSkyQuat = new THREE.Quaternion();
+  let lastDomePlanetsKey = '';
   const _camAnim = {
     active: false,
     startMs: 0,
@@ -1063,30 +1074,79 @@ export function createSkyDomeView({
       { passive: true }
     );
 
-    // 1. Deep-space starfield (fades naturally during daytime blue sky!)
-    const starCount = 560;
-    const starPositions = new Float32Array(starCount * 3);
-    for (let i = 0; i < starCount; i++) {
-      const u = Math.random();
-      const v = Math.random();
-      const theta = u * Math.PI * 2;
-      const phi = Math.acos(2 * v - 1);
-      const r = 46 + Math.random() * 24;
-      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      starPositions[i * 3 + 1] = r * Math.cos(phi);
-      starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-    }
-    const starGeom = new THREE.BufferGeometry();
-    starGeom.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-    starFieldMat = new THREE.PointsMaterial({
-      color: 0xe0eaff,
-      size: 0.16,
-      transparent: true,
-      opacity: 0.62,
-      sizeAttenuation: true,
-      depthWrite: false,
+    // 1. Authentic Real ESA Hipparcos J2000 Starfield (inner hemisphere dome vault + distant celestial sphere)
+    //    Rotated live by exact computeEqjToHorizQuaternion(simDate, lat, lon, elev) -> exact real constellations!
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    domeStarsGroup = new THREE.Group();
+    domeStarsGroup.name = 'SkyDomeRealHipparcosStars';
+
+    // Real naked-eye stars (Vmag <= 6.0, 5,044 real Hipparcos stars) projected right onto the celestial vault
+    domeInnerStars = createRealStarfieldPoints({
+      radius: DOME_RADIUS - 0.10,
+      maxStars: 5044,
+      minSize: 1.35,
+      maxSize: 5.2,
+      magLimit: 5.85,
+      exposureGain: 1.05,
+      opacity: 0.92,
+      clipHorizon: true,
+      pixelRatio: dpr,
+      renderOrder: 1,
     });
-    domeScene.add(new THREE.Points(starGeom, starFieldMat));
+    domeStarsGroup.add(domeInnerStars.points);
+
+    // Subtle background deep-space Hipparcos stars visible outside the diorama hemisphere
+    domeOuterStars = createRealStarfieldPoints({
+      radius: 62.0,
+      maxStars: 9000,
+      minSize: 1.05,
+      maxSize: 3.4,
+      magLimit: 5.5,
+      exposureGain: 0.72,
+      opacity: 0.55,
+      clipHorizon: false,
+      pixelRatio: dpr,
+      renderOrder: -5,
+    });
+    domeStarsGroup.add(domeOuterStars.points);
+    domeScene.add(domeStarsGroup);
+
+    // 1b. Real-Time Live Solar System Planets (Mercury..Neptune) positioned on the 3D Celestial Hemisphere!
+    const planetHaloTex = createSoftGlowSpriteTexture(
+      'rgba(255, 255, 255, 0.95)',
+      'rgba(255, 255, 255, 0.34)',
+      'rgba(255, 255, 255, 0.04)'
+    );
+    domePlanetEntries = REAL_PLANETS.map((p) => {
+      const grp = new THREE.Group();
+      const dotMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.11, 14, 10),
+        new THREE.MeshBasicMaterial({ color: p.colorHex })
+      );
+      grp.add(dotMesh);
+
+      const halo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: planetHaloTex,
+          color: p.colorHex,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          opacity: 0.72,
+        })
+      );
+      halo.scale.set(0.68, 0.68, 1);
+      grp.add(halo);
+
+      grp.visible = false;
+      domeScene.add(grp);
+
+      const labelId = `planet_${p.id}`;
+      const lbl = makeLabel(labelId, 'dome-lbl-planet', p.nameTr);
+      if (lbl) lbl.visible = false;
+
+      return { spec: p, group: grp, dotMesh, halo, label: lbl };
+    });
 
     // 2. Gently Curved Green Grassy Earth Hilltop seated FLUSH at y = 0 + Natural 3D Meadow Grass Clumps
     domeScene.add(createCurvedGrassyTerrain(domeRenderer.capabilities.getMaxAnisotropy()));
@@ -1533,6 +1593,12 @@ export function createSkyDomeView({
       labels.observer.el.title = lang === 'tr' ? 'Merkezden Bak' : 'Look from Center';
     }
     if (labels.sun) labels.sun.el.textContent = lang === 'tr' ? 'Güneş' : 'Sun';
+    for (let i = 0; i < domePlanetEntries.length; i++) {
+      const entry = domePlanetEntries[i];
+      if (entry.label) {
+        entry.label.el.textContent = lang === 'tr' ? entry.spec.nameTr : entry.spec.nameEn;
+      }
+    }
     refreshHintRail();
   }
 
@@ -1977,9 +2043,79 @@ export function createSkyDomeView({
     updateBackdropAtmosphere(sunAlt);
 
     const dayFactor = THREE.MathUtils.smoothstep(sunAlt, -4, 14);
-    if (starFieldMat) {
-      starFieldMat.opacity = THREE.MathUtils.lerp(0.65, 0.0, THREE.MathUtils.smoothstep(sunAlt, -8, 6));
+    const starNightAlpha = THREE.MathUtils.lerp(1.0, 0.0, THREE.MathUtils.smoothstep(sunAlt, -8, 6));
+    if (domeStarsGroup) {
+      computeEqjToHorizQuaternion(
+        lastSimDate,
+        topo.latDeg,
+        topo.lonDeg,
+        topo.elevMeters || 0,
+        _domeSkyQuat
+      );
+      domeStarsGroup.quaternion.copy(_domeSkyQuat);
     }
+    if (domeInnerStars) {
+      domeInnerStars.uniforms.uOpacity.value = starNightAlpha * 0.94;
+      domeInnerStars.uniforms.uMagLimit.value = THREE.MathUtils.lerp(3.2, 5.95, starNightAlpha);
+      domeInnerStars.points.visible = starNightAlpha > 0.02;
+    }
+    if (domeOuterStars) {
+      domeOuterStars.uniforms.uOpacity.value = starNightAlpha * 0.56;
+      domeOuterStars.points.visible = starNightAlpha > 0.02;
+    }
+
+    // 1b. Update live real Solar System Planets on the 3D Celestial Hemisphere!
+    const pTimeBucket = Math.floor(lastSimDate.getTime() / 60000);
+    const pKey = `${frameState.targetId}|${topo.latDeg.toFixed(2)}|${topo.lonDeg.toFixed(2)}|${pTimeBucket}|${lang}`;
+    if (pKey !== lastDomePlanetsKey && domePlanetEntries.length > 0) {
+      lastDomePlanetsKey = pKey;
+      const planetsState = computeRealPlanetsState(lastSimDate, {
+        mode: 'topocentric',
+        latDeg: topo.latDeg,
+        lonDeg: topo.lonDeg,
+        elevM: topo.elevMeters || 0,
+      });
+      for (let i = 0; i < domePlanetEntries.length; i++) {
+        const entry = domePlanetEntries[i];
+        const st = planetsState[i];
+        const isCurrentTarget = st && st.id === frameState.targetId;
+        const showOnDome = Boolean(st && !isCurrentTarget && st.altDeg > 0.5);
+        entry.group.visible = showOnDome;
+        if (showOnDome) {
+          azAltToDomeVec(st.azDeg, st.altDeg, DOME_RADIUS - 0.02, entry.group.position);
+          // Physically scale dot & halo by real-time apparent visual magnitude (Venus/Jupiter brightest!)
+          const bright = THREE.MathUtils.clamp((2.6 - st.mag) / 6.5, 0.15, 1.25);
+          const dotScale = 0.62 + bright * 0.72;
+          entry.dotMesh.scale.setScalar(dotScale);
+          const haloScale = 0.42 + bright * 0.78;
+          entry.halo.scale.set(haloScale, haloScale, 1);
+
+          // Show clean observatory labels for naked-eye planets (Mercury..Saturn)
+          const isNakedEye = st.mag < 3.6;
+          if (entry.label) {
+            entry.label.visible = isNakedEye;
+            if (isNakedEye) {
+              entry.label.worldPos.copy(entry.group.position).add(new THREE.Vector3(0, 0.44, 0));
+              const pName = lang === 'tr' ? st.nameTr : st.nameEn;
+              entry.label.el.textContent = `${pName} · ${st.altDeg.toFixed(0)}°`;
+            }
+          }
+        } else if (entry.label) {
+          entry.label.visible = false;
+        }
+      }
+    }
+    // Fade daytime planet halos smoothly (Venus stays subtly visible into bright twilight)
+    for (let i = 0; i < domePlanetEntries.length; i++) {
+      const entry = domePlanetEntries[i];
+      if (!entry.group.visible) continue;
+      const isVenus = entry.spec.id === 'venus';
+      const pVis = isVenus
+        ? THREE.MathUtils.lerp(0.92, 0.28, dayFactor)
+        : THREE.MathUtils.lerp(0.88, 0.14, dayFactor);
+      entry.halo.material.opacity = pVis;
+    }
+
     if (sceneAmbientLight) {
       sceneAmbientLight.intensity = THREE.MathUtils.lerp(0.14, 0.62, dayFactor);
     }
@@ -2226,6 +2362,7 @@ export function createSkyDomeView({
     document.body.classList.add('sky-dome-open');
     resize();
     lastTrackKey = '';
+    lastDomePlanetsKey = '';
     lastBuiltAz = NaN;
     lastBuiltAlt = NaN;
     lastBgSunBucket = NaN;
@@ -2254,6 +2391,7 @@ export function createSkyDomeView({
   function refreshLang() {
     refreshLabelTexts();
     lastTrackKey = '';
+    lastDomePlanetsKey = '';
     lastHudSyncMs = 0;
     if (isOpen && lastFrameState) {
       syncHudReadouts(lastFrameState, lastSimDate || new Date());

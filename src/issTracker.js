@@ -31,8 +31,8 @@ const RAD2DEG = 180 / Math.PI;
 const ISS_PERIOD_MS = (86400 / 15.498) * 1000;
 
 /**
- * Transforms an ECI vector (km) into the observer's local Topocentric Horizontal frame (East, Up, North)
- * using the observer's geodetic latitude/longitude and Greenwich Sidereal Time (rad).
+ * Transforms an ECI vector (km) into the observer's right-handed local Topocentric Horizontal frame
+ * (+X = East, +Y = Up/Zenith, -Z = North, +Z = South) using geodetic lat/lon and GMST (rad).
  */
 function eciVectorToHoriz(vx, vy, vz, gmstRad, latRad, lonRad) {
   // ECI -> ECEF rotation by +gmstRad around Z
@@ -42,7 +42,7 @@ function eciVectorToHoriz(vx, vy, vz, gmstRad, latRad, lonRad) {
   const ey = -vx * sinG + vy * cosG;
   const ez = vz;
 
-  // ECEF -> ENU (East, North, Up)
+  // ECEF -> Right-Handed Horizontal (+X = East, +Y = Up, -Z = North / +Z = South)
   const sinLat = Math.sin(latRad);
   const cosLat = Math.cos(latRad);
   const sinLon = Math.sin(lonRad);
@@ -51,7 +51,7 @@ function eciVectorToHoriz(vx, vy, vz, gmstRad, latRad, lonRad) {
   const east = -sinLon * ex + cosLon * ey;
   const north = -sinLat * cosLon * ex - sinLat * sinLon * ey + cosLat * ez;
   const up = cosLat * cosLon * ex + cosLat * sinLon * ey + sinLat * ez;
-  return new THREE.Vector3(east, up, north);
+  return new THREE.Vector3(east, up, -north);
 }
 
 /**

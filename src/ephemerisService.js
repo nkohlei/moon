@@ -193,7 +193,7 @@ export const TELESCOPE_TARGETS = [
     defaultMag: 110,
     spaceDefaultMag: 1550,
     roiSpanMult: 1.48,
-    bloomStrength: 0.42,
+    bloomStrength: 0.14,
   },
 ];
 
@@ -222,14 +222,16 @@ export function formatDecDms(decDeg) {
 
 /**
  * Converts an Astronomy.Vector in HOR frame (x=North, y=West, z=Zenith)
- * into our consistent horizontal Three.js basis: (x=East, y=Up/Zenith, z=North).
+ * into our consistent RIGHT-HANDED horizontal Three.js basis:
+ *   (+X = East, +Y = Up/Zenith, -Z = North, +Z = South)  [det = +1, matches Sky-Dome!]
  */
 function astroHorToEnu(vHor) {
-  return new THREE.Vector3(-vHor.y, vHor.z, vHor.x);
+  return new THREE.Vector3(-vHor.y, vHor.z, -vHor.x);
 }
 
 /**
- * Converts a spherical (azDeg, altDeg) direction into our horizontal basis (x=East, y=Up, z=North).
+ * Converts a spherical (azDeg, altDeg) direction into our right-handed horizontal basis
+ * (+X = East, +Y = Up/Zenith, -Z = North, +Z = South).
  */
 export function azAltToEnu(azDeg, altDeg) {
   const az = azDeg * DEG2RAD;
@@ -238,7 +240,7 @@ export function azAltToEnu(azDeg, altDeg) {
   return new THREE.Vector3(
     cosAlt * Math.sin(az),
     Math.sin(alt),
-    cosAlt * Math.cos(az)
+    -cosAlt * Math.cos(az)
   ).normalize();
 }
 
@@ -311,6 +313,8 @@ export function computeTargetObservation(
   const body = spec.astroBody;
   const eq = Astronomy.Equator(body, aTime, obs, true, true);
   const hor = Astronomy.Horizon(aTime, obs, eq.ra, eq.dec, 'normal');
+  const horGeo = Astronomy.Horizon(aTime, obs, eq.ra, eq.dec, null);
+  const refractionDeg = hor.altitude - horGeo.altitude;
   const illum = Astronomy.Illumination(body, aTime);
 
   const distAU = eq.dist;
@@ -381,6 +385,7 @@ export function computeTargetObservation(
     elevMeters: elevM || 0,
     azimuthDeg: hor.azimuth,
     altitudeDeg: hor.altitude,
+    refractionDeg,
     isAboveHorizon,
     sunAltitudeDeg: horSun.altitude,
     airmass,

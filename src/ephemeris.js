@@ -137,6 +137,13 @@ export function computeRealTimeEphemeris(date = new Date(), moonRadiusUnits = 5)
     );
   };
 
+  // Exact proper orthogonal rotation quaternion mapping J2000 Equatorial (EQJ) -> Lunar ME/PA Scene Frame
+  const eqjBasisXScene = eqjToScene(new THREE.Vector3(1, 0, 0)).normalize();
+  const eqjBasisYScene = eqjToScene(new THREE.Vector3(0, 1, 0)).normalize();
+  const eqjBasisZScene = eqjToScene(new THREE.Vector3(0, 0, 1)).normalize();
+  const eqjToSceneMatrix = new THREE.Matrix4().makeBasis(eqjBasisXScene, eqjBasisYScene, eqjBasisZScene);
+  const eqjToSceneQuaternion = new THREE.Quaternion().setFromRotationMatrix(eqjToSceneMatrix);
+
   // Exact Sun direction in Lunar ME/PA Scene Frame
   const sunDirScene = eqjToScene(sunFromMoonEQJ).normalize();
   const subsolarLatDeg = Math.asin(THREE.MathUtils.clamp(sunDirScene.y, -1, 1)) * RAD2DEG;
@@ -206,6 +213,10 @@ export function computeRealTimeEphemeris(date = new Date(), moonRadiusUnits = 5)
     subsolarLatDeg,
     subsolarLonDeg,
     sunDistKm,
+
+    // Exact J2000 Equatorial (EQJ) -> Lunar ME/PA Scene Frame transform (for real Hipparcos stars & planets!)
+    eqjToSceneQuaternion,
+    eqjToScene,
 
     // Earth in Lunar ME/PA Scene Frame (true scale, distance, libration & UTC sidereal rotation!)
     earthDirScene,

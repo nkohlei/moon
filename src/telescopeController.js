@@ -151,7 +151,7 @@ export function createTelescopeController({
   const _upDirHoriz = new THREE.Vector3(0, 1, 0);
   const _rightDirHoriz = new THREE.Vector3(1, 0, 0);
   const _zenithY = new THREE.Vector3(0, 1, 0);
-  const _northZ = new THREE.Vector3(0, 0, 1);
+  const _northZ = new THREE.Vector3(0, 0, -1);
   const _camTarget = new THREE.Vector3();
   const _interpDir = new THREE.Vector3();
   const _interpLook = new THREE.Vector3();
@@ -337,7 +337,7 @@ export function createTelescopeController({
       fixedAltRad = Math.asin(zComp);
     } else {
       buildHorizPointingBasis(topo);
-      fixedAzRad = Math.atan2(_lookDirHoriz.x, _lookDirHoriz.z);
+      fixedAzRad = Math.atan2(_lookDirHoriz.x, -_lookDirHoriz.z);
       fixedAltRad = Math.asin(THREE.MathUtils.clamp(_lookDirHoriz.y, -1, 1));
     }
     hasFixedAltAz = true;

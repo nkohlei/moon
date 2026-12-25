@@ -59,6 +59,7 @@ uniform float uBloomStrength;     // 0.0 .. 0.65 (optical halation on bright pla
 uniform float uCaptureCropMode;   // 0 = viewport with letterbox frame, 1 = native 4K edge-to-edge sensor export
 uniform float uSpaceMode;         // 0.0 = Ground-Based Amateur Telescope, 1.0 = Orbital Space Telescope (Hubble-class)
 uniform float uDiffractionSpikes; // 0.0 .. 1.0 (4-spoke secondary-mirror spider diffraction spikes in Space mode)
+uniform float uSpikeThreshold;    // HDR threshold before 4-spoke spikes fire (0.78 point sources, 2.40 extended spacecraft)
 uniform float uGroundReadNoise;   // 0.0 .. 0.03 (subtle ground CMOS read/thermal floor, 0.0 in Space mode)
 uniform float uToneMappingExposure;
 
@@ -288,12 +289,12 @@ void main() {
     col = max(vec3(0.0), col + (detailFine * 1.65 + detailMed * 0.72) * uWaveletSharp * lumaMask);
   }
 
-  // 2c. Physical HDR Highlight Halation / Optical Bloom (ISS golden solar glints, Venus, Jupiter bright zones)
+  // 2c. Physical HDR Highlight Halation / Optical Bloom (Venus, Jupiter bright zones, subtle specular highlights)
   float resScale = max(1.0, min(uResolution.x, uResolution.y) / 900.0);
   if (uBloomStrength > 0.01) {
     vec2 bStep = pxSize * (3.8 * resScale);
     vec2 bStep2 = pxSize * (9.5 * resScale);
-    float bThresh = mix(0.54, 0.72, uSpaceMode);
+    float bThresh = mix(0.54, 0.95, uSpaceMode);
     vec3 bAcc = vec3(0.0);
     bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep.x, 0.0), vec2(0.001), vec2(0.999))).rgb - bThresh);
     bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep.x, 0.0), vec2(0.001), vec2(0.999))).rgb - bThresh);
@@ -334,10 +335,10 @@ void main() {
       vec3 s4 = texture2D(uSceneTex, clamp(uvG - armB * distPx, vec2(0.001), vec2(0.999))).rgb;
 
       vec3 hi =
-        max(vec3(0.0), s1 - 0.68) +
-        max(vec3(0.0), s2 - 0.68) +
-        max(vec3(0.0), s3 - 0.68) +
-        max(vec3(0.0), s4 - 0.68);
+        max(vec3(0.0), s1 - uSpikeThreshold) +
+        max(vec3(0.0), s2 - uSpikeThreshold) +
+        max(vec3(0.0), s3 - uSpikeThreshold) +
+        max(vec3(0.0), s4 - uSpikeThreshold);
 
       spikeAcc += hi * spectral * w;
     }
@@ -494,6 +495,7 @@ export function createTelescopePostProcessor(renderer) {
     uCaptureCropMode: { value: 0.0 },
     uSpaceMode: { value: 0.0 },
     uDiffractionSpikes: { value: 0.0 },
+    uSpikeThreshold: { value: 0.78 },
     uGroundReadNoise: { value: 0.006 },
     uToneMappingExposure: { value: 0.62 },
   };
@@ -611,10 +613,25 @@ export function createTelescopePostProcessor(renderer) {
     // Subtle Ground CMOS thermal/read floor vs Space Telescope zero-noise deep space
     uniforms.uGroundReadNoise.value = spaceMode ? 0.0 : (0.0072 / Math.sqrt(stackFrames));
 
-    // Space Telescope 4-spoke secondary-mirror Diffraction Spikes (crisp on moons, stars, ISS glints!)
-    uniforms.uDiffractionSpikes.value = spaceMode
-      ? (targetId === 'moon' ? 0.20 : 1.0)
-      : 0.0;
+    // Space Telescope 4-spoke secondary-mirror Diffraction Spikes:
+    //   - Unresolved point sources (Galilean moons, bright stars): clean Hubble spider spikes
+    //   - Extended spacecraft (ISS): high HDR threshold (2.40) + restrained gain (0.22) so sunlit
+    //     white Beta-cloth modules & truss joints NEVER fire artificial cartoon starbursts!
+    if (spaceMode) {
+      if (targetId === 'moon') {
+        uniforms.uDiffractionSpikes.value = 0.20;
+        uniforms.uSpikeThreshold.value = 1.10;
+      } else if (targetId === 'iss') {
+        uniforms.uDiffractionSpikes.value = 0.22;
+        uniforms.uSpikeThreshold.value = 2.40;
+      } else {
+        uniforms.uDiffractionSpikes.value = 1.0;
+        uniforms.uSpikeThreshold.value = 0.78;
+      }
+    } else {
+      uniforms.uDiffractionSpikes.value = 0.0;
+      uniforms.uSpikeThreshold.value = 0.78;
+    }
 
     // Sensor / Filter / Astro processing uniforms
     uniforms.uSensorMode.value = sensorMode;

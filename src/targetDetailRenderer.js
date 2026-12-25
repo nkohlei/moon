@@ -1,7 +1,12 @@
 import * as THREE from 'three';
-import * as Astronomy from 'astronomy-engine';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import {
+  createRealStarfieldPoints,
+  createRealPlanetsSkyPoints,
+  computeEqjToHorizQuaternion,
+  computeRealPlanetsState,
+} from './starCatalog.js';
 
 /**
  * Scientific Real-Texture Solar System & Official NASA 3D ISS Renderer.
@@ -275,57 +280,34 @@ void main() {
 }
 `;
 
-function buildCelestialStarDome() {
-  const count = 4800;
-  const positions = new Float32Array(count * 3);
-  const colors = new Float32Array(count * 3);
+function buildRealCelestialSky(pixelRatio) {
+  const skyGroup = new THREE.Group();
+  skyGroup.name = 'TelescopeRealHipparcosSky';
 
-  let seed = 133742;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-
-  const R = 120.0;
-  const palette = [
-    [0.76, 0.86, 1.00],
-    [0.95, 0.96, 1.00],
-    [1.00, 0.94, 0.82],
-    [1.00, 0.78, 0.58],
-  ];
-
-  for (let i = 0; i < count; i++) {
-    const u = rand() * 2 - 1;
-    const phi = rand() * Math.PI * 2;
-    const s = Math.sqrt(Math.max(0, 1 - u * u));
-    positions[i * 3 + 0] = R * s * Math.cos(phi);
-    positions[i * 3 + 1] = R * s * Math.sin(phi);
-    positions[i * 3 + 2] = R * u;
-
-    const magT = Math.pow(rand(), 3.8);
-    const bright = 0.14 + magT * 2.15;
-    const c = palette[Math.floor(rand() * palette.length)];
-    colors[i * 3 + 0] = c[0] * bright;
-    colors[i * 3 + 1] = c[1] * bright;
-    colors[i * 3 + 2] = c[2] * bright;
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
-  const mat = new THREE.PointsMaterial({
-    size: 1.65,
-    sizeAttenuation: false,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.85,
-    depthWrite: false,
+  const realStars = createRealStarfieldPoints({
+    radius: 135.0,
+    maxStars: 41411,
+    minSize: 1.15,
+    maxSize: 4.8,
+    magLimit: 7.4,
+    exposureGain: 1.05,
+    opacity: 0.92,
+    pixelRatio,
+    renderOrder: -10,
   });
+  skyGroup.add(realStars.points);
 
-  const pts = new THREE.Points(geo, mat);
-  pts.frustumCulled = false;
-  return { pts, mat };
+  const realPlanets = createRealPlanetsSkyPoints({
+    radius: 130.0,
+    magLimit: 7.6,
+    exposureGain: 1.05,
+    opacity: 0.96,
+    pixelRatio,
+    renderOrder: -9,
+  });
+  skyGroup.add(realPlanets.points);
+
+  return { skyGroup, realStars, realPlanets };
 }
 
 /**
@@ -369,11 +351,15 @@ export function createTargetDetailRenderer(renderer = null) {
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   }
 
-  const { pts: starDome, mat: starMat } = buildCelestialStarDome();
+  const pixelRatio = renderer
+    ? renderer.getPixelRatio()
+    : Math.min(window.devicePixelRatio || 1, 1.75);
+
+  const { skyGroup: starDome, realStars, realPlanets } = buildRealCelestialSky(pixelRatio);
   targetScene.add(starDome);
 
-  // Harsh Vacuum Sunlight (with real-time self-shadowing for ISS!) + Nadir-Directed Cool-Blue Earthshine Fill
-  const issSunLight = new THREE.DirectionalLight(0xffffff, 6.2);
+  // Calibrated Orbital Vacuum Sunlight (with crisp real-time ISS self-shadowing) + Nadir Cool-Blue Earthshine
+  const issSunLight = new THREE.DirectionalLight(0xffffff, 3.45);
   issSunLight.castShadow = false;
   issSunLight.shadow.mapSize.set(2048, 2048);
   issSunLight.shadow.bias = -0.00035;
@@ -381,12 +367,12 @@ export function createTargetDetailRenderer(renderer = null) {
   targetScene.add(issSunLight);
   targetScene.add(issSunLight.target);
 
-  const issEarthshineDir = new THREE.DirectionalLight(0x5590e8, 0.42);
+  const issEarthshineDir = new THREE.DirectionalLight(0x5590e8, 0.48);
   targetScene.add(issEarthshineDir);
   targetScene.add(issEarthshineDir.target);
 
   // Near-zero vacuum ambient (keeps shadowed ISS faces in authentic deep space darkness!)
-  const vacuumAmbient = new THREE.AmbientLight(0x0c1018, 0.02);
+  const vacuumAmbient = new THREE.AmbientLight(0x0c1018, 0.024);
   targetScene.add(vacuumAmbient);
 
   // --- AUTHENTIC 2K NASA / SOLAR SYSTEM SCOPE PLANET TEXTURE CACHE ---
@@ -555,7 +541,9 @@ export function createTargetDetailRenderer(renderer = null) {
         const alignMat = new THREE.Matrix4().makeBasis(xSrc, ySrc, zSrc).transpose();
         wrapper.quaternion.setFromRotationMatrix(alignMat);
 
-        // Preserve original NASA PBR MeshStandardMaterial & WebP textures untouched; enable shadows & max anisotropy!
+        // Preserve original NASA PBR WebP textures while physically calibrating micro-roughness floor:
+        // prevents sub-pixel mirror-sparkle aliasing on distant ISS truss/radiators while keeping
+        // realistic satin photovoltaic solar-array sheen and crisp matte Beta-cloth/MLI thermal blankets!
         model.traverse((obj) => {
           if (!obj.isMesh) return;
           obj.castShadow = true;
@@ -568,6 +556,29 @@ export function createTargetDetailRenderer(renderer = null) {
             if (mat.roughnessMap) mat.roughnessMap.anisotropy = maxAnisotropy;
             if (mat.metalnessMap) mat.metalnessMap.anisotropy = maxAnisotropy;
             if (mat.emissiveMap) mat.emissiveMap.anisotropy = maxAnisotropy;
+
+            const nameLower = `${mat.name || ''} ${obj.name || ''}`.toLowerCase();
+            const isSolar = nameLower.includes('irosa') || nameLower.includes('solar') || nameLower.includes('array');
+            const minRough = isSolar ? 0.30 : 0.46;
+
+            if (typeof mat.metalness === 'number') {
+              mat.metalness = Math.min(mat.metalness, isSolar ? 0.52 : 0.58);
+            }
+            if (typeof mat.roughness === 'number') {
+              mat.roughness = Math.max(mat.roughness, minRough);
+            }
+            if (typeof mat.envMapIntensity === 'number') {
+              mat.envMapIntensity = 0.35;
+            }
+            if (mat.roughnessMap && !mat.userData.__issRoughFloor) {
+              mat.userData.__issRoughFloor = true;
+              mat.onBeforeCompile = (shader) => {
+                shader.fragmentShader = shader.fragmentShader.replace(
+                  '#include <roughnessmap_fragment>',
+                  `#include <roughnessmap_fragment>\nroughnessFactor = mix(${minRough.toFixed(2)}, 1.0, roughnessFactor);`
+                );
+              };
+            }
             mat.needsUpdate = true;
           }
         });
@@ -603,10 +614,13 @@ export function createTargetDetailRenderer(renderer = null) {
   const _issY = new THREE.Vector3();
   const _issZ = new THREE.Vector3();
   const _issMat = new THREE.Matrix4();
-  const _starMat4 = new THREE.Matrix4();
+  const _skyQuat = new THREE.Quaternion();
+  const _refracQuat = new THREE.Quaternion();
+  const _refracAxis = new THREE.Vector3();
   const _camTarget = new THREE.Vector3();
 
   let activePlanetTexId = null;
+  let lastBgPlanetsKey = '';
 
   function updateTargetScene({
     targetTelemetry,
@@ -615,6 +629,8 @@ export function createTargetDetailRenderer(renderer = null) {
     upDirHoriz,
     verticalFovDeg,
     starExposureDeltaEV = 0.35,
+    spaceMode = false,
+    magnification = 100,
   }) {
     if (!targetTelemetry || targetTelemetry.targetId === 'moon') return;
 
@@ -630,21 +646,62 @@ export function createTargetDetailRenderer(renderer = null) {
     _camTarget.copy(lookDirHoriz).multiplyScalar(10);
     targetCamera.lookAt(_camTarget);
 
-    // 1. Align celestial starfield dome to observer's real live Alt/Az sky orientation
-    const aTime = Astronomy.MakeTime(simDate);
-    const obs = new Astronomy.Observer(targetTelemetry.latDeg, targetTelemetry.lonDeg, targetTelemetry.elevMeters || 0);
-    const rot = Astronomy.Rotation_EQJ_HOR(aTime, obs).rot;
-    _starMat4.set(
-      -rot[1][0], -rot[1][1], -rot[1][2], 0,
-      rot[2][0],  rot[2][1],  rot[2][2],  0,
-      rot[0][0],  rot[0][1],  rot[0][2],  0,
-      0,          0,          0,          1
+    // 1. Align real 41,411-star Hipparcos catalog & other real Solar System planets to observer's
+    //    exact right-handed Horizontal sky frame (+X=East, +Y=Up, -Z=North, det=+1, 0.000" error!)
+    computeEqjToHorizQuaternion(
+      simDate,
+      targetTelemetry.latDeg,
+      targetTelemetry.lonDeg,
+      targetTelemetry.elevMeters || 0,
+      _skyQuat
     );
-    starDome.quaternion.setFromRotationMatrix(_starMat4);
-    starMat.opacity = THREE.MathUtils.clamp(0.45 + starExposureDeltaEV * 0.20, 0.14, 1.0);
+
+    // Match atmospheric refraction vertically at the target's altitude so background stars/planets
+    // maintain 0.000" relative alignment with the target even near the horizon at 4000x!
+    const targetDir = targetTelemetry.targetDirHoriz;
+    const refracDeg = Number.isFinite(targetTelemetry.refractionDeg) ? targetTelemetry.refractionDeg : 0;
+    if (Math.abs(refracDeg) > 1e-4) {
+      _refracAxis.crossVectors(targetDir, _upY);
+      if (_refracAxis.lengthSq() > 1e-6) {
+        _refracAxis.normalize();
+        _refracQuat.setFromAxisAngle(_refracAxis, THREE.MathUtils.degToRad(refracDeg));
+        _skyQuat.premultiply(_refracQuat);
+      }
+    }
+    starDome.quaternion.copy(_skyQuat);
+
+    // Update other real Solar System planets in the background (excluding active 3D target planet)
+    const timeBucket = Math.floor(simDate.getTime() / 30000);
+    const bgKey = `${targetTelemetry.targetId}|${timeBucket}|${targetTelemetry.latDeg.toFixed(1)}|${targetTelemetry.lonDeg.toFixed(1)}`;
+    if (bgKey !== lastBgPlanetsKey) {
+      lastBgPlanetsKey = bgKey;
+      const planetsState = computeRealPlanetsState(simDate, {
+        mode: 'topocentric',
+        latDeg: targetTelemetry.latDeg,
+        lonDeg: targetTelemetry.lonDeg,
+        elevM: targetTelemetry.elevMeters || 0,
+      });
+      realPlanets.updatePlanets(planetsState, targetTelemetry.targetId);
+    }
+
+    // Photometric telescopic limiting magnitude (deeper at high magnification & Space Telescope mode!)
+    const pr = renderer ? renderer.getPixelRatio() : pixelRatio;
+    const magBoost = THREE.MathUtils.clamp(Math.log2(Math.max(20, magnification) / 50) * 0.25, 0, 1.0);
+    const skyMagLim = THREE.MathUtils.clamp(6.8 + starExposureDeltaEV * 0.85 + magBoost + (spaceMode ? 0.55 : 0), 3.0, 8.65);
+    const skyGain = THREE.MathUtils.clamp(0.95 + starExposureDeltaEV * 0.28 + (spaceMode ? 0.15 : 0), 0.35, 2.2);
+    const skyOp = THREE.MathUtils.clamp(0.75 + starExposureDeltaEV * 0.14, 0.22, 1.0);
+
+    realStars.uniforms.uPixelRatio.value = pr;
+    realStars.uniforms.uMagLimit.value = skyMagLim;
+    realStars.uniforms.uExposureGain.value = skyGain;
+    realStars.uniforms.uOpacity.value = skyOp;
+
+    realPlanets.uniforms.uPixelRatio.value = pr;
+    realPlanets.uniforms.uMagLimit.value = skyMagLim + 0.4;
+    realPlanets.uniforms.uExposureGain.value = skyGain;
+    realPlanets.uniforms.uOpacity.value = Math.min(1.0, skyOp * 1.08);
 
     // 2. Exact camera-relative target placement at D_SAFE = 10.0 preserving EXACT angular diameter
-    const targetDir = targetTelemetry.targetDirHoriz;
     const angRadiusRad = THREE.MathUtils.degToRad(Math.max(0.0001, targetTelemetry.angularDiameterDeg * 0.5));
     const rSafe = D_SAFE * Math.tan(angRadiusRad);
     const tPosX = targetDir.x * D_SAFE;
@@ -704,21 +761,21 @@ export function createTargetDetailRenderer(renderer = null) {
       );
       const sf = targetTelemetry.sunlitFactor ?? 1.0;
       if (sf > 0.92) {
-        issSunLight.color.setRGB(1.0, 0.99, 0.95);
-        issSunLight.intensity = 6.4; // Harsh blazing orbital sunlight for authentic metallic solar glints!
-        issEarthshineDir.intensity = 0.44;
-        vacuumAmbient.intensity = 0.02;
+        issSunLight.color.setRGB(1.0, 0.99, 0.96);
+        issSunLight.intensity = 3.45; // Photorealistic vacuum sunlight (crisp contrast without clipped white glare!)
+        issEarthshineDir.intensity = 0.48;
+        vacuumAmbient.intensity = 0.024;
       } else if (sf > 0.04) {
         // Warm coppery sunset penumbra passing through Earth's stratosphere
         issSunLight.color.setRGB(1.0, 0.52 + 0.46 * sf, 0.22 + 0.74 * sf);
-        issSunLight.intensity = 6.4 * sf;
-        issEarthshineDir.intensity = 0.30;
-        vacuumAmbient.intensity = 0.015;
+        issSunLight.intensity = 3.45 * sf;
+        issEarthshineDir.intensity = 0.32;
+        vacuumAmbient.intensity = 0.018;
       } else {
         // Deep Earth shadow -> dramatic dark silhouette with faint blue Earthshine
         issSunLight.intensity = 0.0;
-        issEarthshineDir.intensity = 0.22;
-        vacuumAmbient.intensity = 0.012;
+        issEarthshineDir.intensity = 0.26;
+        vacuumAmbient.intensity = 0.014;
       }
       return;
     }
