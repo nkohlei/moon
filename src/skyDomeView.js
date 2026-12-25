@@ -96,8 +96,8 @@ function createMeadowGrassTexture(maxAniso = 8) {
   c.height = size;
   const ctx = c.getContext('2d');
 
-  // Rich organic meadow soil/moss undercoat
-  ctx.fillStyle = '#2c4223';
+  // Rich pure lush meadow green base (zero brown soil patches!)
+  ctx.fillStyle = '#2d682d';
   ctx.fillRect(0, 0, size, size);
 
   let seed = 42071;
@@ -106,15 +106,12 @@ function createMeadowGrassTexture(maxAniso = 8) {
     return (seed - 1) / 2147483646;
   };
 
-  // 1. Soft organic mottled meadow & earthy soil patches (seamless wrap)
+  // 1. Soft organic mottled meadow & clover green tonal variations (seamless wrap)
   for (let i = 0; i < 420; i++) {
     const x = rand() * size;
     const y = rand() * size;
     const r = 24 + rand() * 88;
-    const isSoil = rand() < 0.20;
-    const col = isSoil
-      ? `rgba(${56 + Math.floor(rand() * 26)}, ${45 + Math.floor(rand() * 18)}, ${31 + Math.floor(rand() * 14)}, ${0.14 + rand() * 0.16})`
-      : `rgba(${42 + Math.floor(rand() * 52)}, ${76 + Math.floor(rand() * 58)}, ${32 + Math.floor(rand() * 28)}, ${0.12 + rand() * 0.16})`;
+    const col = `rgba(${34 + Math.floor(rand() * 44)}, ${92 + Math.floor(rand() * 68)}, ${34 + Math.floor(rand() * 34)}, ${0.14 + rand() * 0.16})`;
     for (const ox of [-size, 0, size]) {
       for (const oy of [-size, 0, size]) {
         if (x + ox + r < 0 || x + ox - r > size || y + oy + r < 0 || y + oy - r > size) continue;
@@ -129,10 +126,10 @@ function createMeadowGrassTexture(maxAniso = 8) {
     }
   }
 
-  // 2. Thousands of fine overlapping curved grass micro-fibers (natural directionless turf!)
+  // 2. Thousands of fine overlapping curved grass micro-fibers in natural lush greens
   const palette = [
-    '#345427', '#3f632e', '#4b7335', '#58823c', '#2b4721',
-    '#668a44', '#4e6932', '#3a572a', '#75914d',
+    '#276228', '#31742f', '#3c8636', '#48983f', '#235825',
+    '#52a346', '#387e34', '#2d6c2c', '#5eae4e',
   ];
   ctx.lineCap = 'round';
   for (let i = 0; i < 16000; i++) {
@@ -147,7 +144,7 @@ function createMeadowGrassTexture(maxAniso = 8) {
     const cy = (y + ey) * 0.5 + Math.cos(ang) * bend;
 
     ctx.strokeStyle = palette[Math.floor(rand() * palette.length)];
-    ctx.globalAlpha = 0.28 + rand() * 0.42;
+    ctx.globalAlpha = 0.30 + rand() * 0.42;
     ctx.lineWidth = 0.7 + rand() * 1.15;
 
     ctx.beginPath();
@@ -229,31 +226,26 @@ void main() {
 
   vec2 p = vWorldPos.xz;
 
-  // Dual-scale seamless meadow turf sampling (zero repetition, razor sharp up close!)
+  // Dual-scale seamless lush green meadow turf sampling (100% green grass, zero brown patches!)
   vec3 turfFine = texture2D(uGrassMap, p * 0.26).rgb;
   vec3 turfBroad = texture2D(uGrassMap, p * 0.078 + vec2(0.37, 0.19)).rgb;
-  vec3 meadowAlbedo = mix(turfBroad, turfFine, 0.64);
+  vec3 albedo = mix(turfBroad, turfFine, 0.64);
 
-  // Subtle organic meadow color modulation + gentle loamy soil peeking near footpaths & outer edge
+  // Subtle natural green meadow tonal depth across the gently curved hill
   float macro = fbm(p * 0.36 + vec2(2.3, 4.1));
-  float micro = noise2(p * 8.5);
-  meadowAlbedo *= (0.86 + 0.34 * macro);
-  meadowAlbedo = mix(meadowAlbedo, meadowAlbedo * vec3(0.92, 1.08, 0.85), 0.35);
-
-  // Small natural earth clearing directly beneath the child's boots & tripod
-  float distObs = length(p - uObserverXZ);
-  float obsDirt = (1.0 - smoothstep(0.42, 0.92, distObs)) * 0.55;
-  float rimSoil = smoothstep(0.92, 1.0, r) * 0.42;
-  vec3 loamySoil = vec3(0.24, 0.19, 0.14) * (0.82 + 0.36 * micro);
-  vec3 albedo = mix(meadowAlbedo, loamySoil, clamp(obsDirt + rimSoil, 0.0, 0.72));
+  albedo *= (0.88 + 0.28 * macro);
+  albedo = mix(albedo, albedo * vec3(0.84, 1.16, 0.84), 0.42);
 
   // Procedural grass turf micro-bump normal so moonlight & sunlight graze the curved hill organically
-  float h0 = dot(turfFine, vec3(0.3, 0.6, 0.1));
-  float hx = dot(texture2D(uGrassMap, (p + vec2(0.05, 0.0)) * 0.26).rgb, vec3(0.3, 0.6, 0.1));
-  float hz = dot(texture2D(uGrassMap, (p + vec2(0.0, 0.05)) * 0.26).rgb, vec3(0.3, 0.6, 0.1));
-  vec3 N = normalize(vNormalW + vec3((h0 - hx) * 1.35, 0.0, (h0 - hz) * 1.35));
+  float h0 = dot(turfFine, vec3(0.2, 0.7, 0.1));
+  float hx = dot(texture2D(uGrassMap, (p + vec2(0.05, 0.0)) * 0.26).rgb, vec3(0.2, 0.7, 0.1));
+  float hz = dot(texture2D(uGrassMap, (p + vec2(0.0, 0.05)) * 0.26).rgb, vec3(0.2, 0.7, 0.1));
+  vec3 N = normalize(vNormalW + vec3((h0 - hx) * 1.25, 0.0, (h0 - hz) * 1.25));
 
-  // Real-time Day / Golden-Hour / Twilight / Moonlit-Night meadow illumination!
+  // Real-time Day / Golden-Hour / Twilight / Moonlit-Night brightness calibration:
+  //   - Night: rich, clearly visible cool moonlit forest-emerald green (never dark mud or brown!)
+  //   - Twilight / Golden Hour: soft luminous transition
+  //   - Day: bright, fresh sunlit vibrant meadow green!
   float dayFactor = smoothstep(-3.0, 14.0, uSunAltDeg);
   float golden = smoothstep(-6.0, 3.0, uSunAltDeg) * (1.0 - smoothstep(3.0, 16.0, uSunAltDeg));
   float twilight = smoothstep(-16.0, -2.0, uSunAltDeg) * (1.0 - smoothstep(-2.0, 8.0, uSunAltDeg));
@@ -261,29 +253,29 @@ void main() {
   float ndlSun = max(dot(N, normalize(uSunDir)), 0.0);
   float ndlMoon = max(dot(N, normalize(uMoonDir)), 0.0) * smoothstep(-4.0, 6.0, uMoonDir.y * 90.0);
 
-  // Calibrated so night meadow is clearly readable lush moonlit green grass (never pitch black!)
-  vec3 nightAmbient = vec3(0.30, 0.42, 0.44);
-  vec3 dayAmbient = vec3(0.56, 0.66, 0.72);
+  vec3 nightAmbient = vec3(0.32, 0.50, 0.40);
+  vec3 dayAmbient = vec3(0.68, 0.90, 0.68);
   vec3 ambient = mix(nightAmbient, dayAmbient, dayFactor);
 
-  vec3 sunKey = vec3(1.18, 1.08, 0.94) * ndlSun * dayFactor * 1.15;
-  vec3 goldenKey = vec3(1.22, 0.72, 0.42) * (0.25 + 0.75 * ndlSun) * golden * 0.85;
-  vec3 twiFill = vec3(0.42, 0.34, 0.52) * twilight * 0.45;
-  vec3 moonKey = vec3(0.62, 0.78, 0.94) * ndlMoon * (0.38 + 0.52 * uMoonIllum) * (1.0 - dayFactor * 0.7);
+  vec3 sunKey = vec3(1.12, 1.22, 0.94) * ndlSun * dayFactor * 1.35;
+  vec3 goldenKey = vec3(1.05, 0.92, 0.56) * (0.28 + 0.72 * ndlSun) * golden * 0.62;
+  vec3 twiFill = vec3(0.36, 0.50, 0.56) * twilight * 0.42;
+  vec3 moonKey = vec3(0.54, 0.80, 0.74) * ndlMoon * (0.40 + 0.55 * uMoonIllum) * (1.0 - dayFactor * 0.72);
 
-  // Gentle soft lantern warmth right around the child & telescope
-  float obsGlow = exp(-distObs * distObs * 1.15) * 0.32 * (1.0 - dayFactor * 0.75);
-  vec3 lanternLight = vec3(0.98, 0.86, 0.66) * obsGlow;
+  // Clean subtle cool-green focal glow near child & telescope (zero brownish tint!)
+  float distObs = length(p - uObserverXZ);
+  float obsGlow = exp(-distObs * distObs * 1.10) * 0.24 * (1.0 - dayFactor * 0.75);
+  vec3 focusLight = vec3(0.72, 0.95, 0.80) * obsGlow;
 
-  vec3 lit = albedo * (ambient + sunKey + goldenKey + twiFill + moonKey + lanternLight);
+  vec3 lit = albedo * (ambient + sunKey + goldenKey + twiFill + moonKey + focusLight);
 
-  // Very subtle cardinal surveyor lines (never distracting from the natural grassy hill)
+  // Very subtle cardinal surveyor lines
   float axX = smoothstep(0.020, 0.004, abs(p.x)) * smoothstep(0.08, 0.14, r);
   float axZ = smoothstep(0.020, 0.004, abs(p.z)) * smoothstep(0.08, 0.14, r);
-  lit += vec3(0.82, 0.90, 0.86) * max(axX, axZ) * 0.045;
+  lit += vec3(0.78, 0.92, 0.84) * max(axX, axZ) * 0.04;
 
-  // Soft edge shadow meeting the compass bezel
-  lit *= mix(1.0, 0.78, smoothstep(0.91, 1.0, r));
+  // Soft rim shading meeting the compass bezel
+  lit *= mix(1.0, 0.82, smoothstep(0.91, 1.0, r));
 
   float alpha = mix(1.0, 0.68, uSubHorizonActive);
   gl_FragColor = vec4(lit, alpha);
@@ -651,32 +643,31 @@ export function createSkyDomeView({
     terrainMesh.renderOrder = 1;
     group.add(terrainMesh);
 
-    // Rich dark soil & stone beveled cross-section rim right beneath y = 0
-    const skirtGeom = new THREE.CylinderGeometry(DOME_RADIUS, DOME_RADIUS * 0.986, 0.36, 128, 1, true);
+    // Subtle mossy dark-slate beveled rim beneath y = 0 (clean observatory finish, zero brown!)
+    const skirtGeom = new THREE.CylinderGeometry(DOME_RADIUS, DOME_RADIUS * 0.986, 0.34, 128, 1, true);
     const skirtMat = new THREE.MeshStandardMaterial({
-      color: 0x261f18,
-      roughness: 0.94,
-      metalness: 0.04,
+      color: 0x1b2b1d,
+      roughness: 0.90,
+      metalness: 0.06,
       side: THREE.DoubleSide,
     });
     const skirtMesh = new THREE.Mesh(skirtGeom, skirtMat);
-    skirtMesh.position.y = -0.18;
+    skirtMesh.position.y = -0.17;
     group.add(skirtMesh);
 
-    // Subtle dark base cap underneath the diorama
     const bottomCap = new THREE.Mesh(
       new THREE.CircleGeometry(DOME_RADIUS * 0.986, 96),
-      new THREE.MeshBasicMaterial({ color: 0x0c0a08, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: 0x0b120c, side: THREE.DoubleSide })
     );
     bottomCap.rotation.x = Math.PI / 2;
-    bottomCap.position.y = -0.36;
+    bottomCap.position.y = -0.34;
     group.add(bottomCap);
 
-    // Natural clustered fine curved multi-blade grass tufts (1,600 organic tufts = 11,200 slender blades in 1 draw call!)
+    // Natural clustered fine curved multi-blade grass tufts (1,600 organic tufts in 1 draw call!)
     const tuftCount = 1600;
     const tuftGeom = createNaturalGrassTuftGeometry();
     grassTuftsMat = new THREE.MeshLambertMaterial({
-      color: 0x466d37,
+      color: 0x3b7a38,
       vertexColors: true,
       side: THREE.DoubleSide,
     });
@@ -2146,9 +2137,9 @@ export function createSkyDomeView({
     if (grassTuftsMat) {
       const twiGrass = THREE.MathUtils.smoothstep(sunAlt, -10, 2) * (1 - THREE.MathUtils.smoothstep(sunAlt, 2, 14));
       grassTuftsMat.color.setRGB(
-        THREE.MathUtils.lerp(0.22, 0.42, dayFactor) + twiGrass * 0.14,
-        THREE.MathUtils.lerp(0.38, 0.62, dayFactor) + twiGrass * 0.04,
-        THREE.MathUtils.lerp(0.24, 0.28, dayFactor)
+        THREE.MathUtils.lerp(0.20, 0.44, dayFactor) + twiGrass * 0.08,
+        THREE.MathUtils.lerp(0.46, 0.84, dayFactor) + twiGrass * 0.06,
+        THREE.MathUtils.lerp(0.24, 0.38, dayFactor)
       );
     }
 
