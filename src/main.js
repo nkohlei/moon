@@ -17,6 +17,7 @@ import { createTelescopePostProcessor } from './telescopeShader.js';
 import { createTelescopeController } from './telescopeController.js';
 import { createTelescopeHUD } from './telescopeHud.js';
 import { createTelescopeCameraController } from './telescopeCamera.js';
+import { createSkyDomeView } from './skyDomeView.js';
 import { createISSTracker } from './issTracker.js';
 import { createTargetDetailRenderer } from './targetDetailRenderer.js';
 import './style.css';
@@ -29,7 +30,7 @@ const MOON_RADIUS = 5;
 // --- ENGINE STATE ---
 let scene, camera, renderer, labelRenderer, controls, moon;
 let sunSystem, lensFlare, spaceEnv, lunarSurface, moonQuadtree, ultraMaps, camController, timeController, photoExposure;
-let telescopePost, telescopeController, telescopeHUD, telescopeCamera, issTracker, targetDetailRenderer;
+let telescopePost, telescopeController, telescopeHUD, telescopeCamera, skyDomeView, issTracker, targetDetailRenderer;
 let currentEphemeris = null;
 let lastEphemerisMs = 0;
 let moonMaterial = null;
@@ -453,6 +454,7 @@ function applyLanguage() {
   if (photoExposure) photoExposure.refreshLang();
   if (telescopeHUD) telescopeHUD.refreshLang();
   if (telescopeCamera) telescopeCamera.refreshLang();
+  if (skyDomeView) skyDomeView.refreshLang();
 
   updateFlightStatusText();
   renderCatalog();
@@ -1212,6 +1214,7 @@ function onWindowResize() {
   lensFlare.resize();
   if (telescopePost) telescopePost.resize(window.innerWidth, window.innerHeight);
   if (telescopeHUD) telescopeHUD.resizeReticle();
+  if (skyDomeView) skyDomeView.resize();
   syncMobileChrome();
 }
 
@@ -1293,9 +1296,13 @@ function animate() {
         targetId: scopeFrame.targetId,
         cameraProfile: telescopeCamera ? telescopeCamera.getShaderProfile() : null,
       });
-      telescopePost.render(activeScene, activeCam);
-      if (telescopeHUD) telescopeHUD.updateTelemetry(scopeFrame, now);
-      if (telescopeCamera) telescopeCamera.updateHistogram(scopeFrame, now);
+      const domeOpen = Boolean(skyDomeView && skyDomeView.isOpen());
+      if (skyDomeView) skyDomeView.update(scopeFrame, simDate, now);
+      if (!domeOpen) {
+        telescopePost.render(activeScene, activeCam);
+        if (telescopeHUD) telescopeHUD.updateTelemetry(scopeFrame, now);
+        if (telescopeCamera) telescopeCamera.updateHistogram(scopeFrame, now);
+      }
       return;
     }
 
@@ -1472,6 +1479,15 @@ function init() {
         }
         if (telescopeHUD) telescopeHUD.syncControlsFromState(state);
         if (telescopeCamera) telescopeCamera.onTelescopeStateChange(state);
+        if (!state.active && skyDomeView && skyDomeView.isOpen()) skyDomeView.close();
+      },
+    });
+    skyDomeView = createSkyDomeView({
+      getLang: () => currentLang,
+      getPhaseName: (key) => (t().phases && t().phases[key]) || '',
+      issTracker,
+      onOpenTimeConsole: () => {
+        if (timeController) timeController.setOpen(!timeController.isOpen());
       },
     });
     telescopeHUD = createTelescopeHUD({
@@ -1487,6 +1503,9 @@ function init() {
           telescopeCamera.setOpen(false);
         }
         if (timeController) timeController.setOpen(!timeController.isOpen());
+      },
+      onOpenSkyDome: () => {
+        if (skyDomeView) skyDomeView.open();
       },
     });
     telescopeCamera = createTelescopeCameraController({

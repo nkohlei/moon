@@ -3878,3 +3878,470 @@ body.telescope-mode-active .time-console {
     max-height: 82dvh;
   }
 }
+
+/* ============================================================
+   INTERACTIVE BOTTOM-LEFT CARD TRIGGER & 3D CELESTIAL SKY DOME
+   ============================================================ */
+.scope-tele-bl-interactive {
+  cursor: pointer;
+  transition: opacity 0.24s ease, transform 0.24s ease, border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.scope-tele-bl-interactive:hover {
+  border-color: rgba(197, 191, 180, 0.42);
+  background: rgba(10, 12, 17, 0.82);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transform: translateY(-1px);
+}
+
+.scope-tele-bl-interactive:active {
+  transform: translateY(0);
+}
+
+.scope-tele-bl-interactive:focus-visible {
+  outline: 1px solid var(--titanium);
+  outline-offset: 2px;
+}
+
+.scope-bl-trigger-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 7px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--titanium);
+}
+
+.scope-bl-dome-icon {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.86;
+}
+
+.scope-bl-dome-hint {
+  font-size: 0.56rem;
+  letter-spacing: 0.1em;
+  color: var(--titanium);
+  opacity: 0.85;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.scope-tele-bl-interactive:hover .scope-bl-dome-hint {
+  opacity: 1;
+  transform: translateX(1px);
+}
+
+/* Fullscreen 3D Celestial Hemisphere Observatory View */
+.sky-dome-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1245;
+  background:
+    radial-gradient(ellipse at 50% 45%, rgba(16, 22, 34, 0.96) 0%, rgba(5, 7, 11, 0.985) 68%, #020305 100%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: scale(0.985);
+  transition: opacity 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+              visibility 0.34s ease;
+  overflow: hidden;
+  user-select: none;
+}
+
+.sky-dome-overlay.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: scale(1);
+}
+
+.sky-dome-canvas-wrap {
+  position: absolute;
+  inset: 0;
+}
+
+#sky-dome-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+#sky-dome-canvas:active {
+  cursor: grabbing;
+}
+
+.sky-dome-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.dome-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition: opacity 0.14s ease;
+}
+
+.dome-lbl-cardinal {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: rgba(230, 234, 242, 0.88);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
+}
+
+.dome-lbl-north {
+  color: #ebd0a0;
+  font-size: 0.72rem;
+}
+
+.dome-lbl-inter {
+  font-size: 0.56rem;
+  letter-spacing: 0.08em;
+  color: rgba(164, 178, 198, 0.58);
+  text-shadow: 0 1px 5px rgba(0, 0, 0, 0.9);
+}
+
+.dome-lbl-deg {
+  font-size: 0.54rem;
+  letter-spacing: 0.06em;
+  color: rgba(182, 196, 218, 0.64);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+.dome-lbl-observer {
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: #f0f2f6;
+  background: rgba(6, 8, 12, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 3px;
+  padding: 2px 6px;
+}
+
+.dome-lbl-target {
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #ffffff;
+  background: rgba(8, 11, 18, 0.82);
+  border: 1px solid rgba(230, 236, 248, 0.34);
+  border-radius: 4px;
+  padding: 3px 8px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+}
+
+.dome-lbl-target.below {
+  color: #f0b875;
+  border-color: rgba(232, 166, 92, 0.42);
+}
+
+.dome-lbl-angle {
+  font-size: 0.58rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  border-radius: 3px;
+  padding: 2px 6px;
+  background: rgba(6, 9, 14, 0.78);
+}
+
+.dome-lbl-az {
+  color: #9ec8f8;
+  border: 1px solid rgba(130, 182, 245, 0.34);
+}
+
+.dome-lbl-alt {
+  color: #eae0cc;
+  border: 1px solid rgba(224, 212, 190, 0.34);
+}
+
+.dome-lbl-alt.below {
+  color: #ebb06d;
+  border-color: rgba(229, 164, 92, 0.42);
+}
+
+.dome-lbl-sun {
+  font-size: 0.56rem;
+  letter-spacing: 0.08em;
+  color: #ffe3a3;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
+}
+
+.dome-lbl-event {
+  font-size: 0.54rem;
+  letter-spacing: 0.06em;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(6, 8, 12, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.dome-lbl-rise { color: #86e2ae; }
+.dome-lbl-transit { color: #f0e6d2; }
+.dome-lbl-set { color: #eba47c; }
+
+/* Observatory Glass HUD Cards inside 3D Sky-Dome View */
+.dome-card {
+  position: fixed;
+  background: rgba(6, 8, 12, 0.74);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  color: var(--text-1);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.46);
+}
+
+.dome-head-tl {
+  top: 16px;
+  left: 16px;
+  padding: 12px 15px;
+  min-width: 260px;
+  max-width: 340px;
+}
+
+.dome-eyebrow {
+  font-size: 0.55rem;
+  letter-spacing: 0.12em;
+  color: var(--titanium);
+  margin-bottom: 5px;
+}
+
+.dome-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dome-title-row h2 {
+  font-size: 1.04rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: #f4f6fa;
+}
+
+.dome-status-pill {
+  font-size: 0.54rem;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.dome-status-pill.above {
+  color: #8ee5b2;
+  background: rgba(88, 200, 134, 0.12);
+  border-color: rgba(112, 218, 156, 0.34);
+}
+
+.dome-status-pill.below {
+  color: #f0b672;
+  background: rgba(226, 154, 72, 0.12);
+  border-color: rgba(229, 164, 92, 0.36);
+}
+
+.dome-meta {
+  font-size: 0.62rem;
+  color: var(--text-2);
+  margin-top: 3px;
+}
+
+.dome-obs-strip {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.58rem;
+  color: var(--text-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dome-top-actions {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.dome-preset-group {
+  display: inline-flex;
+  background: rgba(6, 8, 12, 0.74);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.dome-preset-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-2);
+  font-family: var(--font-sans);
+  font-size: 0.66rem;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.dome-preset-btn:hover {
+  color: var(--text-1);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.dome-preset-btn.active {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(197, 191, 180, 0.45);
+  color: var(--titanium);
+}
+
+.dome-close-btn {
+  border-color: rgba(197, 191, 180, 0.42) !important;
+  color: #f4f6fa !important;
+}
+
+.dome-tele-bl {
+  bottom: 16px;
+  left: 16px;
+  width: 288px;
+  padding: 12px 14px;
+}
+
+.dome-kv-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px 12px;
+}
+
+.dome-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dome-v {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #eef1f6;
+}
+
+.dome-v-az { color: #9ec8f8; }
+.dome-v-alt { color: #eae0cc; }
+
+.dome-events-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.dome-ev {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dome-ev-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-bottom: 1px;
+}
+
+.dome-ev-dot.rise { background: #7ee0a8; }
+.dome-ev-dot.transit { background: #f0e6d2; }
+.dome-ev-dot.set { background: #e59c72; }
+
+.dome-ev-val {
+  font-size: 0.6rem;
+  color: var(--text-1);
+}
+
+.dome-hint-rail {
+  position: fixed;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.58rem;
+  letter-spacing: 0.06em;
+  color: rgba(188, 198, 214, 0.56);
+  background: rgba(6, 8, 12, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  padding: 5px 14px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .scope-bl-trigger-bar {
+    padding-bottom: 4px;
+    margin-bottom: 5px;
+  }
+
+  .dome-head-tl {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    left: 10px;
+    right: 10px;
+    max-width: none;
+    min-width: 0;
+    padding: 9px 12px;
+  }
+
+  .dome-top-actions {
+    top: auto;
+    bottom: calc(128px + env(safe-area-inset-bottom, 0px));
+    left: 10px;
+    right: 10px;
+    justify-content: space-between;
+  }
+
+  .dome-preset-btn {
+    padding: 5px 7px;
+    font-size: 0.6rem;
+  }
+
+  .dome-tele-bl {
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    left: 10px;
+    right: 10px;
+    width: auto;
+    padding: 9px 12px;
+  }
+
+  .dome-kv-grid {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+
+  .dome-v {
+    font-size: 0.7rem;
+  }
+
+  .dome-hint-rail {
+    display: none;
+  }
+}

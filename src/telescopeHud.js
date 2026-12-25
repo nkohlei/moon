@@ -69,6 +69,7 @@ export function createTelescopeHUD({
   getTimeRate,
   getCurrentEphemeris,
   onOpenTimeConsole,
+  onOpenSkyDome,
 }) {
   const rootEl = document.getElementById('telescope-hud');
   const reticleEl = document.getElementById('scope-reticle');
@@ -92,6 +93,7 @@ export function createTelescopeHUD({
   const issSunValEl = document.getElementById('scope-iss-sun-val');
 
   // Bottom-Left Horizon & Optics Telemetry Elements
+  const horizonCardEl = document.getElementById('scope-tele-bl');
   const azValEl = document.getElementById('scope-az-val');
   const altValEl = document.getElementById('scope-alt-val');
   const airmassEl = document.getElementById('scope-airmass-val');
@@ -968,6 +970,17 @@ export function createTelescopeHUD({
     telescopeController.jumpToVisibleLocation();
   });
   horizonRiseBtn?.addEventListener('click', () => telescopeController.jumpToNextMoonrise());
+
+  const triggerSkyDome = () => {
+    if (onOpenSkyDome) onOpenSkyDome();
+  };
+  horizonCardEl?.addEventListener('click', triggerSkyDome);
+  horizonCardEl?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      triggerSkyDome();
+    }
+  });
 
   buildTargetGrid();
   updateSearchPlaceholder();

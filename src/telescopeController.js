@@ -821,6 +821,7 @@ export function createTelescopeController({
 
   function onKeyDown(e) {
     if (!isEngaged()) return;
+    if (document.body.classList.contains('sky-dome-open')) return;
     const tag = e.target && e.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key === 'ArrowLeft') { pressedKeys.left = true; e.preventDefault(); }

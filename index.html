@@ -496,8 +496,18 @@
                 </div>
             </div>
 
-            <!-- Bottom-Left Frosted-Glass Horizon & Optics Telemetry Card -->
-            <section class="scope-card scope-tele-bl" aria-label="Horizon and Optics Telemetry">
+            <!-- Bottom-Left Frosted-Glass Horizon & Optics Telemetry Card (Click to transition to 3D Celestial Hemisphere View) -->
+            <section id="scope-tele-bl" class="scope-card scope-tele-bl scope-tele-bl-interactive" role="button" tabindex="0" aria-label="Horizon and Optics Telemetry — Open 3D Sky Dome">
+                <div class="scope-bl-trigger-bar">
+                    <span class="scope-bl-dome-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 14" width="16" height="10" fill="none" stroke="currentColor" stroke-width="1.35">
+                            <path d="M2 12 A10 10 0 0 1 22 12" />
+                            <ellipse cx="12" cy="12" rx="10" ry="2.2" />
+                            <circle cx="16.5" cy="6.2" r="1.35" fill="currentColor" stroke="none" />
+                        </svg>
+                    </span>
+                    <span class="scope-bl-dome-hint mono" data-i18n="scopeDomeOpenHint">3B GÖK KUBBESİ ↗</span>
+                </div>
                 <div class="scope-kv-grid">
                     <div class="scope-kv">
                         <span class="scope-k" data-i18n="scopeAz">AZİMUT</span>
@@ -748,6 +758,81 @@
                     <button id="scope-cam-shoot-btn" class="btn-solid scope-cam-shoot-btn">4K UHD Çek (3072×3072)</button>
                 </div>
             </aside>
+        </div>
+
+        <!-- 3D CELESTIAL HEMISPHERE SKY-DOME OBSERVATORY VIEW (Triggered by Bottom-Left Horizon Telemetry Card) -->
+        <div id="sky-dome-overlay" class="sky-dome-overlay" aria-hidden="true">
+            <div id="sky-dome-canvas-wrap" class="sky-dome-canvas-wrap">
+                <canvas id="sky-dome-canvas"></canvas>
+                <div id="sky-dome-labels" class="sky-dome-labels" aria-hidden="true"></div>
+            </div>
+
+            <!-- Top-Left Observatory Header & Live Target Strip -->
+            <header class="dome-card dome-head-tl">
+                <div class="dome-eyebrow mono" data-i18n="domeEyebrow">YEREL UFUK · 3B GÖK KUBBESİ MODELİ</div>
+                <div class="dome-title-row">
+                    <h2 id="dome-target-title">Ay</h2>
+                    <span id="dome-status-pill" class="dome-status-pill mono above">UFUK ÜSTÜNDE</span>
+                </div>
+                <div id="dome-target-meta" class="dome-meta mono">—</div>
+                <div class="dome-obs-strip mono">
+                    <div id="dome-observer-loc">—</div>
+                    <div id="dome-sim-time">—</div>
+                </div>
+            </header>
+
+            <!-- Top-Right Camera Angle Presets, Time Scrubber & Return to Eyepiece -->
+            <div class="dome-top-actions">
+                <div class="dome-preset-group" role="group" aria-label="3D View Presets">
+                    <button type="button" class="dome-preset-btn active" data-preset="3d" data-i18n="domePreset3d">3B Perspektif</button>
+                    <button type="button" class="dome-preset-btn" data-preset="top" data-i18n="domePresetTop">Zenit (Üst)</button>
+                    <button type="button" class="dome-preset-btn" data-preset="horizon" data-i18n="domePresetHorizon">Ufuk (Yan)</button>
+                </div>
+                <button type="button" id="sky-dome-time-btn" class="scope-pill-btn" data-i18n="timeBtn">Zaman</button>
+                <button type="button" id="sky-dome-close" class="scope-pill-btn dome-close-btn" data-i18n="domeBackBtn">Okülere Dön</button>
+            </div>
+
+            <!-- Bottom-Left Live Horizontal Geometry & Diurnal Event Readout -->
+            <section class="dome-card dome-tele-bl" aria-label="3D Sky Dome Telemetry">
+                <div class="dome-kv-grid">
+                    <div class="dome-kv">
+                        <span class="scope-k" data-i18n="scopeAz">AZİMUT</span>
+                        <span id="dome-az-val" class="dome-v dome-v-az mono">—</span>
+                    </div>
+                    <div class="dome-kv">
+                        <span class="scope-k" data-i18n="scopeAlt">İRTİFA</span>
+                        <span id="dome-alt-val" class="dome-v dome-v-alt mono">—</span>
+                    </div>
+                    <div class="dome-kv">
+                        <span class="scope-k" data-i18n="scopeAirmass">HAVA KÜTLESİ</span>
+                        <span id="dome-airmass-val" class="dome-v mono">—</span>
+                    </div>
+                    <div class="dome-kv">
+                        <span class="scope-k" data-i18n="domeSunAlt">GÜNEŞ İRTİFASI</span>
+                        <span id="dome-sun-alt-val" class="dome-v mono">—</span>
+                    </div>
+                </div>
+                <div class="dome-events-row mono">
+                    <div class="dome-ev">
+                        <span class="dome-ev-dot rise"></span>
+                        <span class="scope-k" data-i18n="domeRise">DOĞUŞ</span>
+                        <span id="dome-rise-val" class="dome-ev-val">—</span>
+                    </div>
+                    <div class="dome-ev">
+                        <span class="dome-ev-dot transit"></span>
+                        <span class="scope-k" data-i18n="domeTransit">TEPE NOKTASI</span>
+                        <span id="dome-transit-val" class="dome-ev-val">—</span>
+                    </div>
+                    <div class="dome-ev">
+                        <span class="dome-ev-dot set"></span>
+                        <span class="scope-k" data-i18n="domeSet">BATIŞ</span>
+                        <span id="dome-set-val" class="dome-ev-val">—</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Bottom-Center Subtle Interaction Guide -->
+            <div class="dome-hint-rail mono" data-i18n="domeHint">Sürükle: Kubbeyi Döndür · Tekerlek: Yakınlaş · Çift Tık: Açıyı Sıfırla · ESC: Okülere Dön</div>
         </div>
 
         <!-- FULLSCREEN ZOOMABLE NASA LROC SATELLITE PLATE INSPECTOR -->

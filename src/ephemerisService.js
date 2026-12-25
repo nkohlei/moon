@@ -512,3 +512,116 @@ export function findNextTargetRiseDate(targetId, date, latDeg, lonDeg, elevM = 0
   }
   return new Date(date.getTime() + 6 * 3600 * 1000);
 }
+
+/**
+ * Computes the real 24-hour diurnal horizontal trajectory (Azimuth / Altitude curve across the
+ * observer's celestial hemisphere), live Sun horizontal position, and exact Rise / Transit / Set
+ * events for the 3D Celestial Sky-Dome view.
+ */
+export function computeDiurnalSkyTrack(targetId, date, latDeg, lonDeg, elevM = 0, issTracker = null) {
+  const spec = getTargetSpec(targetId);
+  const obs = new Astronomy.Observer(latDeg, lonDeg, elevM || 0);
+  const aNow = Astronomy.MakeTime(date);
+
+  // Live Sun horizontal position (for accurate 3D lunar phase lighting & Sun dome indicator)
+  const eqSunNow = Astronomy.Equator(Astronomy.Body.Sun, aNow, obs, true, true);
+  const horSunNow = Astronomy.Horizon(aNow, obs, eqSunNow.ra, eqSunNow.dec, 'normal');
+
+  const points = [];
+  let riseEvent = null;
+  let transitEvent = null;
+  let setEvent = null;
+
+  if (spec.id === 'iss' && issTracker) {
+    // Sample +/- 16 minutes around current time for live LEO pass arc
+    const samples = 80;
+    const spanMs = 32 * 60 * 1000;
+    const startMs = date.getTime() - spanMs * 0.5;
+    let peakPt = null;
+    for (let i = 0; i <= samples; i++) {
+      const tDate = new Date(startMs + (i / samples) * spanMs);
+      const issObs = issTracker.computeObservation(tDate, latDeg, lonDeg, elevM);
+      if (!issObs) continue;
+      const pt = {
+        date: tDate,
+        azDeg: issObs.azimuthDeg,
+        altDeg: issObs.altitudeDeg,
+      };
+      points.push(pt);
+      if (!peakPt || pt.altDeg > peakPt.altDeg) peakPt = pt;
+    }
+    if (peakPt && peakPt.altDeg > 0) {
+      transitEvent = { date: peakPt.date, azDeg: peakPt.azDeg, altDeg: peakPt.altDeg };
+    }
+    return {
+      targetId: spec.id,
+      sunAzDeg: horSunNow.azimuth,
+      sunAltDeg: horSunNow.altitude,
+      points,
+      riseEvent,
+      transitEvent,
+      setEvent,
+    };
+  }
+
+  // Sample 96 points spanning [-12h, +12h] around the current simulation time
+  const samples = 96;
+  const halfSpanMs = 12 * 3600 * 1000;
+  const startMs = date.getTime() - halfSpanMs;
+  const fullSpanMs = halfSpanMs * 2;
+
+  for (let i = 0; i <= samples; i++) {
+    const tDate = new Date(startMs + (i / samples) * fullSpanMs);
+    const aTime = Astronomy.MakeTime(tDate);
+    const eq = Astronomy.Equator(spec.astroBody, aTime, obs, true, true);
+    const hor = Astronomy.Horizon(aTime, obs, eq.ra, eq.dec, 'normal');
+    points.push({
+      date: tDate,
+      azDeg: hor.azimuth,
+      altDeg: hor.altitude,
+    });
+  }
+
+  // Exact Rise / Transit (Culmination) / Set within the surrounding 24h window
+  const searchStart = new Date(date.getTime() - 12 * 3600 * 1000);
+  try {
+    const riseRes = Astronomy.SearchRiseSet(spec.astroBody, obs, +1, searchStart, 1.5);
+    if (riseRes && riseRes.date) {
+      const aR = Astronomy.MakeTime(riseRes.date);
+      const eqR = Astronomy.Equator(spec.astroBody, aR, obs, true, true);
+      const horR = Astronomy.Horizon(aR, obs, eqR.ra, eqR.dec, 'normal');
+      riseEvent = { date: riseRes.date, azDeg: horR.azimuth, altDeg: 0 };
+    }
+  } catch (_) {}
+
+  try {
+    const setRes = Astronomy.SearchRiseSet(spec.astroBody, obs, -1, searchStart, 1.5);
+    if (setRes && setRes.date) {
+      const aS = Astronomy.MakeTime(setRes.date);
+      const eqS = Astronomy.Equator(spec.astroBody, aS, obs, true, true);
+      const horS = Astronomy.Horizon(aS, obs, eqS.ra, eqS.dec, 'normal');
+      setEvent = { date: setRes.date, azDeg: horS.azimuth, altDeg: 0 };
+    }
+  } catch (_) {}
+
+  try {
+    const trRes = Astronomy.SearchHourAngle(spec.astroBody, obs, 0, searchStart, +1);
+    if (trRes && trRes.time && trRes.hor) {
+      transitEvent = {
+        date: trRes.time.date,
+        azDeg: trRes.hor.azimuth,
+        altDeg: trRes.hor.altitude,
+      };
+    }
+  } catch (_) {}
+
+  return {
+    targetId: spec.id,
+    sunAzDeg: horSunNow.azimuth,
+    sunAltDeg: horSunNow.altitude,
+    points,
+    riseEvent,
+    transitEvent,
+    setEvent,
+  };
+}
