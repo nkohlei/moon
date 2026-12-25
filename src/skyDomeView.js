@@ -86,8 +86,8 @@ function createSoftGlowSpriteTexture(innerRgba, midRgba, outerRgba) {
 }
 
 /**
- * Generates a rich, tactile 1024×1024 seamless procedural Meadow Grass & Topsoil texture
- * painted with thousands of fine layered organic grass strokes, moss mottling & natural soil grain.
+ * Generates a rich, tactile 1024×1024 seamless procedural Meadow Grass texture
+ * painted with thousands of fine layered organic grass blades & natural clover mottling.
  */
 function createMeadowGrassTexture(maxAniso = 8) {
   const size = 1024;
@@ -96,8 +96,8 @@ function createMeadowGrassTexture(maxAniso = 8) {
   c.height = size;
   const ctx = c.getContext('2d');
 
-  // Rich pure lush meadow green base (zero brown soil patches!)
-  ctx.fillStyle = '#2d682d';
+  // Rich pure lush meadow green base (bright enough to read clearly under both night moonlight and daylight!)
+  ctx.fillStyle = '#3b8436';
   ctx.fillRect(0, 0, size, size);
 
   let seed = 42071;
@@ -106,12 +106,12 @@ function createMeadowGrassTexture(maxAniso = 8) {
     return (seed - 1) / 2147483646;
   };
 
-  // 1. Soft organic mottled meadow & clover green tonal variations (seamless wrap)
+  // 1. Soft organic mottled meadow & clover green tonal depth (seamless wrap)
   for (let i = 0; i < 420; i++) {
     const x = rand() * size;
     const y = rand() * size;
     const r = 24 + rand() * 88;
-    const col = `rgba(${34 + Math.floor(rand() * 44)}, ${92 + Math.floor(rand() * 68)}, ${34 + Math.floor(rand() * 34)}, ${0.14 + rand() * 0.16})`;
+    const col = `rgba(${42 + Math.floor(rand() * 54)}, ${112 + Math.floor(rand() * 78)}, ${38 + Math.floor(rand() * 38)}, ${0.18 + rand() * 0.18})`;
     for (const ox of [-size, 0, size]) {
       for (const oy of [-size, 0, size]) {
         if (x + ox + r < 0 || x + ox - r > size || y + oy + r < 0 || y + oy - r > size) continue;
@@ -126,10 +126,10 @@ function createMeadowGrassTexture(maxAniso = 8) {
     }
   }
 
-  // 2. Thousands of fine overlapping curved grass micro-fibers in natural lush greens
+  // 2. Thousands of fine overlapping curved grass micro-fibers in natural lush meadow greens
   const palette = [
-    '#276228', '#31742f', '#3c8636', '#48983f', '#235825',
-    '#52a346', '#387e34', '#2d6c2c', '#5eae4e',
+    '#2f742c', '#3c8a36', '#4a9e40', '#58b04a', '#296827',
+    '#66ba54', '#43943c', '#368032', '#74c45e',
   ];
   ctx.lineCap = 'round';
   for (let i = 0; i < 16000; i++) {
@@ -144,8 +144,8 @@ function createMeadowGrassTexture(maxAniso = 8) {
     const cy = (y + ey) * 0.5 + Math.cos(ang) * bend;
 
     ctx.strokeStyle = palette[Math.floor(rand() * palette.length)];
-    ctx.globalAlpha = 0.30 + rand() * 0.42;
-    ctx.lineWidth = 0.7 + rand() * 1.15;
+    ctx.globalAlpha = 0.34 + rand() * 0.44;
+    ctx.lineWidth = 0.8 + rand() * 1.2;
 
     ctx.beginPath();
     ctx.moveTo(x, y);
@@ -162,126 +162,6 @@ function createMeadowGrassTexture(maxAniso = 8) {
   tex.needsUpdate = true;
   return tex;
 }
-
-// ============================================================================
-// CUSTOM GLSL REALISTIC LUSH GRASSY HILLTOP SHADER (y = 0 at rim, +0.30 at peak)
-// Stays clearly natural green grass in BOTH Moonlit Night AND Sunlit Day!
-// ============================================================================
-const TERRAIN_VERT = /* glsl */ `
-varying vec3 vWorldPos;
-varying vec3 vNormalW;
-void main() {
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vWorldPos = wp.xyz;
-  vNormalW = normalize(mat3(modelMatrix) * normal);
-  gl_Position = projectionMatrix * viewMatrix * wp;
-}
-`;
-
-const TERRAIN_FRAG = /* glsl */ `
-uniform sampler2D uGrassMap;
-uniform float uRadius;
-uniform vec3 uSunDir;
-uniform float uSunAltDeg;
-uniform vec3 uMoonDir;
-uniform float uMoonIllum;
-uniform vec2 uObserverXZ;
-uniform float uSubHorizonActive;
-
-varying vec3 vWorldPos;
-varying vec3 vNormalW;
-
-float hash21(vec2 p) {
-  p = fract(p * vec2(127.1, 311.7));
-  p += dot(p, p + 34.12);
-  return fract(p.x * p.y);
-}
-
-float noise2(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-    f.y
-  );
-}
-
-float fbm(vec2 p) {
-  float v = 0.0;
-  float a = 0.5;
-  mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
-  for (int i = 0; i < 4; i++) {
-    v += a * noise2(p);
-    p = m * p * 2.02;
-    a *= 0.5;
-  }
-  return v;
-}
-
-void main() {
-  float r = length(vWorldPos.xz) / uRadius;
-  if (r > 1.002) discard;
-
-  vec2 p = vWorldPos.xz;
-
-  // Dual-scale seamless lush green meadow turf sampling (100% green grass, zero brown patches!)
-  vec3 turfFine = texture2D(uGrassMap, p * 0.26).rgb;
-  vec3 turfBroad = texture2D(uGrassMap, p * 0.078 + vec2(0.37, 0.19)).rgb;
-  vec3 albedo = mix(turfBroad, turfFine, 0.64);
-
-  // Subtle natural green meadow tonal depth across the gently curved hill
-  float macro = fbm(p * 0.36 + vec2(2.3, 4.1));
-  albedo *= (0.88 + 0.28 * macro);
-  albedo = mix(albedo, albedo * vec3(0.84, 1.16, 0.84), 0.42);
-
-  // Procedural grass turf micro-bump normal so moonlight & sunlight graze the curved hill organically
-  float h0 = dot(turfFine, vec3(0.2, 0.7, 0.1));
-  float hx = dot(texture2D(uGrassMap, (p + vec2(0.05, 0.0)) * 0.26).rgb, vec3(0.2, 0.7, 0.1));
-  float hz = dot(texture2D(uGrassMap, (p + vec2(0.0, 0.05)) * 0.26).rgb, vec3(0.2, 0.7, 0.1));
-  vec3 N = normalize(vNormalW + vec3((h0 - hx) * 1.25, 0.0, (h0 - hz) * 1.25));
-
-  // Calibrated in linear space for ACESFilmicToneMapping + sRGB output:
-  //   - Night: rich, clearly readable moonlit emerald-meadow green (~rgb(44, 108, 44))
-  //   - Twilight / Golden Hour: warm sunlit grazing transition
-  //   - Day: bright, fresh sunlit vibrant hilltop meadow green (~rgb(78, 168, 66))
-  float dayFactor = smoothstep(-3.0, 14.0, uSunAltDeg);
-  float golden = smoothstep(-6.0, 3.0, uSunAltDeg) * (1.0 - smoothstep(3.0, 16.0, uSunAltDeg));
-  float twilight = smoothstep(-16.0, -2.0, uSunAltDeg) * (1.0 - smoothstep(-2.0, 8.0, uSunAltDeg));
-
-  float ndlSun = max(dot(N, normalize(uSunDir)), 0.0);
-  float ndlMoon = max(dot(N, normalize(uMoonDir)), 0.0) * smoothstep(-4.0, 6.0, uMoonDir.y * 90.0);
-
-  vec3 nightAmbient = vec3(0.32, 0.44, 0.36);
-  vec3 dayAmbient = vec3(0.76, 0.94, 0.74);
-  vec3 ambient = mix(nightAmbient, dayAmbient, dayFactor);
-
-  vec3 sunKey = vec3(1.38, 1.46, 1.12) * ndlSun * dayFactor;
-  vec3 goldenKey = vec3(1.15, 0.98, 0.58) * (0.30 + 0.70 * ndlSun) * golden * 0.70;
-  vec3 twiFill = vec3(0.42, 0.56, 0.54) * twilight * 0.48;
-  vec3 moonKey = vec3(0.38, 0.56, 0.48) * ndlMoon * (0.45 + 0.55 * uMoonIllum) * (1.0 - dayFactor * 0.75);
-
-  float distObs = length(p - uObserverXZ);
-  float obsGlow = exp(-distObs * distObs * 1.10) * 0.26 * (1.0 - dayFactor * 0.75);
-  vec3 focusLight = vec3(0.68, 0.94, 0.72) * obsGlow;
-
-  vec3 lit = albedo * (ambient + sunKey + goldenKey + twiFill + moonKey + focusLight);
-
-  // Very subtle cardinal surveyor lines
-  float axX = smoothstep(0.020, 0.004, abs(p.x)) * smoothstep(0.08, 0.14, r);
-  float axZ = smoothstep(0.020, 0.004, abs(p.z)) * smoothstep(0.08, 0.14, r);
-  lit += vec3(0.18, 0.26, 0.20) * max(axX, axZ) * 0.25;
-
-  // Soft rim shading meeting the compass bezel
-  lit *= mix(1.0, 0.80, smoothstep(0.91, 1.0, r));
-
-  float alpha = mix(1.0, 0.72, uSubHorizonActive);
-  gl_FragColor = vec4(lit, alpha);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}
-`;
 
 // ============================================================================
 // CUSTOM GLSL REAL-TIME DAY / GOLDEN-HOUR / TWILIGHT / NIGHT SKY-DOME SHADER
@@ -301,6 +181,7 @@ void main() {
 `;
 
 const DOME_FRAG = /* glsl */ `
+#include <common>
 uniform vec3 uSunDir;
 uniform float uSunAltDeg;
 varying vec3 vNormalW;
@@ -427,7 +308,9 @@ export function createSkyDomeView({
   let moonOrientGroup = null;
   let moonMesh = null;
   let moonLight = null;
+  let hemiSkyLight = null;
   let sceneAmbientLight = null;
+  let lastTerrainSubState = false;
   let targetHaloSprite = null;
   let targetReticleRing = null;
   let sunMarkerGroup = null;
@@ -587,16 +470,27 @@ export function createSkyDomeView({
     const radialSegs = 64;
     const angSegs = 128;
     const positions = [];
+    const uvs = [];
+    const colors = [];
     const indices = [];
 
     positions.push(0, getGroundY(0, 0), 0);
+    uvs.push(0.5, 0.5);
+    colors.push(1.0, 1.05, 0.96);
+
     for (let ir = 1; ir <= radialSegs; ir++) {
-      const r = (ir / radialSegs) * DOME_RADIUS;
+      const t = ir / radialSegs;
+      const r = t * DOME_RADIUS;
+      // Gentle natural hilltop lighting gradient (slightly brighter crest, softly shaded outer edge)
+      const rimShade = 1.0 - 0.22 * t * t;
       for (let ia = 0; ia < angSegs; ia++) {
         const a = (ia / angSegs) * Math.PI * 2;
         const x = Math.sin(a) * r;
         const z = -Math.cos(a) * r;
         positions.push(x, getGroundY(x, z), z);
+        uvs.push(x * 0.24 + 0.5, z * 0.24 + 0.5);
+        const mod = 0.92 + 0.14 * Math.sin(x * 0.35 + 0.6) * Math.cos(z * 0.32 - 0.4);
+        colors.push(rimShade * mod * 0.94, rimShade * mod * 1.06, rimShade * mod * 0.92);
       }
     }
 
@@ -620,32 +514,50 @@ export function createSkyDomeView({
 
     const geom = new THREE.BufferGeometry();
     geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geom.setIndex(indices);
     geom.computeVertexNormals();
 
     const grassMap = createMeadowGrassTexture(maxAniso);
 
-    terrainMat = new THREE.ShaderMaterial({
-      vertexShader: TERRAIN_VERT,
-      fragmentShader: TERRAIN_FRAG,
-      uniforms: {
-        uGrassMap: { value: grassMap },
-        uRadius: { value: DOME_RADIUS },
-        uSunDir: { value: new THREE.Vector3(0, -1, 0) },
-        uSunAltDeg: { value: -20.0 },
-        uMoonDir: { value: new THREE.Vector3(0, 1, 0) },
-        uMoonIllum: { value: 0.9 },
-        uObserverXZ: { value: new THREE.Vector2(0, 0) },
-        uSubHorizonActive: { value: 0.0 },
-      },
-      transparent: true,
+    // Bulletproof built-in Three.js PBR material (exact same rendering pipeline as grass tufts & child!)
+    // Guarantees lush, continuous, unmistakable green curved meadow in both Moonlit Night and Sunlit Day!
+    terrainMat = new THREE.MeshStandardMaterial({
+      map: grassMap,
+      bumpMap: grassMap,
+      bumpScale: 0.06,
+      color: new THREE.Color(0x52a84c),
+      emissive: new THREE.Color(0x143818),
+      emissiveMap: grassMap,
+      emissiveIntensity: 0.45,
+      vertexColors: true,
+      roughness: 0.90,
+      metalness: 0.0,
+      transparent: false,
+      opacity: 1.0,
       side: THREE.DoubleSide,
-      toneMapped: true,
     });
 
     const terrainMesh = new THREE.Mesh(geom, terrainMat);
-    terrainMesh.renderOrder = 1;
     group.add(terrainMesh);
+
+    // Subtle crisp N-S and E-W cardinal surveyor lines hugging the curved green meadow
+    const makeSurveyLine = (isNS) => {
+      const pts = [];
+      for (let i = -32; i <= 32; i++) {
+        const u = (i / 32) * (DOME_RADIUS - 0.15);
+        const x = isNS ? 0 : u;
+        const z = isNS ? u : 0;
+        pts.push(new THREE.Vector3(x, getGroundY(x, z) + 0.025, z));
+      }
+      return new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color: 0xd8ead6, transparent: true, opacity: 0.18, depthWrite: false })
+      );
+    };
+    group.add(makeSurveyLine(true));
+    group.add(makeSurveyLine(false));
 
     // Subtle mossy dark-slate beveled rim beneath y = 0 (clean observatory finish, zero brown!)
     const skirtGeom = new THREE.CylinderGeometry(DOME_RADIUS, DOME_RADIUS * 0.986, 0.34, 128, 1, true);
@@ -1400,7 +1312,9 @@ export function createSkyDomeView({
 
     moonLight = new THREE.DirectionalLight(0xfffdf6, 4.1);
     domeScene.add(moonLight);
-    sceneAmbientLight = new THREE.AmbientLight(0x9cb4d6, 0.32);
+    hemiSkyLight = new THREE.HemisphereLight(0x7ca2d6, 0x2a5c2c, 0.55);
+    domeScene.add(hemiSkyLight);
+    sceneAmbientLight = new THREE.AmbientLight(0x9cb4d6, 0.34);
     domeScene.add(sceneAmbientLight);
 
     // 7. Live 3D Sun Marker on Dome
@@ -2132,19 +2046,50 @@ export function createSkyDomeView({
     }
 
     if (terrainMat) {
-      terrainMat.uniforms.uSunDir.value.copy(_sunVec);
-      terrainMat.uniforms.uSunAltDeg.value = sunAlt;
-      terrainMat.uniforms.uMoonDir.value.copy(_moonDirUnit);
-      terrainMat.uniforms.uMoonIllum.value = Number.isFinite(topo.illumination) ? topo.illumination : 0.85;
-      terrainMat.uniforms.uObserverXZ.value.set(obsPos.x, obsPos.z);
-      terrainMat.uniforms.uSubHorizonActive.value = isBelow ? 1.0 : 0.0;
+      const twiGrass = THREE.MathUtils.smoothstep(sunAlt, -12, 2) * (1 - THREE.MathUtils.smoothstep(sunAlt, 2, 14));
+      const moonBoost = topo.isAboveHorizon ? (0.08 + 0.14 * (Number.isFinite(topo.illumination) ? topo.illumination : 0.8)) : 0.0;
+
+      // Smooth Day / Twilight / Moonlit-Night lush green calibration:
+      //  - Night: unmistakably rich moonlit emerald-meadow green (never black!)
+      //  - Day: vibrant sunlit park meadow green!
+      terrainMat.color.setRGB(
+        THREE.MathUtils.lerp(0.32, 0.72, dayFactor) + twiGrass * 0.14,
+        THREE.MathUtils.lerp(0.68, 1.00, dayFactor) + twiGrass * 0.12 + moonBoost * 0.45,
+        THREE.MathUtils.lerp(0.32, 0.56, dayFactor) + moonBoost * 0.20
+      );
+      terrainMat.emissive.setRGB(
+        THREE.MathUtils.lerp(0.14, 0.26, dayFactor) + twiGrass * 0.08,
+        THREE.MathUtils.lerp(0.42, 0.62, dayFactor) + twiGrass * 0.08 + moonBoost * 0.35,
+        THREE.MathUtils.lerp(0.14, 0.20, dayFactor)
+      );
+      terrainMat.emissiveIntensity = THREE.MathUtils.lerp(1.15, 1.45, dayFactor);
+
+      if (isBelow !== lastTerrainSubState) {
+        lastTerrainSubState = isBelow;
+        terrainMat.transparent = isBelow;
+        terrainMat.opacity = isBelow ? 0.68 : 1.0;
+        terrainMat.needsUpdate = true;
+      }
+    }
+    if (hemiSkyLight) {
+      hemiSkyLight.intensity = THREE.MathUtils.lerp(0.55, 1.25, dayFactor);
+      hemiSkyLight.color.setRGB(
+        THREE.MathUtils.lerp(0.45, 0.78, dayFactor),
+        THREE.MathUtils.lerp(0.60, 0.88, dayFactor),
+        THREE.MathUtils.lerp(0.84, 1.00, dayFactor)
+      );
+      hemiSkyLight.groundColor.setRGB(
+        THREE.MathUtils.lerp(0.14, 0.28, dayFactor),
+        THREE.MathUtils.lerp(0.36, 0.62, dayFactor),
+        THREE.MathUtils.lerp(0.16, 0.24, dayFactor)
+      );
     }
     if (grassTuftsMat) {
       const twiGrass = THREE.MathUtils.smoothstep(sunAlt, -10, 2) * (1 - THREE.MathUtils.smoothstep(sunAlt, 2, 14));
       grassTuftsMat.color.setRGB(
-        THREE.MathUtils.lerp(0.20, 0.44, dayFactor) + twiGrass * 0.08,
-        THREE.MathUtils.lerp(0.46, 0.84, dayFactor) + twiGrass * 0.06,
-        THREE.MathUtils.lerp(0.24, 0.38, dayFactor)
+        THREE.MathUtils.lerp(0.18, 0.44, dayFactor) + twiGrass * 0.08,
+        THREE.MathUtils.lerp(0.48, 0.86, dayFactor) + twiGrass * 0.08,
+        THREE.MathUtils.lerp(0.22, 0.36, dayFactor)
       );
     }
 
