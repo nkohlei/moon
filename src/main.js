@@ -1316,6 +1316,7 @@ function animate() {
   }
 
   sunSystem.getSunWorldPosition(_sunPos);
+  sunSystem.updateForCamera(camera, MOON_RADIUS);
 
   const quadStats = moonQuadtree ? moonQuadtree.update(camera) : null;
   const ultraStatus = ultraMaps

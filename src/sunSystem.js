@@ -86,6 +86,34 @@ export function createSunSystem(scene, initialEphemeris = null) {
 
   applyEphemeris(currentEphemeris);
 
+  const _camToSun = new THREE.Vector3();
+  const _camToMoon = new THREE.Vector3();
+
+  // Attenuate 3D inner corona smoothly when the Sun is deeply occluded behind the Moon
+  // (prevents oversized corona ring poking around a distant small Moon during total eclipse,
+  // while remaining 1.0 when unoccluded and keeping a delicate eclipse corona right at the limb).
+  function updateForCamera(camera, moonRadius = 5) {
+    if (!camera) return;
+    const camPos = camera.position;
+    const camDist = camPos.length();
+    const sunDist = camPos.distanceTo(sunGroup.position);
+    _camToSun.subVectors(sunGroup.position, camPos).normalize();
+    _camToMoon.copy(camPos).multiplyScalar(-1 / Math.max(camDist, 1e-5));
+
+    const moonAngR = Math.asin(THREE.MathUtils.clamp(moonRadius / Math.max(camDist, moonRadius + 1e-4), 0, 1));
+    const sunAngR = Math.asin(THREE.MathUtils.clamp(SUN_CORE_RADIUS / Math.max(sunDist, SUN_CORE_RADIUS + 1), 0, 1));
+    const sepAngle = Math.acos(THREE.MathUtils.clamp(_camToMoon.dot(_camToSun), -1, 1));
+
+    if (sepAngle >= moonAngR + sunAngR) {
+      innerCorona.material.opacity = 1.0;
+    } else {
+      // Smoothly tapers from full brightness at unoccluded contact -> delicate corona right at limb -> 0 deeply behind Moon
+      const photosphereEdge = THREE.MathUtils.smoothstep(sepAngle, moonAngR - sunAngR * 1.1, moonAngR + sunAngR);
+      const eclipseCorona = THREE.MathUtils.smoothstep(sepAngle, moonAngR - sunAngR * 2.5, moonAngR - sunAngR * 0.2) * 0.24;
+      innerCorona.material.opacity = Math.max(photosphereEdge, eclipseCorona);
+    }
+  }
+
   function getSunWorldPosition(target = new THREE.Vector3()) {
     return target.copy(sunGroup.position);
   }
@@ -98,5 +126,6 @@ export function createSunSystem(scene, initialEphemeris = null) {
     },
     getSunWorldPosition,
     update: applyEphemeris,
+    updateForCamera,
   };
 }
