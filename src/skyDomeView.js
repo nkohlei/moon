@@ -179,6 +179,7 @@ export function createSkyDomeView({
   const closeBtn = document.getElementById('sky-dome-close');
   const timeBtn = document.getElementById('sky-dome-time-btn');
   const presetBtns = Array.from(document.querySelectorAll('.dome-preset-btn'));
+  const hintRailEl = overlayEl ? overlayEl.querySelector('.dome-hint-rail') : null;
 
   // HUD readout elements
   const targetTitleEl = document.getElementById('dome-target-title');
@@ -209,6 +210,8 @@ export function createSkyDomeView({
   let domeShellMat = null;
   let subHorizonGroup = null;
   let pulseRingMesh = null;
+  let obsCenterGroup = null;
+  let childTelescopeRig = null;
 
   let targetGroup = null;
   let moonMesh = null;
@@ -237,11 +240,19 @@ export function createSkyDomeView({
   let transitMarkerMesh = null;
   let setMarkerMesh = null;
 
+  const CENTER_EYE = new THREE.Vector3(0, 0.96, 0);
+  const EXTERIOR_FOV = 40;
+  const CENTER_DEFAULT_FOV = 64;
+  let targetCenterFov = CENTER_DEFAULT_FOV;
+  let pinchStartDist = 0;
+  let pinchStartFov = CENTER_DEFAULT_FOV;
+
   // Projected DOM labels registry
   const labels = {};
   const _projV = new THREE.Vector3();
   const _tmpPos = new THREE.Vector3();
   const _tmpNorm = new THREE.Vector3();
+  const _tmpLook = new THREE.Vector3();
   const _sunVec = new THREE.Vector3(1, 0.2, 0);
   const _camAnim = {
     active: false,
@@ -251,6 +262,9 @@ export function createSkyDomeView({
     toPos: new THREE.Vector3(),
     fromTarget: new THREE.Vector3(),
     toTarget: new THREE.Vector3(),
+    fromFov: EXTERIOR_FOV,
+    toFov: EXTERIOR_FOV,
+    endPreset: '3d',
   };
 
   // Cached diurnal track & geometry memoization state (zero per-frame GC!)
@@ -291,6 +305,332 @@ export function createSkyDomeView({
     return pts;
   }
 
+  /**
+   * Sculpted Museum-Grade 3D Miniature: Child Peering Through a Refractor Telescope at (0, 0, 0).
+   * Built in local -Z forward space so `root.rotation.y = -azRad` tracks any Azimuth,
+   * while `tubePivot.rotation.x = clampedAltRad` aims the telescope & child's gaze at live Altitude!
+   */
+  function createObserverChildTelescopeModel() {
+    const root = new THREE.Group();
+
+    // Refined architectural planetarium material palette (matte wool/porcelain + pearl OTA + satin brass)
+    const coatMat = new THREE.MeshStandardMaterial({ color: 0x344761, roughness: 0.84, metalness: 0.04 });
+    const scarfMat = new THREE.MeshStandardMaterial({ color: 0xdccfc0, roughness: 0.80, metalness: 0.02 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xebd7c5, roughness: 0.64, metalness: 0.0 });
+    const beanieMat = new THREE.MeshStandardMaterial({ color: 0x8f4e3c, roughness: 0.86, metalness: 0.02 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x262024, roughness: 0.84, metalness: 0.0 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x202632, roughness: 0.88, metalness: 0.04 });
+    const bootMat = new THREE.MeshStandardMaterial({ color: 0x3b2d24, roughness: 0.72, metalness: 0.06 });
+    const tripodMat = new THREE.MeshStandardMaterial({ color: 0x616c7d, roughness: 0.34, metalness: 0.66 });
+    const mountDarkMat = new THREE.MeshStandardMaterial({ color: 0x20252e, roughness: 0.45, metalness: 0.55 });
+    const otaMat = new THREE.MeshStandardMaterial({ color: 0xf0f4fa, roughness: 0.24, metalness: 0.14 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xd9b87c, roughness: 0.28, metalness: 0.78 });
+    const lensMat = new THREE.MeshStandardMaterial({
+      color: 0x215796,
+      emissive: 0x102d54,
+      emissiveIntensity: 0.65,
+      roughness: 0.08,
+      metalness: 0.4,
+    });
+
+    // Helper: orient a slender cylinder cleanly between two 3D points
+    const addStrut = (parent, p0, p1, rTop, rBot, mat, segs = 12) => {
+      const dir = new THREE.Vector3().subVectors(p1, p0);
+      const len = dir.length();
+      if (len < 1e-4) return null;
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, len, segs), mat);
+      mesh.position.copy(p0).addScaledVector(dir, 0.5);
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      parent.add(mesh);
+      return mesh;
+    };
+
+    // =========================================================================
+    // A. PRECISION REFRACTOR TELESCOPE ON 3-LEGGED TRIPOD (centered on x=0, z=0)
+    // =========================================================================
+    const tripodTop = new THREE.Vector3(0, 0.84, 0);
+    const legAngles = [0, (2 * Math.PI) / 3, (4 * Math.PI) / 3]; // 1 leg forward (-Z), 2 splayed back-left/right
+    const trayY = 0.44;
+    const trayCenter = new THREE.Vector3(0, trayY, 0);
+
+    for (let i = 0; i < 3; i++) {
+      const a = legAngles[i];
+      const fx = Math.sin(a) * 0.43;
+      const fz = -Math.cos(a) * 0.43;
+      const topOff = new THREE.Vector3(Math.sin(a) * 0.055, 0.83, -Math.cos(a) * 0.055);
+      const footPos = new THREE.Vector3(fx, 0.025, fz);
+      addStrut(root, topOff, footPos, 0.021, 0.015, tripodMat, 10);
+
+      // Rubberized footpad
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.028, 12), mountDarkMat);
+      pad.position.set(fx, 0.014, fz);
+      root.add(pad);
+
+      // Spreader strut to central eyepiece tray
+      const midLeg = topOff.clone().lerp(footPos, 0.50);
+      addStrut(root, trayCenter, midLeg, 0.009, 0.009, tripodMat, 8);
+    }
+
+    // Central accessory tray + mount hub
+    const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.095, 0.018, 24), mountDarkMat);
+    tray.position.copy(trayCenter);
+    root.add(tray);
+
+    const mountHub = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.086, 0.08, 24), mountDarkMat);
+    mountHub.position.copy(tripodTop);
+    root.add(mountHub);
+
+    // Alt-Az U-Fork Yoke holding the optical tube at (0, 0.96, 0)
+    const yokeBase = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.03, 0.075), mountDarkMat);
+    yokeBase.position.set(0, 0.895, 0);
+    root.add(yokeBase);
+
+    for (const side of [-1, 1]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.12, 0.052), mountDarkMat);
+      arm.position.set(side * 0.088, 0.945, 0);
+      root.add(arm);
+      const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.022, 16), brassMat);
+      knob.rotation.z = Math.PI / 2;
+      knob.position.set(side * 0.106, 0.96, 0);
+      root.add(knob);
+    }
+
+    // Articulated Optical Tube Assembly (pivots around +X at (0, 0.96, 0))
+    const tubePivot = new THREE.Group();
+    tubePivot.position.set(0, 0.96, 0);
+    root.add(tubePivot);
+
+    // Main pearl-white refractor tube (aligned along Z: front = -Z, rear = +Z)
+    const mainOta = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.064, 0.86, 28), otaMat);
+    mainOta.rotation.x = Math.PI / 2;
+    mainOta.position.set(0, 0, -0.18);
+    tubePivot.add(mainOta);
+
+    // Satin brass decorative cradle rings
+    for (const rz of [-0.08, 0.08]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.011, 10, 28), brassMat);
+      ring.position.set(0, 0, rz);
+      tubePivot.add(ring);
+    }
+
+    // Flared dew shield + recessed sapphire-coated objective lens at front (-Z)
+    const dewShield = new THREE.Mesh(new THREE.CylinderGeometry(0.080, 0.074, 0.22, 28), otaMat);
+    dewShield.rotation.x = Math.PI / 2;
+    dewShield.position.set(0, 0, -0.68);
+    tubePivot.add(dewShield);
+
+    const frontTrim = new THREE.Mesh(new THREE.TorusGeometry(0.080, 0.008, 10, 28), brassMat);
+    frontTrim.position.set(0, 0, -0.785);
+    tubePivot.add(frontTrim);
+
+    const objectiveLens = new THREE.Mesh(new THREE.CircleGeometry(0.072, 24), lensMat);
+    objectiveLens.rotation.y = Math.PI; // Faces -Z (outward toward Moon)
+    objectiveLens.position.set(0, 0, -0.76);
+    tubePivot.add(objectiveLens);
+
+    // Miniature optical finder scope mounted parallel on top of the OTA
+    const finderTube = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.015, 0.30, 16), mountDarkMat);
+    finderTube.rotation.x = Math.PI / 2;
+    finderTube.position.set(0, 0.125, -0.05);
+    tubePivot.add(finderTube);
+    for (const fz of [-0.11, 0.03]) {
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.062, 8), brassMat);
+      stalk.position.set(0, 0.092, fz);
+      tubePivot.add(stalk);
+    }
+
+    // Focuser drawtube + dual brass focuser wheels at rear (+Z)
+    const focuser = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.056, 0.14, 20), mountDarkMat);
+    focuser.rotation.x = Math.PI / 2;
+    focuser.position.set(0, 0, 0.30);
+    tubePivot.add(focuser);
+
+    for (const side of [-1, 1]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.018, 16), brassMat);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(side * 0.064, -0.012, 0.31);
+      tubePivot.add(wheel);
+    }
+
+    // 90° Star Diagonal + Eyepiece Cup (angled gently upward for natural child viewing!)
+    const diagBody = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.058, 0.062), mountDarkMat);
+    diagBody.position.set(0, 0.008, 0.385);
+    tubePivot.add(diagBody);
+
+    const eyepieceCup = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.020, 0.082, 18), mountDarkMat);
+    eyepieceCup.position.set(0, 0.072, 0.395);
+    tubePivot.add(eyepieceCup);
+
+    const eyepieceBrass = new THREE.Mesh(new THREE.TorusGeometry(0.023, 0.005, 8, 20), brassMat);
+    eyepieceBrass.rotation.x = Math.PI / 2;
+    eyepieceBrass.position.set(0, 0.055, 0.395);
+    tubePivot.add(eyepieceBrass);
+
+    const eyepieceGlint = new THREE.Mesh(
+      new THREE.CircleGeometry(0.018, 16),
+      new THREE.MeshBasicMaterial({ color: 0xe6f2ff })
+    );
+    eyepieceGlint.rotation.x = -Math.PI / 2;
+    eyepieceGlint.position.set(0, 0.114, 0.395);
+    tubePivot.add(eyepieceGlint);
+
+    // =========================================================================
+    // B. SCULPTED MINIATURE CHILD STARGAZER (standing right behind at z = +0.58)
+    // =========================================================================
+    const childGroup = new THREE.Group();
+    childGroup.position.set(0, 0, 0.60);
+    root.add(childGroup);
+
+    // Boots & natural curious stance (left foot slightly forward toward tripod)
+    const addBoot = (x, z, yaw) => {
+      const bg = new THREE.Group();
+      bg.position.set(x, 0, z);
+      bg.rotation.y = yaw;
+      const sole = new THREE.Mesh(new THREE.CapsuleGeometry(0.044, 0.072, 8, 14), bootMat);
+      sole.rotation.x = Math.PI / 2;
+      sole.position.set(0, 0.042, -0.025);
+      bg.add(sole);
+      const ankle = new THREE.Mesh(new THREE.CylinderGeometry(0.039, 0.044, 0.07, 14), bootMat);
+      ankle.position.set(0, 0.075, 0.008);
+      bg.add(ankle);
+      childGroup.add(bg);
+    };
+    addBoot(-0.105, -0.05, 0.08);
+    addBoot(0.105, 0.05, -0.10);
+
+    // Legs (smooth tapered trousers from ankles to hips)
+    addStrut(childGroup, new THREE.Vector3(-0.105, 0.09, -0.04), new THREE.Vector3(-0.082, 0.48, 0.0), 0.056, 0.042, pantsMat, 14);
+    addStrut(childGroup, new THREE.Vector3(0.105, 0.09, 0.05), new THREE.Vector3(0.082, 0.48, 0.02), 0.056, 0.042, pantsMat, 14);
+
+    // Articulated Upper Body Pivot (leans gently forward toward the telescope eyepiece!)
+    const bodyPivot = new THREE.Group();
+    bodyPivot.position.set(0, 0.47, 0.01);
+    childGroup.add(bodyPivot);
+
+    // Sculpted flared winter stargazing coat using smooth LatheGeometry
+    const coatProfile = [
+      new THREE.Vector2(0.001, -0.08),
+      new THREE.Vector2(0.165, -0.08),
+      new THREE.Vector2(0.155, 0.04),
+      new THREE.Vector2(0.132, 0.19),
+      new THREE.Vector2(0.148, 0.34),
+      new THREE.Vector2(0.115, 0.40),
+      new THREE.Vector2(0.068, 0.42),
+      new THREE.Vector2(0.001, 0.42),
+    ];
+    const coatMesh = new THREE.Mesh(new THREE.LatheGeometry(coatProfile, 28), coatMat);
+    coatMesh.scale.set(1.06, 1.0, 0.86);
+    bodyPivot.add(coatMesh);
+
+    // Cozy knitted scarf around collar + draped tail over back-left shoulder
+    const scarfCollar = new THREE.Mesh(new THREE.TorusGeometry(0.088, 0.032, 12, 24), scarfMat);
+    scarfCollar.rotation.x = Math.PI / 2;
+    scarfCollar.position.set(0, 0.415, -0.008);
+    bodyPivot.add(scarfCollar);
+
+    const scarfTail = new THREE.Mesh(new THREE.CapsuleGeometry(0.025, 0.15, 6, 10), scarfMat);
+    scarfTail.position.set(-0.085, 0.31, 0.085);
+    scarfTail.rotation.set(0.32, 0.1, 0.24);
+    bodyPivot.add(scarfTail);
+
+    // Articulated Child Head + Cozy Knit Stargazer Beanie (tilts cleanly into eyepiece!)
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 0.44, -0.02);
+    bodyPivot.add(headPivot);
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.052, 0.075, 14), skinMat);
+    neck.position.set(0, 0.02, 0);
+    headPivot.add(neck);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 28, 22), skinMat);
+    head.position.set(0, 0.145, -0.01);
+    head.scale.set(0.96, 1.02, 1.0);
+    headPivot.add(head);
+
+    // Subtle nose profile facing -Z so child's gaze direction reads unmistakably
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), skinMat);
+    nose.position.set(0, 0.135, -0.148);
+    headPivot.add(nose);
+
+    // Soft hair nape under beanie
+    const hairBack = new THREE.Mesh(
+      new THREE.SphereGeometry(0.148, 22, 16, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      hairMat
+    );
+    hairBack.position.set(0, 0.148, 0.005);
+    hairBack.rotation.x = 0.55;
+    headPivot.add(hairBack);
+
+    // Iconic cozy knit stargazer beanie (dome + turned cuff + soft pom-pom)
+    const beanieCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.152, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      beanieMat
+    );
+    beanieCap.position.set(0, 0.162, 0.004);
+    beanieCap.rotation.x = 0.22;
+    headPivot.add(beanieCap);
+
+    const beanieCuff = new THREE.Mesh(new THREE.TorusGeometry(0.144, 0.024, 10, 28), beanieMat);
+    beanieCuff.rotation.x = Math.PI / 2 + 0.22;
+    beanieCuff.position.set(0, 0.168, 0.002);
+    headPivot.add(beanieCuff);
+
+    const pomPom = new THREE.Mesh(new THREE.SphereGeometry(0.042, 16, 12), scarfMat);
+    pomPom.position.set(0, 0.325, 0.048);
+    headPivot.add(pomPom);
+
+    // Articulated Arms & Hands (right hand gently tuning the brass focuser, left hand steadying tube)
+    const addArm = (shoulderPos, elbowPos, handPos) => {
+      addStrut(bodyPivot, shoulderPos, elbowPos, 0.042, 0.036, coatMat, 12);
+      addStrut(bodyPivot, elbowPos, handPos, 0.034, 0.028, coatMat, 12);
+      const cuff = new THREE.Mesh(new THREE.SphereGeometry(0.030, 12, 10), scarfMat);
+      cuff.position.copy(handPos).lerp(elbowPos, 0.12);
+      bodyPivot.add(cuff);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.030, 14, 12), skinMat);
+      hand.position.copy(handPos);
+      bodyPivot.add(hand);
+    };
+
+    // Right arm reaching up-forward to the right brass focuser wheel
+    addArm(
+      new THREE.Vector3(0.155, 0.34, -0.01),
+      new THREE.Vector3(0.21, 0.24, -0.16),
+      new THREE.Vector3(0.085, 0.36, -0.30)
+    );
+    // Left arm gently poised near the mount/tube
+    addArm(
+      new THREE.Vector3(-0.155, 0.34, -0.01),
+      new THREE.Vector3(-0.20, 0.22, -0.15),
+      new THREE.Vector3(-0.11, 0.33, -0.28)
+    );
+
+    // Dedicated soft localized monument key light (distance=6.2 -> zero effect on Moon at r=10!)
+    const figureKeyLight = new THREE.PointLight(0xfff2e0, 2.2, 6.2, 1.8);
+    figureKeyLight.position.set(1.2, 2.1, 1.4);
+    root.add(figureKeyLight);
+
+    const figureRimLight = new THREE.PointLight(0xaecbff, 1.1, 5.5, 1.8);
+    figureRimLight.position.set(-1.3, 1.6, -1.2);
+    root.add(figureRimLight);
+
+    function updatePose(azDeg, altDeg) {
+      const azRad = azDeg * DEG2RAD;
+      root.rotation.y = -azRad;
+
+      // Clamp telescope tube pitch realistically (-6° horizon search up to +76° near-zenith)
+      const clampedAltDeg = THREE.MathUtils.clamp(altDeg, -6, 76);
+      const clampedAltRad = clampedAltDeg * DEG2RAD;
+      tubePivot.rotation.x = clampedAltRad;
+
+      // Natural child body lean & head tilt following the eyepiece smoothly!
+      const altNorm = THREE.MathUtils.clamp(clampedAltDeg / 76, 0, 1);
+      bodyPivot.rotation.x = -(0.11 + altNorm * 0.15);
+      headPivot.rotation.x = -0.10 + altNorm * 0.28;
+    }
+
+    return { root, updatePose };
+  }
+
   function init3DScene() {
     if (initialized || !canvasEl || !canvasWrapEl) return;
     initialized = true;
@@ -320,17 +660,60 @@ export function createSkyDomeView({
     domeControls.enableDamping = true;
     domeControls.dampingFactor = 0.075;
     domeControls.enablePan = false;
-    domeControls.minDistance = 12.5;
+    domeControls.minDistance = 4.2;
     domeControls.maxDistance = 34.0;
     domeControls.minPolarAngle = 0.04;
     domeControls.maxPolarAngle = Math.PI * 0.64; // Allow peeking cleanly beneath the horizon plane!
     domeControls.addEventListener('start', () => {
-      _camAnim.active = false;
+      if (_camAnim.active) {
+        _camAnim.active = false;
+        applyControlsForPreset(activePreset);
+      }
     });
 
     canvasEl.addEventListener('dblclick', () => {
-      flyToPreset('3d');
+      flyToPreset(activePreset === 'center' ? 'center' : '3d');
     });
+
+    // Smooth optical FOV zoom (28°..84°) when standing inside Center View ("Merkezden Bak")
+    canvasEl.addEventListener(
+      'wheel',
+      (e) => {
+        if (activePreset !== 'center') return;
+        e.preventDefault();
+        const delta = Math.sign(e.deltaY) * Math.min(8, Math.abs(e.deltaY) * 0.045);
+        targetCenterFov = THREE.MathUtils.clamp(targetCenterFov + delta, 28, 84);
+      },
+      { passive: false }
+    );
+
+    canvasEl.addEventListener(
+      'touchstart',
+      (e) => {
+        if (activePreset === 'center' && e.touches.length === 2) {
+          pinchStartDist = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY
+          );
+          pinchStartFov = targetCenterFov;
+        }
+      },
+      { passive: true }
+    );
+
+    canvasEl.addEventListener(
+      'touchmove',
+      (e) => {
+        if (activePreset === 'center' && e.touches.length === 2 && pinchStartDist > 10) {
+          const d = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY
+          );
+          targetCenterFov = THREE.MathUtils.clamp(pinchStartFov * (pinchStartDist / Math.max(10, d)), 28, 84);
+        }
+      },
+      { passive: true }
+    );
 
     // 1. Subtle deep-space ambient starfield surrounding the observatory dome
     const starCount = 480;
@@ -519,47 +902,52 @@ export function createSkyDomeView({
     subHorizonGroup.visible = false;
     domeScene.add(subHorizonGroup);
 
-    // 6. Observer Center Monument ("BİZ / OBSERVER") at (0, 0, 0)
-    const obsGroup = new THREE.Group();
+    // 6. Observer Center Monument ("BİZ / OBSERVER") — Sculpted Child with Refractor Telescope at (0, 0, 0)
+    obsCenterGroup = new THREE.Group();
     const obsBaseRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.18, 0.34, 48),
-      new THREE.MeshBasicMaterial({ color: 0xe6e8ec, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+      new THREE.RingGeometry(0.68, 0.78, 64),
+      new THREE.MeshBasicMaterial({ color: 0xc5bfb4, transparent: true, opacity: 0.42, side: THREE.DoubleSide })
     );
     obsBaseRing.rotation.x = -Math.PI / 2;
-    obsBaseRing.position.y = 0.03;
-    obsGroup.add(obsBaseRing);
+    obsBaseRing.position.y = 0.022;
+    obsCenterGroup.add(obsBaseRing);
 
-    const obsDot = new THREE.Mesh(
-      new THREE.SphereGeometry(0.12, 20, 16),
-      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    const obsInnerDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.68, 64),
+      new THREE.MeshBasicMaterial({ color: 0x0b0f17, transparent: true, opacity: 0.65, side: THREE.DoubleSide })
     );
-    obsDot.position.y = 0.12;
-    obsGroup.add(obsDot);
+    obsInnerDisc.rotation.x = -Math.PI / 2;
+    obsInnerDisc.position.y = 0.018;
+    obsCenterGroup.add(obsInnerDisc);
 
-    // Precision subtle vertical observatory pin + faint Zenith axis ray
+    // Sculpted 3D Child + Refractor Telescope on Tripod tracking the Moon in real time!
+    childTelescopeRig = createObserverChildTelescopeModel();
+    obsCenterGroup.add(childTelescopeRig.root);
+
+    // Faint vertical Zenith axis ray rising from above the telescope mount to Zenith crown
     const zenithAxis = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.12, 0), new THREE.Vector3(0, DOME_RADIUS, 0)]),
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 1.35, 0), new THREE.Vector3(0, DOME_RADIUS, 0)]),
       new THREE.LineDashedMaterial({
         color: 0x9cb0cc,
         dashSize: 0.25,
         gapSize: 0.35,
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.18,
         depthWrite: false,
       })
     );
     zenithAxis.computeLineDistances();
-    obsGroup.add(zenithAxis);
+    obsCenterGroup.add(zenithAxis);
 
     // Animated subtle pulsing ground radar wave around Observer
     pulseRingMesh = new THREE.Mesh(
       new THREE.RingGeometry(0.92, 1.0, 64),
-      new THREE.MeshBasicMaterial({ color: 0xc5bfb4, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false })
+      new THREE.MeshBasicMaterial({ color: 0xc5bfb4, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false })
     );
     pulseRingMesh.rotation.x = -Math.PI / 2;
     pulseRingMesh.position.y = 0.025;
-    obsGroup.add(pulseRingMesh);
-    domeScene.add(obsGroup);
+    obsCenterGroup.add(pulseRingMesh);
+    domeScene.add(obsCenterGroup);
 
     // 7. Real 3D Phase-Lit Moon Positioned on the Inclined Hemisphere Surface!
     targetGroup = new THREE.Group();
@@ -768,8 +1156,48 @@ export function createSkyDomeView({
     azAltToDomeVec(0, 30, DOME_RADIUS + 0.28, labels.alt30.worldPos);
     azAltToDomeVec(0, 60, DOME_RADIUS + 0.28, labels.alt60.worldPos);
     labels.observer.worldPos.set(0, -0.52, 0);
+    labels.observer.el.title = 'Merkezden Bak';
+    labels.observer.el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      flyToPreset('center');
+    });
 
     refreshLabelTexts();
+  }
+
+  function applyControlsForPreset(presetName) {
+    if (!domeControls) return;
+    if (presetName === 'center') {
+      domeControls.minDistance = 0.04;
+      domeControls.maxDistance = 0.04;
+      domeControls.minPolarAngle = Math.PI * 0.24;
+      domeControls.maxPolarAngle = Math.PI * 0.985;
+      domeControls.enableZoom = false;
+      domeControls.rotateSpeed = -0.55;
+    } else {
+      domeControls.minDistance = 4.2;
+      domeControls.maxDistance = 34.0;
+      domeControls.minPolarAngle = 0.04;
+      domeControls.maxPolarAngle = Math.PI * 0.64;
+      domeControls.enableZoom = true;
+      domeControls.rotateSpeed = 0.92;
+    }
+  }
+
+  function refreshHintRail() {
+    if (!hintRailEl) return;
+    const lang = getLang();
+    if (activePreset === 'center') {
+      hintRailEl.textContent =
+        lang === 'tr'
+          ? 'Sürükle: 360° Etrafa Bak · Tekerlek: Görüş Açısı · Çift Tık: Hedefe Odaklan · ESC: Okülere Dön'
+          : 'Drag: Look 360° Around · Wheel: Zoom FOV · Double-Click: Face Target · ESC: Return to Eyepiece';
+    } else {
+      hintRailEl.textContent =
+        lang === 'tr'
+          ? 'Sürükle: Kubbeyi Döndür · Tekerlek: Yakınlaş · Çift Tık: Açıyı Sıfırla · ESC: Okülere Dön'
+          : 'Drag: Orbit Dome · Wheel: Zoom · Double-Click: Reset Angle · ESC: Return to Eyepiece';
+    }
   }
 
   function refreshLabelTexts() {
@@ -783,8 +1211,12 @@ export function createSkyDomeView({
     if (labels.se) labels.se.el.textContent = lang === 'tr' ? 'GD' : 'SE';
     if (labels.sw) labels.sw.el.textContent = lang === 'tr' ? 'GB' : 'SW';
     if (labels.nw) labels.nw.el.textContent = lang === 'tr' ? 'KB' : 'NW';
-    if (labels.observer) labels.observer.el.textContent = lang === 'tr' ? 'BİZ · GÖZLEMCİ' : 'YOU · OBSERVER';
+    if (labels.observer) {
+      labels.observer.el.textContent = lang === 'tr' ? 'BİZ · MERKEZDEN BAK' : 'YOU · CENTER VIEW';
+      labels.observer.el.title = lang === 'tr' ? 'Merkezden Bak' : 'Look from Center';
+    }
     if (labels.sun) labels.sun.el.textContent = lang === 'tr' ? 'Güneş' : 'Sun';
+    refreshHintRail();
   }
 
   function rebuildAzimuthGeometry(azDeg) {
@@ -979,6 +1411,7 @@ export function createSkyDomeView({
     if (!initialized || !domeCamera || !domeControls) return;
     activePreset = presetName;
     presetBtns.forEach((b) => b.classList.toggle('active', b.dataset.preset === presetName));
+    refreshHintRail();
 
     // Orient camera gracefully relative to the current Moon/Target azimuth so it is ALWAYS hero-framed!
     const azDeg = lastFrameState?.telemetry ? lastFrameState.telemetry.azimuthDeg : 150;
@@ -986,8 +1419,17 @@ export function createSkyDomeView({
 
     const toPos = new THREE.Vector3();
     const toTarget = new THREE.Vector3(0, 2.2, 0);
+    let toFov = EXTERIOR_FOV;
 
-    if (presetName === 'top') {
+    if (presetName === 'center') {
+      // First-Person Observer View from the exact center (0, 0.96, 0) looking straight toward the Moon/Target!
+      const lookAlt = THREE.MathUtils.clamp(altDeg, -36, 84);
+      azAltToDomeVec(azDeg, lookAlt, 1.0, _tmpLook);
+      toTarget.copy(CENTER_EYE);
+      toPos.copy(CENTER_EYE).addScaledVector(_tmpLook, -0.04);
+      targetCenterFov = CENTER_DEFAULT_FOV;
+      toFov = CENTER_DEFAULT_FOV;
+    } else if (presetName === 'top') {
       // Top-down Zenith star-chart perspective (North at top!)
       toPos.set(0, 24.5, 0.8);
       toTarget.set(0, 0, 0);
@@ -1008,19 +1450,31 @@ export function createSkyDomeView({
 
     if (instant) {
       _camAnim.active = false;
+      applyControlsForPreset(presetName);
       domeCamera.position.copy(toPos);
       domeControls.target.copy(toTarget);
+      domeCamera.fov = toFov;
+      domeCamera.updateProjectionMatrix();
       domeControls.update();
       return;
     }
 
+    // Temporarily unlock OrbitControls distance & polar bounds during smooth fly-in/out!
+    domeControls.minDistance = 0.02;
+    domeControls.maxDistance = 42.0;
+    domeControls.minPolarAngle = 0.02;
+    domeControls.maxPolarAngle = Math.PI * 0.99;
+
     _camAnim.active = true;
     _camAnim.startMs = performance.now();
-    _camAnim.durMs = 620;
+    _camAnim.durMs = presetName === 'center' ? 760 : 640;
     _camAnim.fromPos.copy(domeCamera.position);
     _camAnim.toPos.copy(toPos);
     _camAnim.fromTarget.copy(domeControls.target);
     _camAnim.toTarget.copy(toTarget);
+    _camAnim.fromFov = domeCamera.fov;
+    _camAnim.toFov = toFov;
+    _camAnim.endPreset = presetName;
   }
 
   function projectLabels(w, h) {
@@ -1197,9 +1651,13 @@ export function createSkyDomeView({
     subHorizonGroup.visible = isBelow;
     horizonMat.uniforms.uSubHorizonActive.value = isBelow ? 1.0 : 0.0;
 
-    // 3. Update 3D Sightline, Ground Projection, Plumb Line, Azimuth Sector & Altitude Wedge
+    // 3. Update Child + Telescope live tracking pose, Sightline, Ground Projection & Angle Wedges
+    if (childTelescopeRig) {
+      childTelescopeRig.updatePose(topo.azimuthDeg, topo.altitudeDeg);
+    }
+
     const sightArr = sightlineGeom.attributes.position.array;
-    sightArr[0] = 0; sightArr[1] = 0.12; sightArr[2] = 0;
+    sightArr[0] = 0; sightArr[1] = 0.96; sightArr[2] = 0;
     sightArr[3] = _tmpPos.x; sightArr[4] = _tmpPos.y; sightArr[5] = _tmpPos.z;
     sightlineGeom.attributes.position.needsUpdate = true;
 
@@ -1253,13 +1711,43 @@ export function createSkyDomeView({
       pulseRingMesh.material.opacity = (1 - p) * (1 - p) * 0.32;
     }
 
-    // 6. Smooth preset camera transition
+    // 6. Smooth preset camera transition + Center-View FOV & figure visibility management
     if (_camAnim.active) {
       const rawT = THREE.MathUtils.clamp((nowMs - _camAnim.startMs) / _camAnim.durMs, 0, 1);
       const ease = 1 - Math.pow(1 - rawT, 3);
       domeCamera.position.lerpVectors(_camAnim.fromPos, _camAnim.toPos, ease);
       domeControls.target.lerpVectors(_camAnim.fromTarget, _camAnim.toTarget, ease);
-      if (rawT >= 1) _camAnim.active = false;
+      const nextFov = THREE.MathUtils.lerp(_camAnim.fromFov, _camAnim.toFov, ease);
+      if (Math.abs(domeCamera.fov - nextFov) > 0.01) {
+        domeCamera.fov = nextFov;
+        domeCamera.updateProjectionMatrix();
+      }
+      if (rawT >= 1) {
+        _camAnim.active = false;
+        applyControlsForPreset(_camAnim.endPreset);
+      }
+    } else if (activePreset === 'center' && Math.abs(domeCamera.fov - targetCenterFov) > 0.02) {
+      domeCamera.fov += (targetCenterFov - domeCamera.fov) * 0.18;
+      domeCamera.updateProjectionMatrix();
+    }
+
+    // Hide center child/telescope monument & soften center sightline when camera is inside the dome!
+    const distFromCenter = domeCamera.position.distanceTo(CENTER_EYE);
+    const isInsideCenter = distFromCenter < 3.4;
+    if (obsCenterGroup) {
+      obsCenterGroup.visible = !isInsideCenter;
+    }
+    if (labels.observer) {
+      labels.observer.visible = !isInsideCenter;
+    }
+    if (sightlineMat) {
+      sightlineMat.opacity = isInsideCenter ? 0.28 : 0.88;
+    }
+    if (azSectorMesh && azSectorMesh.material) {
+      azSectorMesh.material.opacity = isInsideCenter ? 0.08 : 0.14;
+    }
+    if (altWedgeMat) {
+      altWedgeMat.opacity = isInsideCenter ? 0.08 : (isBelow ? 0.16 : 0.15);
     }
 
     domeControls.update();

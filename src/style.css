@@ -4029,6 +4029,14 @@ body.telescope-mode-active .time-console {
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 3px;
   padding: 2px 6px;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: opacity 0.14s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.dome-lbl-observer:hover {
+  border-color: var(--titanium);
+  background: rgba(18, 22, 30, 0.9);
 }
 
 .dome-lbl-target {
