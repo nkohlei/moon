@@ -242,10 +242,10 @@ void main() {
   float hz = dot(texture2D(uGrassMap, (p + vec2(0.0, 0.05)) * 0.26).rgb, vec3(0.2, 0.7, 0.1));
   vec3 N = normalize(vNormalW + vec3((h0 - hx) * 1.25, 0.0, (h0 - hz) * 1.25));
 
-  // Real-time Day / Golden-Hour / Twilight / Moonlit-Night brightness calibration:
-  //   - Night: rich, clearly visible cool moonlit forest-emerald green (never dark mud or brown!)
-  //   - Twilight / Golden Hour: soft luminous transition
-  //   - Day: bright, fresh sunlit vibrant meadow green!
+  // Calibrated in linear space for ACESFilmicToneMapping + sRGB output:
+  //   - Night: rich, clearly readable moonlit emerald-meadow green (~rgb(44, 108, 44))
+  //   - Twilight / Golden Hour: warm sunlit grazing transition
+  //   - Day: bright, fresh sunlit vibrant hilltop meadow green (~rgb(78, 168, 66))
   float dayFactor = smoothstep(-3.0, 14.0, uSunAltDeg);
   float golden = smoothstep(-6.0, 3.0, uSunAltDeg) * (1.0 - smoothstep(3.0, 16.0, uSunAltDeg));
   float twilight = smoothstep(-16.0, -2.0, uSunAltDeg) * (1.0 - smoothstep(-2.0, 8.0, uSunAltDeg));
@@ -253,32 +253,33 @@ void main() {
   float ndlSun = max(dot(N, normalize(uSunDir)), 0.0);
   float ndlMoon = max(dot(N, normalize(uMoonDir)), 0.0) * smoothstep(-4.0, 6.0, uMoonDir.y * 90.0);
 
-  vec3 nightAmbient = vec3(0.32, 0.50, 0.40);
-  vec3 dayAmbient = vec3(0.68, 0.90, 0.68);
+  vec3 nightAmbient = vec3(0.32, 0.44, 0.36);
+  vec3 dayAmbient = vec3(0.76, 0.94, 0.74);
   vec3 ambient = mix(nightAmbient, dayAmbient, dayFactor);
 
-  vec3 sunKey = vec3(1.12, 1.22, 0.94) * ndlSun * dayFactor * 1.35;
-  vec3 goldenKey = vec3(1.05, 0.92, 0.56) * (0.28 + 0.72 * ndlSun) * golden * 0.62;
-  vec3 twiFill = vec3(0.36, 0.50, 0.56) * twilight * 0.42;
-  vec3 moonKey = vec3(0.54, 0.80, 0.74) * ndlMoon * (0.40 + 0.55 * uMoonIllum) * (1.0 - dayFactor * 0.72);
+  vec3 sunKey = vec3(1.38, 1.46, 1.12) * ndlSun * dayFactor;
+  vec3 goldenKey = vec3(1.15, 0.98, 0.58) * (0.30 + 0.70 * ndlSun) * golden * 0.70;
+  vec3 twiFill = vec3(0.42, 0.56, 0.54) * twilight * 0.48;
+  vec3 moonKey = vec3(0.38, 0.56, 0.48) * ndlMoon * (0.45 + 0.55 * uMoonIllum) * (1.0 - dayFactor * 0.75);
 
-  // Clean subtle cool-green focal glow near child & telescope (zero brownish tint!)
   float distObs = length(p - uObserverXZ);
-  float obsGlow = exp(-distObs * distObs * 1.10) * 0.24 * (1.0 - dayFactor * 0.75);
-  vec3 focusLight = vec3(0.72, 0.95, 0.80) * obsGlow;
+  float obsGlow = exp(-distObs * distObs * 1.10) * 0.26 * (1.0 - dayFactor * 0.75);
+  vec3 focusLight = vec3(0.68, 0.94, 0.72) * obsGlow;
 
   vec3 lit = albedo * (ambient + sunKey + goldenKey + twiFill + moonKey + focusLight);
 
   // Very subtle cardinal surveyor lines
   float axX = smoothstep(0.020, 0.004, abs(p.x)) * smoothstep(0.08, 0.14, r);
   float axZ = smoothstep(0.020, 0.004, abs(p.z)) * smoothstep(0.08, 0.14, r);
-  lit += vec3(0.78, 0.92, 0.84) * max(axX, axZ) * 0.04;
+  lit += vec3(0.18, 0.26, 0.20) * max(axX, axZ) * 0.25;
 
   // Soft rim shading meeting the compass bezel
-  lit *= mix(1.0, 0.82, smoothstep(0.91, 1.0, r));
+  lit *= mix(1.0, 0.80, smoothstep(0.91, 1.0, r));
 
-  float alpha = mix(1.0, 0.68, uSubHorizonActive);
+  float alpha = mix(1.0, 0.72, uSubHorizonActive);
   gl_FragColor = vec4(lit, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -366,6 +367,8 @@ void main() {
   float alpha = clamp(baseAlpha + fresnel * mix(0.24, 0.18, dayW) + horizonGlow * 0.12, 0.10, 0.72);
 
   gl_FragColor = vec4(finalCol, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -637,6 +640,7 @@ export function createSkyDomeView({
       },
       transparent: true,
       side: THREE.DoubleSide,
+      toneMapped: true,
     });
 
     const terrainMesh = new THREE.Mesh(geom, terrainMat);
@@ -1235,6 +1239,7 @@ export function createSkyDomeView({
       transparent: true,
       side: THREE.DoubleSide,
       depthWrite: false,
+      toneMapped: true,
     });
     const domeShell = new THREE.Mesh(domeGeom, domeShellMat);
     domeShell.renderOrder = 2;
