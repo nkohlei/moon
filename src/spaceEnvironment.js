@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import {
   createRealStarfieldPoints,
   createRealPlanetsSkyPoints,
-  computeRealPlanetsState,
+  computeCoarsePlanetsEqj,
+  computeSinglePlanetTopocentricEqj,
+  computeSinglePlanetSelenocentricEqj,
   computePlanet3DDetailsEqj,
 } from './starCatalog.js';
 import { createSolarSystemPlanetRigs } from './planetMeshes.js';
@@ -79,17 +81,20 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   let lastIsPhotoMode = false;
   let starsEnabled = true;
 
-  let lastPlanetsKey = '';
+  let lastCoarseSimMs = NaN;
+  let lastMagCacheSimMs = NaN;
+  let magCache = null;
   let lastPlanetsState = [];
   let lastSimDate = initialEphemeris?.date || new Date();
+  let lastPlanetViewOpts = { mode: 'selenocentric', latDeg: 0, lonDeg: 0, elevM: 0 };
+  let lastExcludedMask = -1;
   const _camForwardWorld = new THREE.Vector3();
   const _camForwardEqj = new THREE.Vector3();
   const _invSkyQuat = new THREE.Quaternion();
+  const _pDirEqj = new THREE.Vector3();
   const _pPosEqj = new THREE.Vector3();
   const _pSunWorld = new THREE.Vector3();
   const _resolved3DIds = new Set();
-  const _cachedPlanetDetails = {};
-  let _cachedDetailsBucket = -1;
 
   function applySkyMaterials(effEV) {
     if (!starsEnabled) {
@@ -173,50 +178,72 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     _invSkyQuat.copy(celestialSkyGroup.quaternion).invert();
     _camForwardEqj.copy(_camForwardWorld).applyQuaternion(_invSkyQuat).normalize();
 
-    const detailsBucket = Math.floor(lastSimDate.getTime() / 1000);
-    if (detailsBucket !== _cachedDetailsBucket) {
-      _cachedDetailsBucket = detailsBucket;
-      for (const k in _cachedPlanetDetails) delete _cachedPlanetDetails[k];
-    }
-
+    const promoteMarginRad = fovMarginRad + THREE.MathUtils.degToRad(2.5);
     _resolved3DIds.clear();
+    let excludedMask = 0;
+
     for (let i = 0; i < lastPlanetsState.length; i++) {
       const p = lastPlanetsState[i];
-      const pxSpan = ((p.angularDiameterDeg * (p.spanMult || 1.0)) / Math.max(0.002, effFovDeg)) * viewportH;
-      const sepRad = Math.acos(THREE.MathUtils.clamp(p.dirEqj.dot(_camForwardEqj), -1, 1));
+      const coarseSpan = ((p.angularDiameterDeg * (p.spanMult || 1.0)) / Math.max(0.002, effFovDeg)) * viewportH;
+      const coarseSep = Math.acos(THREE.MathUtils.clamp(p.dirEqj.dot(_camForwardEqj), -1, 1));
 
-      if (pxSpan >= 1.4 && sepRad <= fovMarginRad) {
-        const dSky = 22000 + THREE.MathUtils.clamp(Math.log10(Math.max(0.2, p.distAU) / 0.2) * 1200, 0, 2600);
-        const rSky = dSky * Math.tan(THREE.MathUtils.degToRad(Math.max(0.00005, p.angularDiameterDeg * 0.5)));
-        _pPosEqj.copy(p.dirEqj).multiplyScalar(dSky);
+      if (coarseSpan >= 1.2 && coarseSep <= promoteMarginRad) {
+        // Exact per-frame planet position & 3D orientation (zero 1-second snapping during live OR time-warp!)
+        const exact =
+          lastPlanetViewOpts.mode === 'topocentric'
+            ? computeSinglePlanetTopocentricEqj(
+                p.id,
+                lastSimDate,
+                lastPlanetViewOpts.latDeg,
+                lastPlanetViewOpts.lonDeg,
+                lastPlanetViewOpts.elevM,
+                _pDirEqj
+              )
+            : computeSinglePlanetSelenocentricEqj(p.id, lastSimDate, _pDirEqj);
 
-        let details = _cachedPlanetDetails[p.id];
-        if (!details) {
-          details = computePlanet3DDetailsEqj(p.id, lastSimDate);
-          _cachedPlanetDetails[p.id] = details;
-        }
-        if (details) {
-          _pSunWorld.copy(details.sunDirEqj).applyQuaternion(celestialSkyGroup.quaternion).normalize();
-          const minMoonR = dSky * Math.tan(THREE.MathUtils.degToRad(0.42 / 3600));
-          planetRigs3D.updatePlanet(p.id, {
-            visible: true,
-            position: _pPosEqj,
-            radius: rSky,
-            sunDir: details.sunDirEqj,
-            worldSunDir: _pSunWorld,
-            poleDir: details.poleDirEqj,
-            spinAngleRad: details.spinAngleRad,
-            jupiterMoons: details.jupiterMoonsEqj,
-            minMoonRadius: minMoonR,
-          });
-          if (pxSpan >= 2.2) _resolved3DIds.add(p.id);
+        const dir = exact ? _pDirEqj : p.dirEqj;
+        const distAU = exact ? exact.distAU : p.distAU;
+        const angDiamDeg = exact ? exact.angularDiameterDeg : p.angularDiameterDeg;
+        const pxSpan = ((angDiamDeg * (p.spanMult || 1.0)) / Math.max(0.002, effFovDeg)) * viewportH;
+        const sepRad = Math.acos(THREE.MathUtils.clamp(dir.dot(_camForwardEqj), -1, 1));
+
+        if (pxSpan >= 1.4 && sepRad <= fovMarginRad) {
+          const dSky = 22000 + THREE.MathUtils.clamp(Math.log10(Math.max(0.2, distAU) / 0.2) * 1200, 0, 2600);
+          const rSky = dSky * Math.tan(THREE.MathUtils.degToRad(Math.max(0.00005, angDiamDeg * 0.5)));
+          _pPosEqj.copy(dir).multiplyScalar(dSky);
+
+          const details = computePlanet3DDetailsEqj(p.id, lastSimDate);
+          if (details) {
+            _pSunWorld.copy(details.sunDirEqj).applyQuaternion(celestialSkyGroup.quaternion).normalize();
+            const minMoonR = dSky * Math.tan(THREE.MathUtils.degToRad(0.42 / 3600));
+            planetRigs3D.updatePlanet(p.id, {
+              visible: true,
+              position: _pPosEqj,
+              radius: rSky,
+              sunDir: details.sunDirEqj,
+              worldSunDir: _pSunWorld,
+              poleDir: details.poleDirEqj,
+              spinAngleRad: details.spinAngleRad,
+              jupiterMoons: details.jupiterMoonsEqj,
+              minMoonRadius: minMoonR,
+            });
+            if (pxSpan >= 2.2) {
+              _resolved3DIds.add(p.id);
+              excludedMask |= 1 << i;
+            }
+          }
+        } else {
+          planetRigs3D.updatePlanet(p.id, null);
         }
       } else {
         planetRigs3D.updatePlanet(p.id, null);
       }
     }
 
-    realPlanets.setExcludedIds(_resolved3DIds);
+    if (excludedMask !== lastExcludedMask) {
+      realPlanets.setExcludedIds(_resolved3DIds);
+      lastExcludedMask = excludedMask;
+    }
   }
 
   // True 8K (8192x4096) Atmospheric Distant Earth (kept at EARTH_FAR_DISTANCE = 12,200 -> ZERO parallax!)
@@ -358,22 +385,34 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       celestialSkyGroup.quaternion.copy(ephemeris.eqjToSceneQuaternion);
     }
 
-    // Update exact real-time positions & magnitudes of Mercury..Neptune (cached cleanly per 1s sim bucket)
+    // Coarse 7-planet EQJ update (only every 15s simulated time -> 0ms/frame overhead;
+    // in-FOV 3D planets update exact continuous per-frame positions in syncCameraPosition!)
     const simDate = ephemeris.date || new Date();
+    const simMs = simDate.getTime();
     lastSimDate = simDate;
-    const mode = planetOptions?.mode === 'topocentric' ? 'topocentric' : 'selenocentric';
-    const timeBucket = Math.floor(simDate.getTime() / 1000);
-    const pKey =
-      mode === 'topocentric'
-        ? `topo|${timeBucket}|${(planetOptions.latDeg || 0).toFixed(2)}|${(planetOptions.lonDeg || 0).toFixed(2)}`
-        : `sel|${timeBucket}`;
+    lastPlanetViewOpts =
+      planetOptions?.mode === 'topocentric'
+        ? {
+            mode: 'topocentric',
+            latDeg: planetOptions.latDeg || 0,
+            lonDeg: planetOptions.lonDeg || 0,
+            elevM: planetOptions.elevM || 0,
+          }
+        : { mode: 'selenocentric', latDeg: 0, lonDeg: 0, elevM: 0 };
 
-    if (pKey !== lastPlanetsKey) {
-      lastPlanetsKey = pKey;
-      lastPlanetsState = computeRealPlanetsState(
-        simDate,
-        mode === 'topocentric' ? planetOptions : { mode: 'selenocentric' }
-      );
+    if (!Number.isFinite(lastMagCacheSimMs) || Math.abs(simMs - lastMagCacheSimMs) > 6 * 3600 * 1000) {
+      lastMagCacheSimMs = simMs;
+      magCache = null;
+    }
+    if (!Number.isFinite(lastCoarseSimMs) || Math.abs(simMs - lastCoarseSimMs) > 15000) {
+      lastCoarseSimMs = simMs;
+      lastPlanetsState = computeCoarsePlanetsEqj(simDate, magCache);
+      if (!magCache) {
+        magCache = {};
+        for (let i = 0; i < lastPlanetsState.length; i++) {
+          magCache[lastPlanetsState[i].id] = lastPlanetsState[i].mag;
+        }
+      }
       realPlanets.updatePlanets(lastPlanetsState, _resolved3DIds);
     }
   }

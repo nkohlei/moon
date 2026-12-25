@@ -1050,6 +1050,7 @@ export function createTelescopeController({
     toggle,
     isEngaged,
     isFullyActive,
+    getTargetId: () => targetId,
     setPlatformMode,
     selectTarget,
     setMagnification,

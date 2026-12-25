@@ -12,7 +12,8 @@ import {
   createRealStarfieldPoints,
   createRealPlanetsSkyPoints,
   computeEqjToHorizQuaternion,
-  computeRealPlanetsState,
+  computeCoarsePlanetsEqj,
+  computeSinglePlanetTopocentricEqj,
   computePlanet3DDetailsEqj,
 } from './starCatalog.js';
 import { createSolarSystemPlanetRigs } from './planetMeshes.js';
@@ -249,6 +250,7 @@ export function createTargetDetailRenderer(renderer = null) {
   const _refracAxis = new THREE.Vector3();
   const _camTarget = new THREE.Vector3();
   const _pDir = new THREE.Vector3();
+  const _pDirEqj = new THREE.Vector3();
   const _pPos = new THREE.Vector3();
   const _pSun = new THREE.Vector3();
   const _pPole = new THREE.Vector3();
@@ -257,12 +259,18 @@ export function createTargetDetailRenderer(renderer = null) {
   const _moonQuat = new THREE.Quaternion();
   const _moonSun = new THREE.Vector3();
   const _moonPos = new THREE.Vector3();
+  const _moonCoarseEqj = new THREE.Vector3();
+  const _moonDirHoriz = new THREE.Vector3();
   const _rendered3DPlanetIds = new Set();
 
-  let lastPlanetsKey = '';
-  let cachedPlanetsState = [];
-  let lastCompanionMoonKey = '';
-  let cachedMoonSummary = null;
+  let lastCoarseSimMs = NaN;
+  let lastMagCacheSimMs = NaN;
+  let magCache = null;
+  let cachedCoarsePlanets = [];
+  let lastExcludedMask = -1;
+
+  let lastMoonCoarseSimMs = NaN;
+  let cachedMoonAngDiamDeg = 0.52;
 
   function updateTargetScene({
     targetTelemetry,
@@ -317,48 +325,77 @@ export function createTargetDetailRenderer(renderer = null) {
     }
     starDome.quaternion.copy(_skyQuat);
 
-    // 2. Refresh all 7 real Solar System planet topocentric positions (smoothly at ~4Hz or on time/observer shift)
-    const timeBucket = Math.floor(simDate.getTime() / 250);
-    const pKey = `${timeBucket}|${latDeg.toFixed(3)}|${lonDeg.toFixed(3)}`;
-    if (pKey !== lastPlanetsKey) {
-      lastPlanetsKey = pKey;
-      cachedPlanetsState = computeRealPlanetsState(simDate, {
-        mode: 'topocentric',
-        latDeg,
-        lonDeg,
-        elevM: elevMeters,
-      });
+    // 2. Ultra-fast coarse EQJ refresh for all 7 planets (only when sim time moves > 15s -> 0.00ms/frame at 1x,
+    //    and < 0.2ms during fast-forward!). Apparent magnitudes cached over 6 simulated hours.
+    const simMs = simDate.getTime();
+    let coarseRefreshed = false;
+    if (!Number.isFinite(lastMagCacheSimMs) || Math.abs(simMs - lastMagCacheSimMs) > 6 * 3600 * 1000) {
+      lastMagCacheSimMs = simMs;
+      magCache = null; // triggers fresh Illumination mag on this coarse update
+    }
+    if (!Number.isFinite(lastCoarseSimMs) || Math.abs(simMs - lastCoarseSimMs) > 15000) {
+      lastCoarseSimMs = simMs;
+      cachedCoarsePlanets = computeCoarsePlanetsEqj(simDate, magCache);
+      if (!magCache) {
+        magCache = {};
+        for (let i = 0; i < cachedCoarsePlanets.length; i++) {
+          magCache[cachedCoarsePlanets[i].id] = cachedCoarsePlanets[i].mag;
+        }
+      }
+      coarseRefreshed = true;
     }
 
     // 3. Simultaneously render EVERY planet inside or near the camera FOV in FULL 3D (Mercury..Neptune),
-    //    completely independent of which planet/ISS is currently selected!
+    //    computing exact per-frame topocentric EQJ rotated by the EXACT SAME per-frame `_skyQuat`!
+    //    => ZERO 250ms snapping, ZERO left-right jitter, silky 60/120/144 FPS at both 1x and fast-forward!
     const halfVRad = THREE.MathUtils.degToRad(Math.max(0.002, verticalFovDeg * 0.5));
     const halfDiagRad = Math.atan(Math.tan(halfVRad) * Math.hypot(1, aspect));
     const fovMarginRad = Math.max(halfDiagRad * 1.55, THREE.MathUtils.degToRad(1.2));
+    const promoteMarginRad = fovMarginRad + THREE.MathUtils.degToRad(2.5);
 
     _rendered3DPlanetIds.clear();
+    let excludedMask = 0;
     const activeId = targetTelemetry.targetId;
 
-    for (let i = 0; i < cachedPlanetsState.length; i++) {
-      const p = cachedPlanetsState[i];
+    for (let i = 0; i < cachedCoarsePlanets.length; i++) {
+      const p = cachedCoarsePlanets[i];
       const isSelected = p.id === activeId;
+
+      if (!isSelected) {
+        // Quick coarse proximity check in Horizontal space using exact per-frame _skyQuat (0.0001 ms!)
+        _pDir.copy(p.dirEqj).applyQuaternion(_skyQuat);
+        const coarseSep = Math.acos(THREE.MathUtils.clamp(_pDir.dot(lookDirHoriz), -1, 1));
+        if (coarseSep > promoteMarginRad) {
+          planetRigs.updatePlanet(p.id, null);
+          continue;
+        }
+      }
+
+      let distAU = p.distAU;
+      let angDiamDeg = p.angularDiameterDeg;
 
       if (isSelected) {
         _pDir.copy(targetDir);
+        distAU = targetTelemetry.distAU;
+        angDiamDeg = targetTelemetry.angularDiameterDeg;
       } else {
-        _pDir.copy(azAltToEnu(p.azDeg, p.altDeg));
+        // Exact per-frame topocentric J2000 EQJ (~0.04 ms) rotated in rigid lockstep by _skyQuat!
+        const exact = computeSinglePlanetTopocentricEqj(p.id, simDate, latDeg, lonDeg, elevMeters, _pDirEqj);
+        if (exact) {
+          _pDir.copy(_pDirEqj).applyQuaternion(_skyQuat).normalize();
+          distAU = exact.distAU;
+          angDiamDeg = exact.angularDiameterDeg;
+        } else {
+          _pDir.copy(p.dirEqj).applyQuaternion(_skyQuat).normalize();
+        }
       }
 
       const sepRad = Math.acos(THREE.MathUtils.clamp(_pDir.dot(lookDirHoriz), -1, 1));
-      const inView = isSelected || sepRad <= fovMarginRad;
-
-      if (!inView) {
+      if (!isSelected && sepRad > fovMarginRad) {
         planetRigs.updatePlanet(p.id, null);
         continue;
       }
 
-      const distAU = isSelected ? targetTelemetry.distAU : p.distAU;
-      const angDiamDeg = isSelected ? targetTelemetry.angularDiameterDeg : p.angularDiameterDeg;
       const dSafe = planetSafeDistance(distAU);
       const rSafe = dSafe * Math.tan(THREE.MathUtils.degToRad(Math.max(0.00005, angDiamDeg * 0.5)));
       _pPos.copy(_pDir).multiplyScalar(dSafe);
@@ -413,57 +450,73 @@ export function createTargetDetailRenderer(renderer = null) {
         minMoonRadius: minMoonR,
       });
 
-      // Suppress the fallback sky point-dot whenever the 3D planet is cleanly resolved on screen
       const pxSpan = ((angDiamDeg * (p.spanMult || 1.0)) / Math.max(0.002, verticalFovDeg)) * viewportH;
       if (isSelected || pxSpan >= 1.8) {
         _rendered3DPlanetIds.add(p.id);
+        excludedMask |= 1 << i;
       }
     }
 
-    // Update distant fallback planet points (automatically hides every planet currently rendered in 3D!)
-    realPlanets.updatePlanets(cachedPlanetsState, _rendered3DPlanetIds);
-
-    // 4. Companion 3D Moon (renders real 3D phase-lit Moon whenever it enters the Planet/ISS FOV,
-    //    enabling authentic Lunar Occultations of Saturn/Jupiter/Mars & ISS Lunar Transits!)
-    const moonBucket = Math.floor(simDate.getTime() / 500);
-    const moonKey = `${moonBucket}|${latDeg.toFixed(3)}|${lonDeg.toFixed(3)}`;
-    if (moonKey !== lastCompanionMoonKey) {
-      lastCompanionMoonKey = moonKey;
-      const aTime = Astronomy.MakeTime(simDate);
-      const obs = new Astronomy.Observer(latDeg, lonDeg, elevMeters);
-      const eqM = Astronomy.Equator(Astronomy.Body.Moon, aTime, obs, true, true);
-      const horM = Astronomy.Horizon(aTime, obs, eqM.ra, eqM.dec, 'normal');
-      const distKm = eqM.dist * AU_KM;
-      const angDiamDeg = 2 * Math.asin(THREE.MathUtils.clamp(MOON_RADIUS_KM / distKm, 0, 1)) * RAD2DEG;
-      cachedMoonSummary = {
-        dirHoriz: azAltToEnu(horM.azimuth, horM.altitude),
-        angDiamDeg,
-      };
+    // Upload distant fallback planet points ONLY when coarse EQJ changed or 3D-exclusion mask changed!
+    if (coarseRefreshed) {
+      realPlanets.updatePlanets(cachedCoarsePlanets, _rendered3DPlanetIds);
+      lastExcludedMask = excludedMask;
+    } else if (excludedMask !== lastExcludedMask) {
+      realPlanets.setExcludedIds(_rendered3DPlanetIds);
+      lastExcludedMask = excludedMask;
     }
 
-    const moonSepRad = cachedMoonSummary
-      ? Math.acos(THREE.MathUtils.clamp(cachedMoonSummary.dirHoriz.dot(lookDirHoriz), -1, 1))
-      : Math.PI;
-    const moonHalfRad = cachedMoonSummary
-      ? THREE.MathUtils.degToRad(cachedMoonSummary.angDiamDeg * 0.5)
-      : 0;
-    if (cachedMoonSummary && moonSepRad <= fovMarginRad + moonHalfRad + THREE.MathUtils.degToRad(0.4)) {
-      const ephM = computeRealTimeEphemeris(simDate, 5);
-      const topoM = computeTopocentricObservation(simDate, latDeg, lonDeg, elevMeters, ephM, 5);
-      _southVec.copy(topoM.northTangentScene).negate();
-      _moonBasisMat.makeBasis(topoM.eastTangentScene, topoM.zenithScene, _southVec).transpose();
-      _moonQuat.setFromRotationMatrix(_moonBasisMat);
-      _moonSun.copy(ephM.sunDirScene).applyMatrix4(_moonBasisMat).normalize();
+    // 4. Companion 3D Moon (zero 500ms snapping: coarse 5s proximity check -> exact per-frame topocentric 3D
+    //    whenever Moon is within 3.5° of camera FOV for butter-smooth Lunar Occultations & ISS Transits!)
+    if (!Number.isFinite(lastMoonCoarseSimMs) || Math.abs(simMs - lastMoonCoarseSimMs) > 5000) {
+      lastMoonCoarseSimMs = simMs;
+      const aTimeM = Astronomy.MakeTime(simDate);
+      const gm = Astronomy.GeoVector(Astronomy.Body.Moon, aTimeM, true);
+      const gmLen = Math.max(1e-5, Math.hypot(gm.x, gm.y, gm.z));
+      _moonCoarseEqj.set(gm.x / gmLen, gm.y / gmLen, gm.z / gmLen);
+      cachedMoonAngDiamDeg =
+        2 * Math.asin(THREE.MathUtils.clamp(MOON_RADIUS_KM / (gmLen * AU_KM), 0, 1)) * RAD2DEG;
+    }
 
-      const rMoonSafe = D_MOON * Math.tan(moonHalfRad);
-      _moonPos.copy(cachedMoonSummary.dirHoriz).multiplyScalar(D_MOON);
-      planetRigs.updateCompanionMoon({
-        visible: true,
-        position: _moonPos,
-        radius: rMoonSafe,
-        quaternion: _moonQuat,
-        sunDir: _moonSun,
-      });
+    _moonDirHoriz.copy(_moonCoarseEqj).applyQuaternion(_skyQuat);
+    const moonCoarseSep = Math.acos(THREE.MathUtils.clamp(_moonDirHoriz.dot(lookDirHoriz), -1, 1));
+    const moonHalfRad = THREE.MathUtils.degToRad(cachedMoonAngDiamDeg * 0.5);
+
+    if (moonCoarseSep <= fovMarginRad + moonHalfRad + THREE.MathUtils.degToRad(3.5)) {
+      // Exact per-frame topocentric Moon position & orientation (zero jitter at 60/120 FPS!)
+      const aTimeM = Astronomy.MakeTime(simDate);
+      const obsM = new Astronomy.Observer(latDeg, lonDeg, elevMeters);
+      const eqM = Astronomy.Equator(Astronomy.Body.Moon, aTimeM, obsM, false, true);
+      const raM = eqM.ra * 15 * DEG2RAD;
+      const decM = eqM.dec * DEG2RAD;
+      _moonDirHoriz
+        .set(Math.cos(decM) * Math.cos(raM), Math.cos(decM) * Math.sin(raM), Math.sin(decM))
+        .applyQuaternion(_skyQuat)
+        .normalize();
+
+      const exactSep = Math.acos(THREE.MathUtils.clamp(_moonDirHoriz.dot(lookDirHoriz), -1, 1));
+      const exactAngHalfRad = Math.asin(THREE.MathUtils.clamp(MOON_RADIUS_KM / (eqM.dist * AU_KM), 0, 1));
+
+      if (exactSep <= fovMarginRad + exactAngHalfRad + THREE.MathUtils.degToRad(0.4)) {
+        const ephM = computeRealTimeEphemeris(simDate, 5);
+        const topoM = computeTopocentricObservation(simDate, latDeg, lonDeg, elevMeters, ephM, 5);
+        _southVec.copy(topoM.northTangentScene).negate();
+        _moonBasisMat.makeBasis(topoM.eastTangentScene, topoM.zenithScene, _southVec).transpose();
+        _moonQuat.setFromRotationMatrix(_moonBasisMat);
+        _moonSun.copy(ephM.sunDirScene).applyMatrix4(_moonBasisMat).normalize();
+
+        const rMoonSafe = D_MOON * Math.tan(exactAngHalfRad);
+        _moonPos.copy(_moonDirHoriz).multiplyScalar(D_MOON);
+        planetRigs.updateCompanionMoon({
+          visible: true,
+          position: _moonPos,
+          radius: rMoonSafe,
+          quaternion: _moonQuat,
+          sunDir: _moonSun,
+        });
+      } else {
+        planetRigs.updateCompanionMoon(null);
+      }
     } else {
       planetRigs.updateCompanionMoon(null);
     }

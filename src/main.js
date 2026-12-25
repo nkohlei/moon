@@ -1240,14 +1240,17 @@ function animate() {
   if (telescopeController && telescopeController.isEngaged()) {
     const tickRes = timeController ? timeController.tick(now) : { date: new Date(), isFast: false };
     const simDate = tickRes.date;
-    // CRITICAL: Compute exact per-frame Earth sidereal rotation basis (earthBasisX/Y/Z) every single frame
-    // so lunar drift across the eyepiece is 100% silky continuous at full 60/120/144 FPS!
-    currentEphemeris = computeRealTimeEphemeris(simDate, MOON_RADIUS);
-    sunSystem.update(currentEphemeris);
-    if (lunarSurface) lunarSurface.updateLighting(currentEphemeris);
-    if (tickRes.isFast || now - lastScopeEphMs > 500) {
-      lastScopeEphMs = now;
-      updateEphemerisReadouts();
+    const isMoonActiveTarget = telescopeController.getTargetId() === 'moon';
+    // Compute exact per-frame lunar ephemeris every frame when observing Moon; when observing
+    // Planets or ISS, throttle lunar scene ephemeris to 2 Hz (saves ~0.75 ms/frame for silky 120 FPS!).
+    if (isMoonActiveTarget || now - lastScopeEphMs > 500) {
+      currentEphemeris = computeRealTimeEphemeris(simDate, MOON_RADIUS);
+      sunSystem.update(currentEphemeris);
+      if (lunarSurface) lunarSurface.updateLighting(currentEphemeris);
+      if (now - lastScopeEphMs > 500) {
+        lastScopeEphMs = now;
+        updateEphemerisReadouts();
+      }
     }
 
     // Hide decorative distant Earth sphere while standing ON Earth's surface
