@@ -306,9 +306,13 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
   const _camToSun = new THREE.Vector3();
   const _camToMoon = new THREE.Vector3();
   const _effSunDir = new THREE.Vector3();
+  const _limbContactDir = new THREE.Vector3();
+  const _limbOutDir = new THREE.Vector3();
   const _limbTangent = new THREE.Vector3();
   const _localDir = new THREE.Vector3();
   const _effLocalDir = new THREE.Vector3();
+  const _limbLocalDir = new THREE.Vector3();
+  const _limbOutLocalDir = new THREE.Vector3();
   const _invCamQuat = new THREE.Quaternion();
   const _camRight = new THREE.Vector3();
   const _camUp = new THREE.Vector3();
@@ -364,25 +368,40 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
       diskVis = THREE.MathUtils.clamp(1.0 - overlap / (Math.PI * r1 * r1), 0, 1);
     }
 
-    // 2. Effective exposed photosphere centroid direction (shifts cleanly onto the exposed limb sliver!)
-    if (diskVis >= 0.999 || diskVis <= 1e-5 || sepAngle <= 1e-6) {
-      _effSunDir.copy(_camToSun);
-    } else {
+    // 2. Effective exposed photosphere centroid direction + exact 3D Moon limb contact point
+    let hasLimbGeom = false;
+    if (sepAngle > 1e-6 && moonDotSun > 0.0) {
       _limbTangent.copy(_camToSun).addScaledVector(_camToMoon, -moonDotSun);
       const tanLenSq = _limbTangent.lengthSq();
       if (tanLenSq > 1e-12) {
         _limbTangent.multiplyScalar(1 / Math.sqrt(tanLenSq));
-        const exposedOuter = sepAngle + sunAngR;
-        const exposedSpan = Math.max(0, exposedOuter - moonAngR);
-        const effAngle = moonAngR + 0.52 * exposedSpan;
-        _effSunDir
+        // Exact 3D point on the Moon's circular limb closest to the Sun + outward normal reference
+        _limbContactDir
           .copy(_camToMoon)
-          .multiplyScalar(Math.cos(effAngle))
-          .addScaledVector(_limbTangent, Math.sin(effAngle))
+          .multiplyScalar(Math.cos(moonAngR))
+          .addScaledVector(_limbTangent, Math.sin(moonAngR))
           .normalize();
-      } else {
-        _effSunDir.copy(_camToSun);
+        const outAng = Math.min(Math.PI * 0.49, moonAngR + 0.012);
+        _limbOutDir
+          .copy(_camToMoon)
+          .multiplyScalar(Math.cos(outAng))
+          .addScaledVector(_limbTangent, Math.sin(outAng))
+          .normalize();
+        hasLimbGeom = true;
       }
+    }
+
+    if (diskVis >= 0.999 || diskVis <= 1e-5 || !hasLimbGeom) {
+      _effSunDir.copy(_camToSun);
+    } else {
+      const exposedOuter = sepAngle + sunAngR;
+      const exposedSpan = Math.max(0, exposedOuter - moonAngR);
+      const effAngle = moonAngR + 0.52 * exposedSpan;
+      _effSunDir
+        .copy(_camToMoon)
+        .multiplyScalar(Math.cos(effAngle))
+        .addScaledVector(_limbTangent, Math.sin(effAngle))
+        .normalize();
     }
 
     // 3. Delicate physical eclipse inner-corona visibility when photosphere is JUST behind the Moon's limb
@@ -392,9 +411,18 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
         ? THREE.MathUtils.smoothstep(sepAngle, moonAngR - sunAngR * 2.4, moonAngR - sunAngR * 0.15) * (1.0 - diskVis)
         : 0.0;
 
+    // 4. Physical camera-PSF limb-contact proximity [0..1]:
+    //    1.0 while blazing photosphere touches/crosses Moon limb; smoothly 0.0 once clear in open space (Image 1!)
+    const limbTouch =
+      hasLimbGeom && diskVis > 0.0
+        ? 1.0 - THREE.MathUtils.smoothstep(sepAngle, moonAngR + sunAngR * 0.65, moonAngR + sunAngR * 4.2)
+        : 0.0;
+
     return {
       diskVis,
       coronaPeek,
+      limbTouch,
+      hasLimbGeom,
       moonAngR,
       sunAngR,
       sepAngle,
@@ -518,6 +546,8 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     const {
       diskVis,
       coronaPeek,
+      limbTouch,
+      hasLimbGeom,
       moonAngR,
       sunAngR,
       sepAngle,
@@ -712,13 +742,17 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     const partialLenMul = isPartialLimb ? (0.56 + 0.44 * Math.pow(diskVis, 0.45)) : 1.0;
     const starSize = minDim * 0.68 * expSizeMul * rayLenFactor * partialLenMul;
     const fineSize = starSize * 0.74;
+    const coreScale = isPartialLimb ? (0.42 + 0.58 * Math.pow(diskVis, 0.45)) : 1.0;
+    const coreR = minDim * 0.038 * coreScale * THREE.MathUtils.clamp(0.65 + 0.35 * exposureScale, 0.65, 1.45);
 
-    // When the Sun is near/behind the Moon, split wide scatter & starburst cleanly:
-    //   - 78% behind the Moon (clipped cleanly by the dark lunar silhouette)
-    //   - 22% in front of the Moon (subtle real camera-lens veiling scatter across the dark edge!)
-    // Outside the Moon in open space: 0.78 + 0.22 = 1.00 (pixel-identical to original Image 1!).
-    const behindSplit = needsMoonMask ? 0.78 : 1.0;
-    const frontSplit = needsMoonMask ? 0.22 : 0.0;
+    // Physical optical separation between space-side (behind Moon) and lens-side (in front of Moon):
+    //   - Smooth optical lens halation (mistG): 58% behind / 42% in front (soft natural camera veil over dark rim)
+    //   - Aperture starburst needles: 76% behind / 24% in front (crisp spikes without a fake white disk inside Moon)
+    // Outside the Moon in open space both sum to exact 1.00 -> pixel-identical to original Image 1!
+    const mistBehindSplit = needsMoonMask ? 0.58 : 1.0;
+    const mistFrontSplit = needsMoonMask ? 0.42 : 0.0;
+    const starBehindSplit = needsMoonMask ? 0.76 : 1.0;
+    const starFrontSplit = needsMoonMask ? 0.24 : 0.0;
 
     if (directI > 0.005 || hasCoronaPeek) {
       drewLastRender = true;
@@ -746,8 +780,8 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
       }
 
       if (directI > 0.005) {
-        const spaceMistI = directI * behindSplit;
-        const spaceHaloR = isPartialLimb ? haloR * (0.78 + 0.22 * Math.pow(diskVis, 0.45)) : haloR;
+        const spaceMistI = directI * mistBehindSplit;
+        const spaceHaloR = isPartialLimb ? haloR * (0.86 + 0.14 * Math.pow(diskVis, 0.45)) : haloR;
 
         targetCtx.save();
         targetCtx.translate(sx, sy);
@@ -783,7 +817,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
           targetCtx.rotate(radialAngle);
           targetCtx.scale(starStretch, starSquash);
           targetCtx.rotate(-radialAngle + viewAngle * 0.14);
-          targetCtx.globalAlpha = Math.min(1, directStarI * rayAlphaFactor * breathA * behindSplit);
+          targetCtx.globalAlpha = Math.min(1, directStarI * rayAlphaFactor * breathA * starBehindSplit);
           targetCtx.drawImage(starburstA, -starSize * 0.5, -starSize * 0.5, starSize, starSize);
           targetCtx.restore();
 
@@ -793,16 +827,14 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
             targetCtx.rotate(radialAngle);
             targetCtx.scale(starStretch, starSquash);
             targetCtx.rotate(-radialAngle - viewAngle * 0.09);
-            targetCtx.globalAlpha = Math.min(1, directStarI * 0.58 * breathB * behindSplit);
+            targetCtx.globalAlpha = Math.min(1, directStarI * 0.58 * breathB * starBehindSplit);
             targetCtx.drawImage(starburstB, -fineSize * 0.5, -fineSize * 0.5, fineSize, fineSize);
             targetCtx.restore();
           }
         }
 
         // Blinding crisp pure-white solar photosphere core centered at true Sun (sx, sy),
-        // carved razor-cleanly along the Moon's curved dark silhouette!
-        const coreScale = isPartialLimb ? (0.42 + 0.58 * Math.pow(diskVis, 0.45)) : 1.0;
-        const coreR = minDim * 0.038 * coreScale * THREE.MathUtils.clamp(0.65 + 0.35 * exposureScale, 0.65, 1.45);
+        // carved cleanly along the Moon's curved dark silhouette
         const coreG = targetCtx.createRadialGradient(sx, sy, 0, sx, sy, coreR);
         coreG.addColorStop(0.00, `rgba(255, 255, 255, ${Math.min(1, directCoreI)})`);
         coreG.addColorStop(0.45, `rgba(255, 255, 255, ${Math.min(1, 0.98 * directCoreI)})`);
@@ -818,14 +850,19 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     }
 
     // =========================================================================
-    // LAYER 2B: CAMERA-SPACE LENS VEILING SCATTER & DIFFRACTION (IN FRONT OF MOON)
-    // Gentle ~22% lens scatter originating from the exposed photosphere sliver
-    // (sxEff, syEff): preserves the Moon's razor-sharp dark silhouette while
-    // adding authentic soft optical edge-veiling right at the limb contact!
+    // LAYER 2B: CAMERA-SPACE OPTICAL PSF LIMB OVERFLOW, VEILING SCATTER & RAYS
+    // Formed inside the camera optics & sensor (IN FRONT of the Moon):
+    //   1. Real camera PSF irradiation spillover right at the bright lunar limb
+    //      contact arc (~5-13px silky luminous bleed across the dark lunar rim,
+    //      eliminating any harsh razor-cut CG edge — exact Artemis II physics!).
+    //   2. Smooth lens veiling halation (42% of mistG + compact contact veil)
+    //      wrapping softly onto the dark Moon while keeping the silhouette crisp.
+    //   3. Subtle foreground diffraction needles (24% of starburst).
     // =========================================================================
-    if (directI > 0.005 && (frontSplit > 0 || (reflectionsEnabled && edgeDistort > 0.2))) {
+    const spillEnergy = hasLimbGeom && limbTouch > 0.005 ? Math.pow(diskVis, 0.55) * limbTouch : 0.0;
+    if (directI > 0.005 && (mistFrontSplit > 0 || spillEnergy > 0.005 || (reflectionsEnabled && edgeDistort > 0.2))) {
       drewLastRender = true;
-      const lensMistI = directI * frontSplit;
+      const lensMistI = directI * mistFrontSplit;
 
       targetCtx.save();
       targetCtx.translate(sxEff, syEff);
@@ -869,14 +906,66 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
       }
       targetCtx.restore();
 
+      // Physical Camera PSF Limb Irradiation & Optical Spillover (strictly localized at bright limb contact!)
+      if (spillEnergy > 0.005) {
+        _limbLocalDir.copy(_limbContactDir).applyQuaternion(_invCamQuat);
+        _limbOutLocalDir.copy(_limbOutDir).applyQuaternion(_invCamQuat);
+        const lvz = -_limbLocalDir.z;
+        const ovz = -_limbOutLocalDir.z;
+        if (lvz > 0.05 && ovz > 0.05) {
+          const lx = (((_limbLocalDir.x / lvz) / tanHalfX) * 0.5 + 0.5) * fullW;
+          const ly = (-((_limbLocalDir.y / lvz) / tanHalfY) * 0.5 + 0.5) * fullH;
+          const ox = (((_limbOutLocalDir.x / ovz) / tanHalfX) * 0.5 + 0.5) * fullW;
+          const oy = (-((_limbOutLocalDir.y / ovz) / tanHalfY) * 0.5 + 0.5) * fullH;
+          const limbAngle = Math.atan2(oy - ly, ox - lx);
+
+          const spillAlpha = Math.min(1.0, spillEnergy * inFrameMask * expAlphaMul);
+
+          // Scale 1: Tight elliptical PSF irradiation bleed aligned to the Moon's tangent at (lx, ly)
+          // Local +X points outward into open space; local -X spills gently ~5-13px onto the dark Moon rim!
+          const rTan = coreR * 0.94;
+          const rNorm = coreR * 0.44;
+          const xBias = rNorm * 0.14;
+
+          targetCtx.save();
+          targetCtx.translate(lx, ly);
+          targetCtx.rotate(limbAngle);
+          targetCtx.scale(rNorm / Math.max(1, rTan), 1.0);
+          const bleedGrad = targetCtx.createRadialGradient(xBias * (rTan / Math.max(1, rNorm)), 0, 0, xBias * (rTan / Math.max(1, rNorm)), 0, rTan);
+          bleedGrad.addColorStop(0.00, `rgba(255, 255, 255, ${Math.min(0.95, 0.86 * spillAlpha)})`);
+          bleedGrad.addColorStop(0.28, `rgba(255, 254, 252, ${Math.min(0.85, 0.54 * spillAlpha)})`);
+          bleedGrad.addColorStop(0.58, `rgba(238, 245, 255, ${0.19 * spillAlpha})`);
+          bleedGrad.addColorStop(0.84, `rgba(212, 228, 248, ${0.045 * spillAlpha})`);
+          bleedGrad.addColorStop(1.00, 'rgba(200, 222, 248, 0)');
+          targetCtx.fillStyle = bleedGrad;
+          targetCtx.beginPath();
+          targetCtx.arc(xBias * (rTan / Math.max(1, rNorm)), 0, rTan, 0, Math.PI * 2);
+          targetCtx.fill();
+          targetCtx.restore();
+
+          // Scale 2: Compact velvety medium-range optical halation veil bridging the limb bleed into the broad haze
+          const veilR = minDim * 0.095 * expSizeMul * (0.72 + 0.28 * Math.pow(diskVis, 0.45));
+          const veilAlpha = Math.min(0.42, 0.24 * spillAlpha);
+          const veilGrad = targetCtx.createRadialGradient(sxEff, syEff, 0, sxEff, syEff, veilR);
+          veilGrad.addColorStop(0.00, `rgba(255, 255, 255, ${veilAlpha})`);
+          veilGrad.addColorStop(0.32, `rgba(244, 249, 255, ${veilAlpha * 0.52})`);
+          veilGrad.addColorStop(0.68, `rgba(210, 228, 250, ${veilAlpha * 0.14})`);
+          veilGrad.addColorStop(1.00, 'rgba(190, 215, 248, 0)');
+          targetCtx.fillStyle = veilGrad;
+          targetCtx.beginPath();
+          targetCtx.arc(sxEff, syEff, veilR, 0, Math.PI * 2);
+          targetCtx.fill();
+        }
+      }
+
       // Subtle camera-lens diffraction rays crossing softly in front of the dark lunar edge
-      if (frontSplit > 0 && directStarI > 0.005) {
+      if (starFrontSplit > 0 && directStarI > 0.005) {
         targetCtx.save();
         targetCtx.translate(sxEff, syEff);
         targetCtx.rotate(radialAngle);
         targetCtx.scale(starStretch, starSquash);
         targetCtx.rotate(-radialAngle + viewAngle * 0.14);
-        targetCtx.globalAlpha = Math.min(1, directStarI * rayAlphaFactor * breathA * frontSplit);
+        targetCtx.globalAlpha = Math.min(1, directStarI * rayAlphaFactor * breathA * starFrontSplit);
         targetCtx.drawImage(starburstA, -starSize * 0.5, -starSize * 0.5, starSize, starSize);
         targetCtx.restore();
 
@@ -886,7 +975,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
           targetCtx.rotate(radialAngle);
           targetCtx.scale(starStretch, starSquash);
           targetCtx.rotate(-radialAngle - viewAngle * 0.09);
-          targetCtx.globalAlpha = Math.min(1, directStarI * 0.58 * breathB * frontSplit);
+          targetCtx.globalAlpha = Math.min(1, directStarI * 0.58 * breathB * starFrontSplit);
           targetCtx.drawImage(starburstB, -fineSize * 0.5, -fineSize * 0.5, fineSize, fineSize);
           targetCtx.restore();
         }
