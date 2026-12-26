@@ -142,6 +142,7 @@ uniform vec3 uRimColor;
 uniform float uRimStrength;
 uniform float uHasRingShadow;
 uniform float uHasTransitShadows;
+uniform float uCaptureQuality;
 uniform vec3 uMoonPosLocal[4];
 uniform float uMoonRadLocal[4];
 
@@ -149,6 +150,35 @@ varying vec3 vNormalWorld;
 varying vec3 vWorldPos;
 varying vec3 vLocalPos;
 varying vec2 vUv;
+
+// 4-tap GPU C2-continuous Cubic B-Spline sampler (zero square texel blocks on tight 4K crops!)
+vec3 samplePlanetCubic(sampler2D tex, vec2 uv) {
+  vec2 texSize = vec2(2048.0, 1024.0);
+  vec2 invSize = 1.0 / texSize;
+  vec2 tc = uv * texSize - 0.5;
+  vec2 f = fract(tc);
+  vec2 i = floor(tc);
+  vec2 f2 = f * f;
+  vec2 f3 = f2 * f;
+
+  vec2 w0 = (1.0 / 6.0) * (1.0 - 3.0 * f + 3.0 * f2 - f3);
+  vec2 w1 = (1.0 / 6.0) * (4.0 - 6.0 * f2 + 3.0 * f3);
+  vec2 w2 = (1.0 / 6.0) * (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3);
+  vec2 w3 = (1.0 / 6.0) * f3;
+
+  vec2 s0 = w0 + w1;
+  vec2 s1 = w2 + w3;
+  vec2 uv0 = (i - 0.5 + (w1 / max(s0, vec2(1e-5)))) * invSize;
+  vec2 uv1 = (i + 1.5 + (w3 / max(s1, vec2(1e-5)))) * invSize;
+  uv0.y = clamp(uv0.y, 0.5 * invSize.y, 1.0 - 0.5 * invSize.y);
+  uv1.y = clamp(uv1.y, 0.5 * invSize.y, 1.0 - 0.5 * invSize.y);
+
+  vec3 c00 = texture2D(tex, vec2(uv0.x, uv0.y)).rgb;
+  vec3 c10 = texture2D(tex, vec2(uv1.x, uv0.y)).rgb;
+  vec3 c01 = texture2D(tex, vec2(uv0.x, uv1.y)).rgb;
+  vec3 c11 = texture2D(tex, vec2(uv1.x, uv1.y)).rgb;
+  return mix(mix(c00, c10, s1.x), mix(c01, c11, s1.x), s1.y);
+}
 
 float minnaertLaw(float ndl, float ndv, float k) {
   float lit = max(ndl, 0.0);
@@ -199,7 +229,9 @@ void main() {
   float ndl = dot(N, L);
   float ndv = max(dot(N, V), 0.0);
 
-  vec3 albedo = texture2D(uMap, vUv).rgb;
+  vec3 albedo = uCaptureQuality > 0.5
+    ? samplePlanetCubic(uMap, vUv)
+    : texture2D(uMap, vUv).rgb;
 
   float termSoft = uRimStrength > 0.01 ? 0.085 : 0.035;
   float dayMask = smoothstep(-termSoft, 0.09, ndl);
@@ -356,7 +388,9 @@ void main() {
   float ndl = dot(N, L);
   // Lommel-Seeliger-like flat lunar regolith response + very subtle Earthshine floor
   float diffuse = smoothstep(-0.025, 0.04, ndl) * pow(max(ndl, 0.0), 0.74);
-  vec3 albedo = texture2D(uMap, vUv).rgb;
+  vec3 albedo = uCaptureQuality > 0.5
+    ? samplePlanetCubic(uMap, vUv)
+    : texture2D(uMap, vUv).rgb;
   vec3 col = albedo * (diffuse * 1.95 + 0.0045);
 
   gl_FragColor = vec4(col, 1.0);
@@ -365,11 +399,13 @@ void main() {
 }
 `;
 
-// Shared texture cache across all planet rig instances (loads each 2K map at most ONCE per session!)
+// Shared texture cache & promise cache (guarantees 4K Photo Mode awaits real 2K NASA maps before rendering!)
 const _texLoader = new THREE.TextureLoader();
 const _sharedTextures = {};
+const _sharedTexturePromises = {};
 let _placeholderTex = null;
 let _sharedSaturnRingTex = null;
+let _sharedSaturnRingPromise = null;
 let _sharedMoonTex = null;
 
 function configureScientificTexture(tex, maxAnisotropy, isRing = false) {
@@ -397,11 +433,21 @@ function getOrLoadPlanetTexture(planetId, maxAnisotropy) {
   if (_sharedTextures[planetId]) return _sharedTextures[planetId];
   const url = PLANET_TEXTURES[planetId];
   if (!url) return getPlaceholderTexture();
+  let resolveTex;
+  _sharedTexturePromises[planetId] = new Promise((res) => {
+    resolveTex = res;
+  });
   const tex = _texLoader.load(
     url,
-    (loaded) => configureScientificTexture(loaded, maxAnisotropy, false),
+    (loaded) => {
+      configureScientificTexture(loaded, maxAnisotropy, false);
+      resolveTex(loaded);
+    },
     undefined,
-    (err) => console.error(`[PlanetMeshes] Failed to load real planet map: ${url}`, err)
+    (err) => {
+      console.error(`[PlanetMeshes] Failed to load real planet map: ${url}`, err);
+      resolveTex(null);
+    }
   );
   configureScientificTexture(tex, maxAnisotropy, false);
   _sharedTextures[planetId] = tex;
@@ -410,15 +456,48 @@ function getOrLoadPlanetTexture(planetId, maxAnisotropy) {
 
 function getOrLoadSaturnRingTexture(maxAnisotropy) {
   if (_sharedSaturnRingTex) return _sharedSaturnRingTex;
+  let resolveTex;
+  _sharedSaturnRingPromise = new Promise((res) => {
+    resolveTex = res;
+  });
   const tex = _texLoader.load(
     SATURN_RING_TEXTURE,
-    (loaded) => configureScientificTexture(loaded, maxAnisotropy, true),
+    (loaded) => {
+      configureScientificTexture(loaded, maxAnisotropy, true);
+      resolveTex(loaded);
+    },
     undefined,
-    (err) => console.error(`[PlanetMeshes] Failed to load Saturn ring map: ${SATURN_RING_TEXTURE}`, err)
+    (err) => {
+      console.error(`[PlanetMeshes] Failed to load Saturn ring map: ${SATURN_RING_TEXTURE}`, err);
+      resolveTex(null);
+    }
   );
   configureScientificTexture(tex, maxAnisotropy, true);
   _sharedSaturnRingTex = tex;
   return tex;
+}
+
+/**
+ * Awaits authentic 2K NASA surface maps (and Saturn's Cassini ring alpha strip) for all
+ * requested planet IDs so 4K Photo Mode captures NEVER render with a placeholder texture.
+ */
+export function preloadPlanetTextures(planetIds = [], maxAnisotropy = 16, timeoutMs = 6000) {
+  const tasks = [];
+  for (let i = 0; i < planetIds.length; i++) {
+    const id = planetIds[i];
+    if (!PLANET_TEXTURES[id]) continue;
+    getOrLoadPlanetTexture(id, maxAnisotropy);
+    if (_sharedTexturePromises[id]) tasks.push(_sharedTexturePromises[id]);
+    if (id === 'saturn') {
+      getOrLoadSaturnRingTexture(maxAnisotropy);
+      if (_sharedSaturnRingPromise) tasks.push(_sharedSaturnRingPromise);
+    }
+  }
+  if (!tasks.length) return Promise.resolve();
+  return Promise.race([
+    Promise.all(tasks),
+    new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+  ]);
 }
 
 function getOrLoadCompanionMoonTexture(maxAnisotropy) {
@@ -475,6 +554,7 @@ export function createSolarSystemPlanetRigs({
       uRimStrength: { value: optics.rimStrength },
       uHasRingShadow: { value: optics.hasRingShadow },
       uHasTransitShadows: { value: optics.hasTransitShadows },
+      uCaptureQuality: { value: 0.0 },
       uMoonPosLocal: {
         value: [
           new THREE.Vector3(100, 0, 0),
@@ -715,6 +795,13 @@ export function createSolarSystemPlanetRigs({
     companionMoon.uniforms.uSunDirWorld.value.copy(state.sunDir).normalize();
   }
 
+  function setCaptureQuality(isCapture) {
+    const val = isCapture ? 1.0 : 0.0;
+    for (let i = 0; i < PLANET_IDS.length; i++) {
+      rigs[PLANET_IDS[i]].uniforms.uCaptureQuality.value = val;
+    }
+  }
+
   function hideAll() {
     for (let i = 0; i < PLANET_IDS.length; i++) {
       const rig = rigs[PLANET_IDS[i]];
@@ -729,6 +816,7 @@ export function createSolarSystemPlanetRigs({
     rigs,
     updatePlanet,
     updateCompanionMoon,
+    setCaptureQuality,
     hideAll,
   };
 }

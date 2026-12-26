@@ -7,7 +7,7 @@ import {
   computeSinglePlanetSelenocentricEqj,
   computePlanet3DDetailsEqj,
 } from './starCatalog.js';
-import { createSolarSystemPlanetRigs } from './planetMeshes.js';
+import { createSolarSystemPlanetRigs, preloadPlanetTextures } from './planetMeshes.js';
 
 /**
  * Scientific Deep-Space Sky (41,411 Real ESA Hipparcos J2000 Stars + Live Real-Time Solar System Planets)
@@ -68,8 +68,8 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   const maxAnisoInit = renderer && renderer.capabilities ? renderer.capabilities.getMaxAnisotropy() : 8;
   const planetRigs3D = createSolarSystemPlanetRigs({
     maxAnisotropy: maxAnisoInit,
-    sphereWidthSegs: 72,
-    sphereHeightSegs: 54,
+    sphereWidthSegs: 112,
+    sphereHeightSegs: 84,
     includeCompanionMoon: false,
   });
   celestialSkyGroup.add(planetRigs3D.rootGroup);
@@ -88,11 +88,12 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   let lastSimDate = initialEphemeris?.date || new Date();
   let lastPlanetViewOpts = { mode: 'selenocentric', latDeg: 0, lonDeg: 0, elevM: 0 };
   let lastExcludedMask = -1;
-  const _camForwardWorld = new THREE.Vector3();
-  const _camForwardEqj = new THREE.Vector3();
-  const _invSkyQuat = new THREE.Quaternion();
+  const _projScreenMat = new THREE.Matrix4();
+  const _viewFrustum = new THREE.Frustum();
+  const _worldSphere = new THREE.Sphere();
   const _pDirEqj = new THREE.Vector3();
   const _pPosEqj = new THREE.Vector3();
+  const _pWorldPos = new THREE.Vector3();
   const _pSunWorld = new THREE.Vector3();
   const _resolved3DIds = new Set();
 
@@ -156,39 +157,49 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
 
   /**
    * Centers the infinite-distance real Hipparcos star & planet sphere on the active camera position
-   * (zero artificial parallax!) AND automatically resolves any in-FOV planet whose apparent span
-   * is >= 1.4 px into a full 3D textured planet (with Saturn's rings & Jupiter's 4 Galilean moons)!
+   * AND evaluates the EXACT camera frustum (supporting off-center Photo Mode crop boxes & 2D Pan/Zoom!)
+   * so any planet whose real physical angular diameter spans >= threshold pixels resolves into its
+   * authentic 2K-textured 3D shape (with Saturn's rings & Jupiter's 4 Galilean moons) at true scale!
    */
-  function syncCameraPosition(cam) {
-    if (!cam) return;
+  function syncCameraPosition(cam, outputHeightPx = null, isCapture = false) {
+    if (!cam) return [];
     celestialSkyGroup.position.copy(cam.position);
+    celestialSkyGroup.updateMatrixWorld(true);
 
-    if (!lastPlanetsState.length) return;
+    if (!lastPlanetsState.length) return [];
 
-    const viewportH = Math.max(1, window.innerHeight);
-    const effFovDeg =
-      cam.view && cam.view.enabled && cam.view.fullHeight > 0
-        ? cam.fov * (cam.view.height / cam.view.fullHeight)
-        : cam.fov;
-    const halfVRad = THREE.MathUtils.degToRad(Math.max(0.002, effFovDeg * 0.5));
-    const halfDiagRad = Math.atan(Math.tan(halfVRad) * Math.hypot(1, Math.max(0.25, cam.aspect)));
-    const fovMarginRad = Math.max(halfDiagRad * 1.45, THREE.MathUtils.degToRad(1.6));
+    cam.updateMatrixWorld();
+    _projScreenMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    _viewFrustum.setFromProjectionMatrix(_projScreenMat);
 
-    cam.getWorldDirection(_camForwardWorld);
-    _invSkyQuat.copy(celestialSkyGroup.quaternion).invert();
-    _camForwardEqj.copy(_camForwardWorld).applyQuaternion(_invSkyQuat).normalize();
+    // Exact effective vertical FOV directly from projectionMatrix.m11 (exact for ANY setViewOffset crop!)
+    const m11 = Math.abs(cam.projectionMatrix.elements[5]);
+    const effFovDeg = m11 > 1e-6
+      ? 2 * Math.atan(1.0 / m11) * (180 / Math.PI)
+      : cam.fov;
+    const viewportH = Math.max(1, outputHeightPx || window.innerHeight);
+    const minResolvePx = isCapture ? 1.15 : 1.4;
+    const dotHidePx = isCapture ? 1.85 : 2.2;
 
-    const promoteMarginRad = fovMarginRad + THREE.MathUtils.degToRad(2.5);
     _resolved3DIds.clear();
+    const visible3DIds = [];
     let excludedMask = 0;
 
     for (let i = 0; i < lastPlanetsState.length; i++) {
       const p = lastPlanetsState[i];
-      const coarseSpan = ((p.angularDiameterDeg * (p.spanMult || 1.0)) / Math.max(0.002, effFovDeg)) * viewportH;
-      const coarseSep = Math.acos(THREE.MathUtils.clamp(p.dirEqj.dot(_camForwardEqj), -1, 1));
+      const coarseSpan = ((p.angularDiameterDeg * (p.spanMult || 1.0)) / Math.max(0.001, effFovDeg)) * viewportH;
 
-      if (coarseSpan >= 1.2 && coarseSep <= promoteMarginRad) {
-        // Exact per-frame planet position & 3D orientation (zero 1-second snapping during live OR time-warp!)
+      // Exact frustum test in world space (works for ANY off-center crop rectangle anywhere on screen!)
+      const dCoarse = 22000 + THREE.MathUtils.clamp(Math.log10(Math.max(0.2, p.distAU) / 0.2) * 1200, 0, 2600);
+      _pWorldPos.copy(p.dirEqj).applyQuaternion(celestialSkyGroup.quaternion).multiplyScalar(dCoarse).add(cam.position);
+      // Generous bounding radius covering Saturn's rings & Jupiter's Galilean moons (~0.35° pad)
+      const coarsePadR = Math.max(
+        dCoarse * Math.tan(THREE.MathUtils.degToRad(Math.max(0.35, p.angularDiameterDeg * (p.spanMult || 1.0)))),
+        60.0
+      );
+      _worldSphere.set(_pWorldPos, coarsePadR);
+
+      if (coarseSpan >= minResolvePx * 0.85 && _viewFrustum.intersectsSphere(_worldSphere)) {
         const exact =
           lastPlanetViewOpts.mode === 'topocentric'
             ? computeSinglePlanetTopocentricEqj(
@@ -204,10 +215,9 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
         const dir = exact ? _pDirEqj : p.dirEqj;
         const distAU = exact ? exact.distAU : p.distAU;
         const angDiamDeg = exact ? exact.angularDiameterDeg : p.angularDiameterDeg;
-        const pxSpan = ((angDiamDeg * (p.spanMult || 1.0)) / Math.max(0.002, effFovDeg)) * viewportH;
-        const sepRad = Math.acos(THREE.MathUtils.clamp(dir.dot(_camForwardEqj), -1, 1));
+        const pxSpan = ((angDiamDeg * (p.spanMult || 1.0)) / Math.max(0.001, effFovDeg)) * viewportH;
 
-        if (pxSpan >= 1.4 && sepRad <= fovMarginRad) {
+        if (pxSpan >= minResolvePx) {
           const dSky = 22000 + THREE.MathUtils.clamp(Math.log10(Math.max(0.2, distAU) / 0.2) * 1200, 0, 2600);
           const rSky = dSky * Math.tan(THREE.MathUtils.degToRad(Math.max(0.00005, angDiamDeg * 0.5)));
           _pPosEqj.copy(dir).multiplyScalar(dSky);
@@ -227,7 +237,8 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
               jupiterMoons: details.jupiterMoonsEqj,
               minMoonRadius: minMoonR,
             });
-            if (pxSpan >= 2.2) {
+            visible3DIds.push(p.id);
+            if (pxSpan >= dotHidePx) {
               _resolved3DIds.add(p.id);
               excludedMask |= 1 << i;
             }
@@ -244,6 +255,30 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       realPlanets.setExcludedIds(_resolved3DIds);
       lastExcludedMask = excludedMask;
     }
+
+    return visible3DIds;
+  }
+
+  /**
+   * Prepares sky planets & 8K Earth for a native 4K Photo Mode capture (cropped or full-frame):
+   * - Evaluates exact cropped camera frustum at true output height `outH`
+   * - Awaits authentic 2K NASA planet textures (and Saturn's Cassini ring map) before rendering
+   * - Enables C2 Cubic B-Spline texture filtering on both 3D planets and 8K Earth (zero visible pixels!)
+   */
+  async function prepareForCapture(cam, outW, outH) {
+    earthMat.uniforms.uCaptureQuality.value = 1.0;
+    planetRigs3D.setCaptureQuality(true);
+    const visible3DIds = syncCameraPosition(cam, outH, true);
+    if (visible3DIds.length > 0) {
+      await preloadPlanetTextures(visible3DIds, maxAnisoInit, 6000);
+      syncCameraPosition(cam, outH, true);
+    }
+    return { resolvedPlanets: visible3DIds };
+  }
+
+  function finishCapture() {
+    earthMat.uniforms.uCaptureQuality.value = 0.0;
+    planetRigs3D.setCaptureQuality(false);
   }
 
   // True 8K (8192x4096) Atmospheric Distant Earth (kept at EARTH_FAR_DISTANCE = 12,200 -> ZERO parallax!)
@@ -280,6 +315,7 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       uDayMap: { value: dayTex },
       uCloudMap: { value: cloudTex },
       uSunDir: sunDirUniform,
+      uCaptureQuality: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       #include <common>
@@ -302,9 +338,34 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       uniform sampler2D uDayMap;
       uniform sampler2D uCloudMap;
       uniform vec3 uSunDir;
+      uniform float uCaptureQuality;
       varying vec2 vUv;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
+
+      vec3 sampleCubicRgb(sampler2D tex, vec2 uv, vec2 texSize) {
+        vec2 invSize = 1.0 / texSize;
+        vec2 tc = uv * texSize - 0.5;
+        vec2 f = fract(tc);
+        vec2 i = floor(tc);
+        vec2 f2 = f * f;
+        vec2 f3 = f2 * f;
+        vec2 w0 = (1.0 / 6.0) * (1.0 - 3.0 * f + 3.0 * f2 - f3);
+        vec2 w1 = (1.0 / 6.0) * (4.0 - 6.0 * f2 + 3.0 * f3);
+        vec2 w2 = (1.0 / 6.0) * (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3);
+        vec2 w3 = (1.0 / 6.0) * f3;
+        vec2 s0 = w0 + w1;
+        vec2 s1 = w2 + w3;
+        vec2 uv0 = (i - 0.5 + (w1 / max(s0, vec2(1e-5)))) * invSize;
+        vec2 uv1 = (i + 1.5 + (w3 / max(s1, vec2(1e-5)))) * invSize;
+        uv0.y = clamp(uv0.y, 0.5 * invSize.y, 1.0 - 0.5 * invSize.y);
+        uv1.y = clamp(uv1.y, 0.5 * invSize.y, 1.0 - 0.5 * invSize.y);
+        vec3 c00 = texture2D(tex, vec2(uv0.x, uv0.y)).rgb;
+        vec3 c10 = texture2D(tex, vec2(uv1.x, uv0.y)).rgb;
+        vec3 c01 = texture2D(tex, vec2(uv0.x, uv1.y)).rgb;
+        vec3 c11 = texture2D(tex, vec2(uv1.x, uv1.y)).rgb;
+        return mix(mix(c00, c10, s1.x), mix(c01, c11, s1.x), s1.y);
+      }
 
       void main() {
         #include <logdepthbuf_fragment>
@@ -321,9 +382,13 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
         float litMask = smoothstep(-0.02, 0.16, NdotL);
         float twilightBand = smoothstep(-0.065, 0.015, NdotL) * (1.0 - smoothstep(0.015, 0.22, NdotL));
 
-        // 1. Sample true 8K surface & 4K global clouds
-        vec3 rawSurf = texture2D(uDayMap, vUv).rgb;
-        float cloud = texture2D(uCloudMap, vUv).r;
+        // 1. Sample true 8K surface & 4K global clouds (C2 Cubic B-Spline during 4K capture -> zero pixelation!)
+        vec3 rawSurf = uCaptureQuality > 0.5
+          ? sampleCubicRgb(uDayMap, vUv, vec2(8192.0, 4096.0))
+          : texture2D(uDayMap, vUv).rgb;
+        float cloud = uCaptureQuality > 0.5
+          ? sampleCubicRgb(uCloudMap, vUv, vec2(4096.0, 2048.0)).r
+          : texture2D(uCloudMap, vUv).r;
         float cloudMask = smoothstep(0.09, 0.85, cloud) * 0.88;
 
         // 2. Desaturate vivid primaries -> pale, natural space-photography continents & oceans
@@ -424,6 +489,8 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     celestialSkyGroup,
     update,
     syncCameraPosition,
+    prepareForCapture,
+    finishCapture,
     setStarExposure,
     setStarsVisible,
     setCapturePointScale,

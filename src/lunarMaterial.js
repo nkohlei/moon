@@ -160,6 +160,44 @@ float sampleHeightCubicM(vec2 uv) {
   return decodeHeightM(uSmooth);
 }
 
+// General 4-tap GPU C2-continuous Cubic B-Spline RGB sampler for 4K tight crops:
+// Eliminates square/diamond bilinear pixelation on 8K base albedo, 8K LOLA normals, and 512px wac_albedo tiles!
+vec3 sampleCubicRgb(sampler2D tex, vec2 uv, vec2 texSize, bool clampX) {
+  vec2 invSize = 1.0 / texSize;
+  vec2 tc = uv * texSize - 0.5;
+  vec2 f = fract(tc);
+  vec2 i = floor(tc);
+  vec2 f2 = f * f;
+  vec2 f3 = f2 * f;
+
+  vec2 w0 = (1.0 / 6.0) * (1.0 - 3.0 * f + 3.0 * f2 - f3);
+  vec2 w1 = (1.0 / 6.0) * (4.0 - 6.0 * f2 + 3.0 * f3);
+  vec2 w2 = (1.0 / 6.0) * (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3);
+  vec2 w3 = (1.0 / 6.0) * f3;
+
+  vec2 s0 = w0 + w1;
+  vec2 s1 = w2 + w3;
+  vec2 uv0 = (i - 0.5 + (w1 / max(s0, vec2(1e-5)))) * invSize;
+  vec2 uv1 = (i + 1.5 + (w3 / max(s1, vec2(1e-5)))) * invSize;
+
+  float minV = 0.5 * invSize.y;
+  float maxV = 1.0 - minV;
+  uv0.y = clamp(uv0.y, minV, maxV);
+  uv1.y = clamp(uv1.y, minV, maxV);
+  if (clampX) {
+    float minU = 0.5 * invSize.x;
+    float maxU = 1.0 - minU;
+    uv0.x = clamp(uv0.x, minU, maxU);
+    uv1.x = clamp(uv1.x, minU, maxU);
+  }
+
+  vec3 c00 = texture2D(tex, vec2(uv0.x, uv0.y)).rgb;
+  vec3 c10 = texture2D(tex, vec2(uv1.x, uv0.y)).rgb;
+  vec3 c01 = texture2D(tex, vec2(uv0.x, uv1.y)).rgb;
+  vec3 c11 = texture2D(tex, vec2(uv1.x, uv1.y)).rgb;
+  return mix(mix(c00, c10, s1.x), mix(c01, c11, s1.x), s1.y);
+}
+
 // Fast seamless 3D value noise for subtle sub-pixel dusty regolith micro-granularity
 float hash31(vec3 p) {
   p = fract(p * 0.1031);
@@ -336,14 +374,20 @@ void main() {
   //    - uTileKind == 1: 512px LROC QuickMap shadow-free wac_albedo high-pass detail fused seamlessly
   //                      onto the 8K true-color base -> ZERO rectangular brightness seams anywhere!
   //    - uTileKind == 2: Ultra Map sub-meter survey tile (only active outside Photo Mode!)
-  vec3 baseColorAlbedo = texture2D(uColorAlbedo, vGlobalUv).rgb;
+  vec3 baseColorAlbedo = uCaptureQuality > 0.5
+    ? sampleCubicRgb(uColorAlbedo, vGlobalUv, vec2(8192.0, 4096.0), false)
+    : texture2D(uColorAlbedo, vGlobalUv).rgb;
   vec3 albedo;
   if (uTileKind < 0.5) {
-    albedo = texture2D(uMap, vUv).rgb;
+    albedo = uCaptureQuality > 0.5
+      ? sampleCubicRgb(uMap, vUv, vec2(8192.0, 4096.0), false)
+      : texture2D(uMap, vUv).rgb;
   } else if (uTileKind < 1.5) {
     // High-pass optical detail injection: preserves 100.0% seamless global brightness & color from
     // moon_8k_lroc.webp across ALL tile boundaries while injecting razor-sharp 41 m/px ejecta & micro-craters!
-    float c0 = texture2D(uMap, vUv).r;
+    float c0 = uCaptureQuality > 0.5
+      ? sampleCubicRgb(uMap, vUv, vec2(512.0, 512.0), true).r
+      : texture2D(uMap, vUv).r;
     // Sample wide local neighborhood (6% of tile) to separate pure high-frequency detail from tile mean
     float off = 0.055;
     float avg = (
@@ -376,21 +420,45 @@ void main() {
   vec3 artemisAlbedo = mix(vec3(albLuma), albedo, 1.10);
   artemisAlbedo *= vec3(1.018, 1.000, 0.974);
 
-  // Subtle band-limited 3D micro-regolith dust granularity (zero aliasing at orbit, natural powdery texture at 4K)
+  // Scale-adaptive band-limited 3D micro-regolith dust granularity:
+  // Automatically locks noise octaves to screen-space angular footprint so even ultra-tight small 4K crops
+  // render crisp, natural powdery regolith grain & micro-relief instead of smooth/blocky upscaled texels!
   vec3 nUnit = normalize(vObjNormal);
   float surfFootprint = length(fwidth(nUnit));
   float grainVis = 1.0 - smoothstep(0.0004, 0.0050, surfFootprint);
   float microSlopeX = 0.0;
   float microSlopeY = 0.0;
   if (grainVis > 0.01) {
-    float g1 = noise3(nUnit * 1100.0) - 0.5;
-    float g2 = noise3(nUnit * 2800.0) - 0.5;
-    float dustMicro = g1 * 0.55 + g2 * 0.45;
-    artemisAlbedo *= (1.0 + dustMicro * 0.048 * grainVis);
-    float gx = noise3(nUnit * 2800.0 + vec3(0.03, 0.0, 0.0)) - g2;
-    float gy = noise3(nUnit * 2800.0 + vec3(0.0, 0.03, 0.0)) - g2;
-    microSlopeX = gx * 0.24 * grainVis;
-    microSlopeY = gy * 0.24 * grainVis;
+    if (uCaptureQuality > 0.5) {
+      float octCont = clamp(log2(0.0022 / max(surfFootprint, 1e-7)), 0.0, 6.0);
+      float octFloor = floor(octCont);
+      float octFrac = octCont - octFloor;
+      float fA = 1100.0 * pow(2.0, octFloor);
+      float fB = fA * 2.0;
+      float fC = fB * 2.0;
+
+      float gA = noise3(nUnit * fA) - 0.5;
+      float gB = noise3(nUnit * fB) - 0.5;
+      float gC = noise3(nUnit * fC) - 0.5;
+      float dustMicro = mix(gA * 0.52 + gB * 0.48, gB * 0.52 + gC * 0.48, octFrac);
+      artemisAlbedo *= (1.0 + dustMicro * 0.056 * grainVis);
+
+      float fSlope = mix(fB, fC, octFrac);
+      float g0 = noise3(nUnit * fSlope);
+      float gx = noise3(nUnit * fSlope + vec3(0.035, 0.0, 0.0)) - g0;
+      float gy = noise3(nUnit * fSlope + vec3(0.0, 0.035, 0.0)) - g0;
+      microSlopeX = gx * 0.28 * grainVis;
+      microSlopeY = gy * 0.28 * grainVis;
+    } else {
+      float g1 = noise3(nUnit * 1100.0) - 0.5;
+      float g2 = noise3(nUnit * 2800.0) - 0.5;
+      float dustMicro = g1 * 0.55 + g2 * 0.45;
+      artemisAlbedo *= (1.0 + dustMicro * 0.048 * grainVis);
+      float gx = noise3(nUnit * 2800.0 + vec3(0.03, 0.0, 0.0)) - g2;
+      float gy = noise3(nUnit * 2800.0 + vec3(0.0, 0.03, 0.0)) - g2;
+      microSlopeX = gx * 0.24 * grainVis;
+      microSlopeY = gy * 0.24 * grainVis;
+    }
   }
 
   if (uAtlasMode > 0.5) {
@@ -407,9 +475,12 @@ void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = normalize(uSunDir);
 
-  // 2. Real 8K NASA LOLA LDEM_64 Topographic Normal (zero baked shadows -> 100% live Sun-angle relief!)
+  // 2. Real 8K NASA LOLA LDEM_64 Topographic Normal (C2 Cubic B-Spline during 4K capture -> ZERO square slope pixels!)
+  vec3 rawNormalTex = uCaptureQuality > 0.5
+    ? sampleCubicRgb(uLolaNormal, vGlobalUv, vec2(8192.0, 4096.0), false)
+    : texture2D(uLolaNormal, vGlobalUv).xyz;
   vec3 nLola = uHasLolaNormal > 0.5
-    ? (texture2D(uLolaNormal, vGlobalUv).xyz * 2.0 - 1.0)
+    ? normalize(rawNormalTex * 2.0 - 1.0)
     : vec3(0.0, 0.0, 1.0);
   float slopeSteepness = clamp(1.0 - nLola.z, 0.0, 1.0);
 

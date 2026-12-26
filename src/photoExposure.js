@@ -255,8 +255,8 @@ export function createPhotoExposureController({
 
     const winW = window.innerWidth;
     const winH = window.innerHeight;
-    const safeRw = Math.max(16, Math.min(winW, rw));
-    const safeRh = Math.max(16, Math.min(winH, rh));
+    const safeRw = Math.max(10, Math.min(winW, rw));
+    const safeRh = Math.max(10, Math.min(winH, rh));
     const safeRx = THREE.MathUtils.clamp(rx, 0, winW - safeRw);
     const safeRy = THREE.MathUtils.clamp(ry, 0, winH - safeRh);
 
@@ -305,18 +305,32 @@ export function createPhotoExposureController({
         });
       }
 
-      // 2. Scale fixed-pixel star sprites to match 4K output density & apply exact current Shutter/ISO + Stars toggle
-      const starScale4k = THREE.MathUtils.clamp(outW / safeRw, 1.0, 8.5);
-      spaceEnv.setStarsVisible(photoMode ? starsVisible : true);
-      spaceEnv.setStarExposure(photoMode ? evDelta : 0, lensFlare.getSunGlare(), photoMode, true);
-      spaceEnv.setCapturePointScale(starScale4k);
-      if (spaceEnv.syncCameraPosition) spaceEnv.syncCameraPosition(camera);
-
-      // 3. Render selected frustum natively at true 4K Ultra HD resolution (hardware 4x MSAA backbuffer)
+      // 2. Switch WebGL backbuffer to native 4K (1:1 DPR) BEFORE computing star/planet pixel densities
       renderer.setPixelRatio(1);
       renderer.setSize(outW, outH, false);
       camera.setViewOffset(winW, winH, sensorRx, sensorRy, sensorRw, sensorRh);
       camera.updateProjectionMatrix();
+
+      // Scale fixed-pixel star sprites strictly by output-vs-viewport pixel density (NOT crop zoom!),
+      // so tight small crops keep razor-sharp pinpoint stars instead of 8.5x bloated fuzzy blobs!
+      const starScale4k = THREE.MathUtils.clamp(
+        Math.hypot(outW, outH) / Math.max(1, Math.hypot(winW, winH)),
+        1.0,
+        2.35
+      );
+      spaceEnv.setStarsVisible(photoMode ? starsVisible : true);
+      spaceEnv.setStarExposure(photoMode ? evDelta : 0, lensFlare.getSunGlare(), photoMode, true);
+      spaceEnv.setCapturePointScale(starScale4k);
+
+      // 2b. Resolve any real Solar System planets inside the cropped 4K frustum at their EXACT real
+      //     physical angular diameter & await their authentic 2K NASA surface/ring maps before rendering!
+      if (spaceEnv.prepareForCapture) {
+        await spaceEnv.prepareForCapture(camera, outW, outH);
+      } else if (spaceEnv.syncCameraPosition) {
+        spaceEnv.syncCameraPosition(camera, outH, true);
+      }
+
+      // 3. Render selected frustum natively at true 4K Ultra HD resolution (hardware 4x MSAA backbuffer)
       renderer.render(scene, camera);
 
       // 4. Composite 4K WebGL frame + vector-sharp 4K Sun / lens optics
@@ -344,6 +358,9 @@ export function createPhotoExposureController({
       if (lunarSurface && lunarSurface.setCaptureQuality) {
         lunarSurface.setCaptureQuality(false);
       }
+      if (spaceEnv && spaceEnv.finishCapture) {
+        spaceEnv.finishCapture();
+      }
       if (cleanupCaptureTiles) {
         cleanupCaptureTiles();
         cleanupCaptureTiles = null;
@@ -357,6 +374,9 @@ export function createPhotoExposureController({
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(prevDpr);
       renderer.setSize(prevSize.x, prevSize.y, false);
+      if (spaceEnv && spaceEnv.syncCameraPosition) {
+        spaceEnv.syncCameraPosition(camera);
+      }
       renderer.render(scene, camera);
 
       // 6. Download lossless 4K PNG
@@ -387,6 +407,9 @@ export function createPhotoExposureController({
       console.error('4K capture error:', err);
       if (lunarSurface && lunarSurface.setCaptureQuality) {
         lunarSurface.setCaptureQuality(false);
+      }
+      if (spaceEnv && spaceEnv.finishCapture) {
+        spaceEnv.finishCapture();
       }
       if (cleanupCaptureTiles) {
         cleanupCaptureTiles();
@@ -523,7 +546,7 @@ export function createPhotoExposureController({
     const finishDrag = () => {
       if (!cropDragging) return;
       cropDragging = false;
-      if (!cropRect || cropRect.rw < 24 || cropRect.rh < 24) {
+      if (!cropRect || cropRect.rw < 10 || cropRect.rh < 10) {
         resetCropBox();
         return;
       }

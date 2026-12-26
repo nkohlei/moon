@@ -669,9 +669,9 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
       return leaves;
     }
 
-    let splitPx = 360;
+    let splitPx = 220;
     let leaves = collectZeroShadowLeaves(splitPx);
-    while (leaves.length > 88 && splitPx < 950) {
+    while (leaves.length > 128 && splitPx < 950) {
       splitPx = Math.round(splitPx * 1.25);
       leaves = collectZeroShadowLeaves(splitPx);
     }
@@ -707,7 +707,7 @@ export function createMoonQuadtree(moonMesh, moonRadius = 5, renderer, lunarSurf
         const cached = tileCache.get(cacheKey);
         const attachTexture = (tex, owned) => {
           const r = tileShellRadius(leaf.z) + 0.00004;
-          const segs = leaf.z <= 4 ? 22 : leaf.z === 5 ? 16 : 12;
+          const segs = leaf.z <= 4 ? 28 : leaf.z <= 6 ? 20 : 16;
           const geo = buildLocalOriginPatchGeometry(
             r,
             segs,
