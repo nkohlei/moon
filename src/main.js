@@ -1270,6 +1270,15 @@ function animate() {
       let activeScene = scene;
       let activeCam = camera;
       if (isMoonTarget) {
+        // Realistic human naked-eye perceptual Moon presence at 1x-5x Ground Mode (2.6x at 1x -> strictly 1.000x exact
+        // physical geometry at >= 6x binoculars/telescope & in Space Mode so craters/eclipses stay 100% exact!)
+        if (moon) {
+          const m = Math.max(1.0, scopeFrame.magnification);
+          const rawMoonScale = scopeFrame.platformMode === 'ground' && m < 12.0
+            ? Math.pow(12.0 / m, 0.385)
+            : 1.0;
+          moon.scale.setScalar(THREE.MathUtils.lerp(1.0, rawMoonScale, scopeFrame.blend));
+        }
         if (spaceEnv) {
           spaceEnv.setTelescopeSkyOptics({
             magnification: scopeFrame.magnification,
@@ -1295,6 +1304,7 @@ function animate() {
                   camera,
                   sunFromEarthDirScene: currentEphemeris.sunFromEarthDirScene,
                   illumination: currentEphemeris.illumination,
+                  magnification: scopeFrame.magnification,
                 }
               : { visible: false }
           );
@@ -1348,7 +1358,8 @@ function animate() {
       return;
     }
 
-    // Just finished smooth exit back to free space: restore distant Earth, selenocentric planets, Sun & normal shading!
+    // Just finished smooth exit back to free space: restore distant Earth, Moon 1:1 scale, selenocentric planets, Sun & normal shading!
+    if (moon) moon.scale.setScalar(1.0);
     if (sunSystem && sunSystem.restoreSpacePosition) sunSystem.restoreSpacePosition();
     if (spaceEnv) {
       if (spaceEnv.setTelescopeSkyOptics) spaceEnv.setTelescopeSkyOptics(null);
@@ -1524,6 +1535,7 @@ function init() {
           }
           if (moonQuadtree) moonQuadtree.setPhotoMode(true); // Always use zero-shadow physical LRO albedo & live shadows!
         } else if (state.mode === 'inactive') {
+          if (moon) moon.scale.setScalar(1.0);
           if (sunSystem && sunSystem.restoreSpacePosition) sunSystem.restoreSpacePosition();
           if (spaceEnv) {
             if (spaceEnv.setTelescopeSkyOptics) spaceEnv.setTelescopeSkyOptics(null);

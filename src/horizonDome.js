@@ -42,6 +42,7 @@ uniform float uSunAltDeg;    // real Sun altitude in degrees
 uniform vec3 uMoonDirHoriz;  // unit Moon direction in local horizontal frame
 uniform float uMoonIllum;    // 0..1 lunar phase illumination (0 = New, 1 = Full)
 uniform float uMoonAbove;    // smooth 0..1 when Moon is near/above horizon
+uniform float uLunarGlowScale; // 1.0 at 1x wide sky -> 0.0 in telescope eyepiece (>= 8x, ZERO fog in eyepiece!)
 uniform float uOpacity;      // 0 in Space Mode, 1 in Ground Mode
 
 varying vec3 vLocalDir;
@@ -55,8 +56,9 @@ void main() {
   if (alt < -0.05) discard;
 
   float altPos = max(0.0, alt);
-  float horizonBand = pow(1.0 - altPos, 4.2);
-  float lowMist = pow(1.0 - altPos, 10.5);
+  // Keep horizon airglow tightly hugging the low horizon (0°..12°) so the upper night sky stays DEEP & CRISP!
+  float horizonBand = pow(1.0 - altPos, 7.8);
+  float lowMist = pow(1.0 - altPos, 18.0);
 
   // Smooth solar elevation regimes
   float dayF = smoothstep(-2.0, 12.0, uSunAltDeg);
@@ -71,26 +73,23 @@ void main() {
   vec2 sHor = normalize(vec2(sunDir.x, sunDir.z) + vec2(1e-5, 0.0));
   float azMatchSun = max(0.0, dot(dHor, sHor));
 
-  // Moon directional Rayleigh + Mie atmospheric aureole (strongest in night/twilight!)
+  // Moon directional subtle aura (STRICTLY gated by uLunarGlowScale -> ZERO grey fog in telescope eyepiece!)
   vec3 moonDir = normalize(uMoonDirHoriz);
   float cosMoon = max(0.0, dot(d, moonDir));
-  float moonSkyFactor = uMoonIllum * uMoonIllum * uMoonAbove * (1.0 - dayF * 0.85);
+  float moonSkyFactor = uMoonIllum * uMoonIllum * uMoonAbove * (1.0 - dayF * 0.85) * uLunarGlowScale;
 
-  // 1. Velvet dark-sky night atmosphere + subtle natural rural horizon airglow
-  vec3 nightZenith = vec3(0.0042, 0.0082, 0.0185) * (1.0 + moonSkyFactor * 1.35);
-  vec3 nightHorizon = vec3(0.025, 0.041, 0.068) * (1.0 + moonSkyFactor * 1.15);
-  vec3 nightAirglow = vec3(0.014, 0.024, 0.036) * lowMist * (1.0 + moonSkyFactor * 0.6);
+  // 1. Deep, crisp astronomical night sky (dark midnight ink at zenith, subtle low horizon glow!)
+  vec3 nightZenith = vec3(0.00055, 0.00105, 0.0024);
+  vec3 nightHorizon = vec3(0.0046, 0.0072, 0.0122);
+  vec3 nightAirglow = vec3(0.0026, 0.0042, 0.0068) * lowMist;
   vec3 nightCol = (mix(nightZenith, nightHorizon, horizonBand) + nightAirglow) * nightF;
 
-  // 1b. Authentic Lunar Atmospheric Corona & Mie Scattering Halo around the real Moon!
-  //     Makes a 90%-100% Moon genuinely illuminate the surrounding night sky!
-  float moonInnerCorona = pow(cosMoon, 320.0) * 0.32;
-  float moonMidHalo     = pow(cosMoon, 36.0) * 0.11;
-  float moonWideScatter = pow(cosMoon, 5.0) * 0.032;
-  // Slightly warmer horizon scatter when the Moon is low near the mountains
-  float moonLowWarm = smoothstep(0.28, 0.02, max(0.0, moonDir.y));
-  vec3 moonGlowTint = mix(vec3(0.76, 0.86, 1.00), vec3(1.00, 0.86, 0.66), moonLowWarm * 0.65);
-  vec3 lunarAureole = moonGlowTint * (moonInnerCorona + moonMidHalo + moonWideScatter) * moonSkyFactor;
+  // 1b. Ultra-clean, tight silver lunar aura ONLY at 1x-5x naked eye (NEVER a huge fog cloud!)
+  float moonInnerAura = pow(cosMoon, 850.0) * 0.055;
+  float moonSoftHalo  = pow(cosMoon, 110.0) * 0.014;
+  float moonLowWarm = smoothstep(0.24, 0.02, max(0.0, moonDir.y));
+  vec3 moonGlowTint = mix(vec3(0.80, 0.88, 1.00), vec3(1.00, 0.88, 0.70), moonLowWarm * 0.55);
+  vec3 lunarAureole = moonGlowTint * (moonInnerAura + moonSoftHalo) * moonSkyFactor;
 
   // 2. Authentic directional twilight arch (deep cobalt zenith -> Belt of Venus -> copper sunset!)
   vec3 twiZenith = vec3(0.012, 0.026, 0.072);
@@ -214,10 +213,10 @@ void main() {
   float moonAlign = max(0.0, dot(dHor, mHor));
   float moonLight = uMoonIllum * uMoonAbove * (1.0 - dayF * 0.8);
 
-  // Calibrated ACES-ready colors for each landscape depth tier (visible, moody, photographic!)
-  vec3 farNight  = mix(vec3(0.022, 0.034, 0.056), vec3(0.048, 0.068, 0.102), moonLight * (0.45 + 0.55 * moonAlign));
-  vec3 midNight  = mix(vec3(0.014, 0.022, 0.036), vec3(0.032, 0.046, 0.068), moonLight * (0.4 + 0.6 * moonAlign));
-  vec3 nearNight = mix(vec3(0.010, 0.016, 0.020), vec3(0.024, 0.035, 0.038), moonLight * (0.35 + 0.65 * moonAlign));
+  // Deep, crisp nocturnal Earth silhouettes (genuinely dark night ground — NEVER pale foggy grey!)
+  vec3 farNight  = mix(vec3(0.0042, 0.0064, 0.0102), vec3(0.0075, 0.0108, 0.0165), moonLight * (0.35 + 0.65 * moonAlign));
+  vec3 midNight  = mix(vec3(0.0028, 0.0042, 0.0064), vec3(0.0052, 0.0074, 0.0108), moonLight * (0.35 + 0.65 * moonAlign));
+  vec3 nearNight = mix(vec3(0.0018, 0.0028, 0.0034), vec3(0.0036, 0.0050, 0.0056), moonLight * (0.3 + 0.7 * moonAlign));
 
   vec3 farTwi  = mix(vec3(0.042, 0.046, 0.072), vec3(0.18, 0.095, 0.062), pow(sunAlign, 2.2));
   vec3 midTwi  = mix(vec3(0.024, 0.028, 0.042), vec3(0.085, 0.048, 0.036), pow(sunAlign, 2.5));
@@ -252,8 +251,8 @@ void main() {
     float slopeN = vnoise(vec2(az * 64.0, d.y * 280.0));
     vec3 baseFar = (farNight * nightF + farTwi * twiF + farDay * dayF) * (0.88 + 0.24 * slopeN);
     // Subtle backlit atmospheric rim right on mountain crest toward Moon or Sun
-    vec3 skyRim = mix(vec3(0.035, 0.052, 0.082), vec3(0.26, 0.14, 0.07), twiF * pow(sunAlign, 2.0));
-    col = mix(baseFar, skyRim * (1.0 + moonLight * 0.8), crest * 0.35);
+    vec3 skyRim = mix(vec3(0.0065, 0.010, 0.016), vec3(0.22, 0.12, 0.06), twiF * pow(sunAlign, 2.0));
+    col = mix(baseFar, skyRim * (1.0 + moonLight * 0.45), crest * 0.28);
   }
 
   gl_FragColor = vec4(col, 1.0);
@@ -279,6 +278,7 @@ export function createGroundHorizonDome({
     uMoonDirHoriz: { value: new THREE.Vector3(0, -1, 0) },
     uMoonIllum: { value: 0.0 },
     uMoonAbove: { value: 0.0 },
+    uLunarGlowScale: { value: 0.0 },
     uOpacity: { value: 0.0 },
   };
   const skyMat = new THREE.ShaderMaterial({
@@ -304,6 +304,7 @@ export function createGroundHorizonDome({
     uMoonDirHoriz: { value: new THREE.Vector3(0, -1, 0) },
     uMoonIllum: { value: 0.0 },
     uMoonAbove: { value: 0.0 },
+    uLunarGlowScale: { value: 0.0 },
     uOpacity: { value: 0.0 },
   };
   const groundMat = new THREE.ShaderMaterial({
@@ -328,6 +329,7 @@ export function createGroundHorizonDome({
     moonDirHoriz = null,
     moonIllum = 0.0,
     moonAbove = 0.0,
+    lunarGlowScale = 0.0,
     skyOpacity = 1.0,
     groundOpacity = 1.0,
   } = {}) {
@@ -351,6 +353,7 @@ export function createGroundHorizonDome({
     groundUniforms.uMoonIllum.value = safeIllum;
     skyUniforms.uMoonAbove.value = safeAbove;
     groundUniforms.uMoonAbove.value = safeAbove;
+    skyUniforms.uLunarGlowScale.value = THREE.MathUtils.clamp(lunarGlowScale, 0, 1);
     skyUniforms.uOpacity.value = THREE.MathUtils.clamp(skyOpacity, 0, 1);
     groundUniforms.uOpacity.value = THREE.MathUtils.clamp(groundOpacity, 0, 1);
   }

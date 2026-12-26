@@ -595,7 +595,12 @@ export function createTargetDetailRenderer(renderer = null) {
         _moonQuat.setFromRotationMatrix(_moonBasisMat);
         _moonSun.copy(ephM.sunDirScene).applyMatrix4(_moonBasisMat).normalize();
 
-        const rMoonSafe = D_MOON * Math.sin(exactAngHalfRad);
+        // Monotonic perceptual naked-eye Moon scale in Ground Mode (2.6x at 1x -> strictly 1.000x exact geometry at >= 12x!)
+        const mNow = Math.max(1.0, magnification);
+        const nakedEyeMoonScale = !spaceMode && mNow < 12.0
+          ? Math.pow(12.0 / mNow, 0.385)
+          : 1.0;
+        const rMoonSafe = D_MOON * Math.sin(exactAngHalfRad) * nakedEyeMoonScale;
         _moonPos.copy(_moonDirHoriz).multiplyScalar(D_MOON);
         planetRigs.updateCompanionMoon({
           visible: true,
@@ -676,8 +681,9 @@ export function createTargetDetailRenderer(renderer = null) {
     realPlanets.uniforms.uZenithWorld.value.set(0, 1, 0);
     realPlanets.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
 
-    const mwStrength = deepNight * (0.20 + wideBoost * 0.18 + (spaceMode ? 0.08 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starExposureDeltaEV * 0.35), 0.4, 2.2);
-    const dsoStrength = deepNight * (0.28 + (1.0 - wideBoost) * 0.24 + (spaceMode ? 0.12 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starExposureDeltaEV * 0.35), 0.4, 2.2);
+    // Subtle, realistic Milky Way & DSOs (never loud bright clouds at 1x!)
+    const mwStrength = deepNight * (0.052 + wideBoost * 0.032 + (spaceMode ? 0.035 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starExposureDeltaEV * 0.35), 0.4, 2.0);
+    const dsoStrength = deepNight * (0.065 + (1.0 - wideBoost) * 0.13 + (spaceMode ? 0.05 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starExposureDeltaEV * 0.35), 0.4, 2.0);
     deepSky.update({
       visible: deepNight > 0.02,
       milkyWayStrength: mwStrength,
@@ -689,6 +695,7 @@ export function createTargetDetailRenderer(renderer = null) {
     if (!spaceMode) {
       const moonAltDeg = Math.asin(THREE.MathUtils.clamp(_moonDirHoriz.y, -1, 1)) * RAD2DEG;
       const moonAbove = THREE.MathUtils.smoothstep(moonAltDeg, -2.5, 5.0);
+      const lunarGlowScale = 1.0 - THREE.MathUtils.smoothstep(magnification, 2.0, 7.5);
       groundHorizon.update({
         visible: true,
         sunDirHoriz: _sunDirHoriz,
@@ -696,6 +703,7 @@ export function createTargetDetailRenderer(renderer = null) {
         moonDirHoriz: _moonDirHoriz,
         moonIllum: cachedMoonIllum,
         moonAbove,
+        lunarGlowScale,
         skyOpacity: 1.0,
         groundOpacity: 1.0,
       });

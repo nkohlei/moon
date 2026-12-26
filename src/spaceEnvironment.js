@@ -184,9 +184,9 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       realPlanets.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
       realPlanets.points.visible = true;
 
-      // Real Milky Way shines delicately on dark wide-field nights & Space Mode, fading softly in twilight/daylight!
-      const mwStrength = deepNight * (0.20 + wideBoost * 0.18 + (spaceMode ? 0.08 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starEv * 0.35), 0.4, 2.2);
-      const dsoStrength = deepNight * (0.28 + (1.0 - wideBoost) * 0.24 + (spaceMode ? 0.12 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starEv * 0.35), 0.4, 2.2);
+      // Subtle, realistic Milky Way & DSOs (never loud neon clouds! Faint naked-eye whisper at 1x, emerging gently in telescope)
+      const mwStrength = deepNight * (0.052 + wideBoost * 0.032 + (spaceMode ? 0.035 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starEv * 0.35), 0.4, 2.0);
+      const dsoStrength = deepNight * (0.065 + (1.0 - wideBoost) * 0.13 + (spaceMode ? 0.05 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starEv * 0.35), 0.4, 2.0);
       deepSky.update({
         visible: deepNight > 0.02,
         milkyWayStrength: mwStrength,
@@ -221,8 +221,8 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     realPlanets.points.visible = overallOp > 0.02;
 
     // Subtle real Milky Way & DSOs emerge gracefully in dark Main Space & long-exposure Photo Mode
-    const mwSpace = THREE.MathUtils.clamp(0.09 + effEV * 0.075, 0.0, 0.42);
-    const dsoSpace = THREE.MathUtils.clamp(0.14 + effEV * 0.095, 0.0, 0.55);
+    const mwSpace = THREE.MathUtils.clamp(0.035 + effEV * 0.045, 0.0, 0.22);
+    const dsoSpace = THREE.MathUtils.clamp(0.045 + effEV * 0.060, 0.0, 0.28);
     deepSky.update({
       visible: mwSpace > 0.008 || dsoSpace > 0.008,
       milkyWayStrength: mwSpace,
@@ -247,7 +247,7 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       groundHorizon.update({ visible: false });
       return;
     }
-    const { topo, camera: cam, sunFromEarthDirScene, illumination = 0.5 } = opts;
+    const { topo, camera: cam, sunFromEarthDirScene, illumination = 0.5, magnification = 50 } = opts;
     groundHorizon.group.position.copy(cam.position);
     // Right-handed local observer horizontal basis: +X = East, +Y = Zenith/Up, +Z = South (-North)
     _southSceneVec.copy(topo.northTangentScene).negate();
@@ -279,6 +279,8 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     }
 
     const moonAbove = THREE.MathUtils.smoothstep(topo.altitudeDeg, -2.5, 5.0);
+    // Lunar aura ONLY at wide naked-eye views (1x-5x); strictly ZERO in telescope eyepiece (>= 8x -> crystal clear black sky!)
+    const lunarGlowScale = 1.0 - THREE.MathUtils.smoothstep(magnification, 2.0, 7.5);
 
     groundHorizon.update({
       visible: true,
@@ -287,6 +289,7 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       moonDirHoriz: _moonHorizVec,
       moonIllum: THREE.MathUtils.clamp(illumination, 0, 1),
       moonAbove,
+      lunarGlowScale,
       skyOpacity: 1.0,
       groundOpacity: 1.0,
     });

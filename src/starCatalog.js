@@ -540,28 +540,30 @@ void main() {
     twkChroma = vec3(1.0 + cw * 0.24 * brightLow, 1.0, 1.0 - cw * 0.24 * brightLow);
   }
 
-  // 4. Unified Physical Pogson Luminance & Optical PSF Sizing (exact parity with Planets!)
-  //    - Faint mag 5-13 stars: razor-crisp 1.1-1.6px pinpoints
-  //    - 1st/0th mag stars (Vega, Arcturus, Capella, Betelgeuse): radiant 3.6-5.2px
-  //    - Sirius (-1.44): unmistakable 7.2px diamond with delicate optical glare
-  float relBright = clamp(magDiff / max(6.8, uMagLimit + 1.0), 0.0, 1.2);
-  float absBrilliance = clamp((3.2 - effMag) / 5.2, 0.0, 1.6); // 0 at +3.2, 0.62 at 0.0, 0.89 at Sirius -1.44
-  float beacon = max(0.0, 0.5 - effMag); // extra optical glare only for mag < +0.5 (Arcturus, Canopus, Sirius)
+  // 4. Unified Physical Pogson Luminance with CRISP REAL PINPOINT SIZING!
+  //    Brightness (luminance) — NOT bloated giant circles — distinguishes bright stars from faint ones!
+  //    - Faint mag 5-13 stars: 1.05 - 1.35 px razor pinpoints
+  //    - Constellation stars (+2..+4): 1.55 - 2.10 px crisp points
+  //    - 1st/0th mag stars (Vega, Arcturus, Capella, Rigel): 2.35 - 2.85 px piercing diamonds
+  //    - Sirius (-1.44): 3.25 px incandescent blue-white diamond
+  float relBright = clamp(magDiff / max(6.8, uMagLimit + 1.0), 0.0, 1.15);
+  float absBrilliance = clamp((3.5 - effMag) / 5.5, 0.0, 1.45);
+  float beacon = max(0.0, 0.5 - effMag);
 
-  float basePx = mix(uMinSize, uMaxSize, pow(clamp(relBright, 0.0, 1.0), 1.65))
-    + pow(absBrilliance, 1.75) * 2.4
-    + beacon * 1.45;
-  gl_PointSize = vis > 0.004 ? clamp(basePx * uPointScale * uPixelRatio, 1.0, 48.0) : 0.0;
+  float basePx = mix(1.05, 2.35, pow(clamp(relBright, 0.0, 1.0), 1.55))
+    + pow(absBrilliance, 1.6) * 0.65
+    + clamp(beacon * 0.24, 0.0, 0.75);
+  gl_PointSize = vis > 0.004 ? clamp(basePx * uPointScale * uPixelRatio, 1.0, 12.0) : 0.0;
 
-  // Authentic Rayleigh horizon reddening + incandescent core lift on 0th/-1st mag stars
+  // Authentic Rayleigh horizon reddening + incandescent white-hot core on 0th/-1st mag stars
   vec3 warmShift = mix(vec3(1.0), vec3(1.12, 0.86, 0.60), horizRed);
   vec3 starRgb = aColor * warmShift * twkChroma;
-  float flux = (0.16 + pow(max(relBright, 0.0), 1.75) * 1.05 + pow(absBrilliance, 1.9) * 0.85) * uExposureGain * twkAmp;
+  float flux = (0.12 + pow(max(relBright, 0.0), 1.85) * 0.95 + pow(absBrilliance, 2.0) * 1.15 + beacon * 0.35) * uExposureGain * twkAmp;
 
-  vColor = mix(starRgb, vec3(1.0), clamp(absBrilliance * 0.34, 0.0, 0.48)) * flux;
-  vAlpha = vis * clamp((0.14 + pow(clamp(relBright, 0.0, 1.0), 0.95) * 0.82 + absBrilliance * 0.25) * twkAmp, 0.0, 1.0);
-  vCoreSharpness = mix(0.42, 0.24, clamp(absBrilliance * 0.75, 0.0, 1.0));
-  vGlare = clamp(beacon * 0.32, 0.0, 0.75);
+  vColor = mix(starRgb, vec3(1.0), clamp(absBrilliance * 0.38, 0.0, 0.55)) * flux;
+  vAlpha = vis * clamp((0.12 + pow(clamp(relBright, 0.0, 1.0), 1.05) * 0.82 + absBrilliance * 0.32) * twkAmp, 0.0, 1.0);
+  vCoreSharpness = mix(0.38, 0.26, clamp(absBrilliance * 0.8, 0.0, 1.0));
+  vGlare = clamp(beacon * 0.14, 0.0, 0.28);
 
   gl_Position = projectionMatrix * viewMatrix * wp;
   #include <logdepthbuf_vertex>
@@ -586,15 +588,15 @@ void main() {
   float r = length(d) * 2.0;
   if (r > 1.0) discard;
 
-  // Physical Gaussian/Airy pinpoint core + delicate optical glare skirt on 0th/-1st mag stars
+  // Physical Gaussian/Airy pinpoint core (crisp piercing point, zero bloated cotton-ball halo!)
   float core = exp(-r * r / max(0.04, vCoreSharpness * vCoreSharpness));
-  float halo = pow(max(0.0, 1.0 - r), 2.7) * (0.28 + vGlare * 0.45);
+  float halo = pow(max(0.0, 1.0 - r), 3.2) * (0.14 + vGlare * 0.24);
   float psf = clamp(core + halo, 0.0, 1.35);
 
   float alpha = psf * vAlpha * uOpacity;
   if (alpha < 0.004) discard;
 
-  gl_FragColor = vec4(vColor * (0.85 + core * 0.55), alpha);
+  gl_FragColor = vec4(vColor * (0.88 + core * 0.55), alpha);
 }
 `;
 
@@ -738,30 +740,30 @@ void main() {
   float magDiff = uMagLimit - effMag;
   float vis = smoothstep(-0.45, 1.15, magDiff) * aVisible;
 
-  // 3. IDENTICAL Pogson brilliance curve extended continuously to -4.6 mag (Venus) & -2.7 mag (Jupiter)!
-  float relBright = clamp(magDiff / max(6.8, uMagLimit + 1.0), 0.0, 1.35);
-  float absBrilliance = clamp((3.2 - effMag) / 5.2, 0.0, 2.0);
-  float beacon = max(0.0, 0.5 - effMag); // Saturn (+0.5)->0, Sirius(-1.44)->1.94, Jupiter(-2.6)->3.1, Venus(-4.4)->4.9!
+  // 3. IDENTICAL CRISP PINPOINT SIZING AS STARS — REAL BRIGHTNESS (LUMINANCE), NOT BLOATED DOT SIZE!
+  //    Every planet from Earth's surface looks like a piercing point of light:
+  //      Neptune (+7.8): 0 px at 1x (invisible), 1.2 px faint dot in binoculars/scope
+  //      Uranus  (+5.7): 1.2 px faint naked-eye pinpoint
+  //      Saturn  (+0.5): 2.6 px crisp steady golden point (matches 0th-1st mag stars!)
+  //      Jupiter (-2.6): 3.6 px intensely bright steady ivory diamond (stands out by brilliance, NOT huge size!)
+  //      Venus   (-4.4): 4.2 px blazing pure-white beacon (brightest point in the sky, STILL a crisp pinpoint!)
+  float relBright = clamp(magDiff / max(6.8, uMagLimit + 1.0), 0.0, 1.25);
+  float absBrilliance = clamp((3.5 - effMag) / 5.5, 0.0, 1.75);
+  float beacon = max(0.0, 0.5 - effMag);
 
-  // Smooth optical PSF diameter:
-  //   Neptune (+7.8 at magLim 9): ~1.8 px
-  //   Uranus (+5.7 at magLim 6.7): ~1.5 px
-  //   Saturn (+0.5): ~4.8 px (matches 0th-1st mag stars!)
-  //   Jupiter (-2.6): ~11.2 px (clearly outshines Sirius!)
-  //   Venus (-4.4): ~16.5 px (blazing beacon!)
-  float basePx = mix(1.15, 4.6, pow(clamp(relBright, 0.0, 1.0), 1.65))
-    + pow(absBrilliance, 1.65) * 2.3
-    + pow(beacon, 1.15) * 1.95;
-  gl_PointSize = vis > 0.004 ? clamp(basePx * uPointScale * uPixelRatio, 1.0, 56.0) : 0.0;
+  float basePx = mix(1.05, 2.35, pow(clamp(relBright, 0.0, 1.0), 1.55))
+    + pow(absBrilliance, 1.45) * 0.52
+    + clamp(beacon * 0.16, 0.0, 0.65);
+  gl_PointSize = vis > 0.004 ? clamp(basePx * uPointScale * uPixelRatio, 1.0, 14.0) : 0.0;
 
   vec3 warmShift = mix(vec3(1.0), vec3(1.12, 0.86, 0.60), horizRed);
   vec3 planetRgb = aColor * warmShift;
-  float flux = (0.16 + pow(max(relBright, 0.0), 1.75) * 1.05 + pow(absBrilliance, 1.85) * 0.90 + beacon * 0.22) * uExposureGain;
+  float flux = (0.12 + pow(max(relBright, 0.0), 1.85) * 0.95 + pow(absBrilliance, 2.0) * 1.25 + beacon * 0.52) * uExposureGain;
 
-  vColor = mix(planetRgb, vec3(1.0), clamp(absBrilliance * 0.30, 0.0, 0.52)) * flux;
-  vAlpha = vis * clamp(0.14 + pow(clamp(relBright, 0.0, 1.0), 0.95) * 0.82 + absBrilliance * 0.30, 0.0, 1.0);
-  vBeacon = clamp(beacon / 4.8, 0.0, 1.15);
-  vCoreSharpness = mix(0.40, 0.17, clamp(vBeacon * 0.85, 0.0, 0.88));
+  vColor = mix(planetRgb, vec3(1.0), clamp(absBrilliance * 0.36, 0.0, 0.62)) * flux;
+  vAlpha = vis * clamp(0.12 + pow(clamp(relBright, 0.0, 1.0), 1.05) * 0.82 + absBrilliance * 0.35, 0.0, 1.0);
+  vBeacon = clamp(beacon / 4.8, 0.0, 1.0);
+  vCoreSharpness = mix(0.36, 0.24, clamp(vBeacon * 0.8, 0.0, 0.8));
 
   gl_Position = projectionMatrix * viewMatrix * wp;
   #include <logdepthbuf_vertex>
@@ -786,17 +788,16 @@ void main() {
   float r = length(d) * 2.0;
   if (r > 1.0) discard;
 
-  // Crisp incandescent planetary core + authentic atmospheric/ocular glare aura for Venus & Jupiter!
-  float core = exp(-r * r / max(0.022, vCoreSharpness * vCoreSharpness));
-  float innerGlow = exp(-r * r * 9.5) * (0.35 + 0.55 * vBeacon);
-  float outerAura = pow(max(0.0, 1.0 - r), 2.8) * (0.22 + 0.58 * vBeacon);
-  float psf = clamp(core * 1.18 + innerGlow + outerAura, 0.0, 1.6);
+  // Razor-sharp incandescent planetary pinpoint + minimal crisp optical edge (ZERO giant fuzzy blob!)
+  float core = exp(-r * r / max(0.035, vCoreSharpness * vCoreSharpness));
+  float outerAura = pow(max(0.0, 1.0 - r), 3.4) * (0.14 + 0.22 * vBeacon);
+  float psf = clamp(core * 1.15 + outerAura, 0.0, 1.45);
 
-  vec3 col = mix(vColor, vec3(1.0), clamp(core * (0.35 + 0.40 * vBeacon), 0.0, 0.85));
+  vec3 col = mix(vColor, vec3(1.0), clamp(core * (0.38 + 0.35 * vBeacon), 0.0, 0.88));
   float alpha = clamp(psf * vAlpha * uOpacity, 0.0, 1.0);
   if (alpha < 0.004) discard;
 
-  gl_FragColor = vec4(col * (0.88 + core * 0.65), alpha);
+  gl_FragColor = vec4(col * (0.90 + core * 0.60), alpha);
 }
 `;
 

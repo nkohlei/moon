@@ -294,23 +294,24 @@ void main() {
     col = max(vec3(0.0), col + (detailFine * 1.65 + detailMed * 0.72) * uWaveletSharp * lumaMask);
   }
 
-  // 2c. Physical HDR Highlight Halation / Optical Bloom (Venus, Jupiter bright zones, subtle specular highlights)
+  // 2c. Tight Continuous Optical Micro-Halation (NEVER sparse wide-step taps that stamp 4 ghost dots around planets/stars!)
   float resScale = max(1.0, min(uResolution.x, uResolution.y) / 900.0);
-  if (uBloomStrength > 0.01) {
-    vec2 bStep = pxSize * (3.8 * resScale);
-    vec2 bStep2 = pxSize * (9.5 * resScale);
-    float bThresh = mix(0.54, 0.95, uSpaceMode);
+  float effBloom = uBloomStrength * (1.0 - uWideFieldBlend) * uBlend;
+  if (effBloom > 0.01) {
+    vec2 bStep = pxSize * (1.25 * resScale);
+    vec2 bStep2 = pxSize * (2.25 * resScale);
+    float bThresh = mix(0.75, 1.05, uSpaceMode);
     vec3 bAcc = vec3(0.0);
     bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep.x, 0.0), vec2(0.001), vec2(0.999))).rgb - bThresh);
     bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep.x, 0.0), vec2(0.001), vec2(0.999))).rgb - bThresh);
     bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(0.0, bStep.y), vec2(0.001), vec2(0.999))).rgb - bThresh);
     bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(0.0, bStep.y), vec2(0.001), vec2(0.999))).rgb - bThresh);
-    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep2.x, bStep2.y), vec2(0.001), vec2(0.999))).rgb - (bThresh - 0.06)) * 0.58;
-    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep2.x, bStep2.y), vec2(0.001), vec2(0.999))).rgb - (bThresh - 0.06)) * 0.58;
-    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep2.x, -bStep2.y), vec2(0.001), vec2(0.999))).rgb - (bThresh - 0.06)) * 0.58;
-    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep2.x, -bStep2.y), vec2(0.001), vec2(0.999))).rgb - (bThresh - 0.06)) * 0.58;
-    float bloomMul = mix(0.14, 0.095, uSpaceMode);
-    col += (bAcc * bloomMul) * uBloomStrength * uBlend;
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep2.x, bStep2.y), vec2(0.001), vec2(0.999))).rgb - bThresh) * 0.45;
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep2.x, bStep2.y), vec2(0.001), vec2(0.999))).rgb - bThresh) * 0.45;
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG + vec2(bStep2.x, -bStep2.y), vec2(0.001), vec2(0.999))).rgb - bThresh) * 0.45;
+    bAcc += max(vec3(0.0), texture2D(uSceneTex, clamp(uvG - vec2(bStep2.x, -bStep2.y), vec2(0.001), vec2(0.999))).rgb - bThresh) * 0.45;
+    float bloomMul = mix(0.08, 0.06, uSpaceMode);
+    col += (bAcc * bloomMul) * effBloom;
   }
 
   // 2d. Space Telescope Secondary-Mirror 4-Spoke Diffraction Spikes (Hubble-style!)
