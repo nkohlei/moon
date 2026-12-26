@@ -749,7 +749,9 @@ export function createSolarSystemPlanetRigs({
             state.position.y + posRj.y * rSafe,
             state.position.z + posRj.z * rSafe
           );
-          const moonR = Math.max(minMoonR, md.radiusRj * rSafe * 1.25);
+          // True physical Galilean moon radius (Io 0.0255 Rj .. Ganymede 0.0368 Rj),
+          // floored strictly at the optical Airy diffraction / 1-pixel visibility limit!
+          const moonR = Math.max(minMoonR, md.radiusRj * rSafe);
           entry.mesh.scale.setScalar(moonR);
 
           // Real-time transit shadow uniforms on Jupiter's cloud tops

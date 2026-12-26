@@ -656,10 +656,11 @@ void main() {
   float magDiff = uMagLimit - aMag;
   float vis = smoothstep(-1.0, 1.2, magDiff);
 
-  // Planets like Venus (-4.2) and Jupiter (-2.6) shine unmistakably brighter than any star!
+  // Calibrated optical PSF size for unresolved sub-pixel planets (matches bright stars cleanly,
+  // avoiding oversized dots that shrink jarring when handing off to the true-scale 3D globe!)
   float brilliance = clamp((2.5 - aMag) / 6.8, 0.0, 1.25);
-  float basePx = mix(2.8, 12.5, pow(clamp((magDiff + 1.2) / 11.5, 0.0, 1.0), 1.35)) + brilliance * 3.8;
-  gl_PointSize = vis > 0.005 ? clamp(basePx * uPointScale * uPixelRatio, 1.5, 64.0) : 0.0;
+  float basePx = mix(2.0, 6.2, pow(clamp((magDiff + 1.0) / 11.0, 0.0, 1.0), 1.35)) + brilliance * 1.45;
+  gl_PointSize = vis > 0.005 ? clamp(basePx * uPointScale * uPixelRatio, 1.4, 28.0) : 0.0;
 
   vColor = aColor * (0.72 + brilliance * 0.78) * clamp(uExposureGain, 0.45, 2.2);
   vAlpha = vis * clamp(0.42 + brilliance * 0.65, 0.0, 1.0);

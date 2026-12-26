@@ -310,13 +310,22 @@ export function createTargetDetailRenderer(renderer = null) {
     computeEqjToHorizQuaternion(simDate, latDeg, lonDeg, elevMeters, _eqjToHorizQuat);
     _skyQuat.copy(_eqjToHorizQuat);
 
-    // Match atmospheric refraction vertically at the target's altitude so background stars maintain
-    // 0.000" relative alignment with the target even near the horizon at 4000x!
-    const refracDeg = Number.isFinite(targetTelemetry.refractionDeg)
+    // Match atmospheric refraction vertically at the active view direction:
+    //   - Near selected target: exact targetTelemetry.refractionDeg (0.000" relative error)
+    //   - When freely panned far across the sky: exact Astronomy.Refraction at current look altitude!
+    const nearTargetCos = THREE.MathUtils.clamp(lookDirHoriz.dot(targetDir), -1, 1);
+    const refracAxisDir = nearTargetCos > 0.99 ? targetDir : lookDirHoriz;
+    const lookAltDeg = Math.asin(THREE.MathUtils.clamp(lookDirHoriz.y, -1, 1)) * RAD2DEG;
+    const localRefracDeg =
+      !spaceMode && lookAltDeg > -1.0
+        ? Astronomy.Refraction('normal', lookAltDeg)
+        : 0;
+    const targetRefracDeg = Number.isFinite(targetTelemetry.refractionDeg)
       ? targetTelemetry.refractionDeg
       : 0;
+    const refracDeg = nearTargetCos > 0.99 ? targetRefracDeg : localRefracDeg;
     if (Math.abs(refracDeg) > 1e-4) {
-      _refracAxis.crossVectors(targetDir, _upY);
+      _refracAxis.crossVectors(refracAxisDir, _upY);
       if (_refracAxis.lengthSq() > 1e-6) {
         _refracAxis.normalize();
         _refracQuat.setFromAxisAngle(_refracAxis, refracDeg * DEG2RAD);
@@ -397,7 +406,8 @@ export function createTargetDetailRenderer(renderer = null) {
       }
 
       const dSafe = planetSafeDistance(distAU);
-      const rSafe = dSafe * Math.tan(THREE.MathUtils.degToRad(Math.max(0.00005, angDiamDeg * 0.5)));
+      // Exact spherical angular radius geometry: R = D * sin(angRadiusRad)
+      const rSafe = dSafe * Math.sin(THREE.MathUtils.degToRad(Math.max(0.00005, angDiamDeg * 0.5)));
       _pPos.copy(_pDir).multiplyScalar(dSafe);
 
       let spinAngleRad = 0;
@@ -437,7 +447,9 @@ export function createTargetDetailRenderer(renderer = null) {
         }
       }
 
-      const minMoonR = dSafe * Math.tan(THREE.MathUtils.degToRad(0.42 / 3600));
+      // Dynamic ~1.1-pixel optical diffraction floor for Galilean moons (preserves true relative size at 1000x-4000x!)
+      const minMoonAngRad = THREE.MathUtils.degToRad((verticalFovDeg / viewportH) * 0.58);
+      const minMoonR = dSafe * Math.sin(minMoonAngRad);
       planetRigs.updatePlanet(p.id, {
         visible: true,
         position: _pPos,
@@ -505,7 +517,7 @@ export function createTargetDetailRenderer(renderer = null) {
         _moonQuat.setFromRotationMatrix(_moonBasisMat);
         _moonSun.copy(ephM.sunDirScene).applyMatrix4(_moonBasisMat).normalize();
 
-        const rMoonSafe = D_MOON * Math.tan(exactAngHalfRad);
+        const rMoonSafe = D_MOON * Math.sin(exactAngHalfRad);
         _moonPos.copy(_moonDirHoriz).multiplyScalar(D_MOON);
         planetRigs.updateCompanionMoon({
           visible: true,

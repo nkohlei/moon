@@ -23,6 +23,7 @@ import { createSolarSystemPlanetRigs, preloadPlanetTextures } from './planetMesh
 
 const EARTH_FAR_DISTANCE = 12200;
 const EARTH_FAR_RADIUS = 195;
+const EARTH_RADIUS_KM = 6371.0;
 const STAR_SKY_RADIUS = 26000;
 const PLANET_SKY_RADIUS = 25200;
 
@@ -219,13 +220,16 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
 
         if (pxSpan >= minResolvePx) {
           const dSky = 22000 + THREE.MathUtils.clamp(Math.log10(Math.max(0.2, distAU) / 0.2) * 1200, 0, 2600);
-          const rSky = dSky * Math.tan(THREE.MathUtils.degToRad(Math.max(0.00005, angDiamDeg * 0.5)));
+          // Exact spherical angular radius relation: R = D * sin(angRadiusRad)
+          const rSky = dSky * Math.sin(THREE.MathUtils.degToRad(Math.max(0.00005, angDiamDeg * 0.5)));
           _pPosEqj.copy(dir).multiplyScalar(dSky);
 
           const details = computePlanet3DDetailsEqj(p.id, lastSimDate);
           if (details) {
             _pSunWorld.copy(details.sunDirEqj).applyQuaternion(celestialSkyGroup.quaternion).normalize();
-            const minMoonR = dSky * Math.tan(THREE.MathUtils.degToRad(0.42 / 3600));
+            // Physical 1.15-pixel optical visibility floor for Galilean moons (zero bloating at high zoom!)
+            const minMoonAngRad = THREE.MathUtils.degToRad((effFovDeg / viewportH) * 0.60);
+            const minMoonR = dSky * Math.sin(minMoonAngRad);
             planetRigs3D.updatePlanet(p.id, {
               visible: true,
               position: _pPosEqj,
@@ -443,6 +447,11 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
 
     earthGroup.position.copy(ephemeris.earthDirScene).multiplyScalar(EARTH_FAR_DISTANCE);
     earthGroup.quaternion.copy(ephemeris.earthQuaternion);
+    // Exact real-time Earth angular diameter from Moon (varies smoothly from 2.05° at perigee to 1.79° at apogee!)
+    if (Number.isFinite(ephemeris.earthMoonDistKm) && ephemeris.earthMoonDistKm > 100000) {
+      const exactEarthR = EARTH_FAR_DISTANCE * (EARTH_RADIUS_KM / ephemeris.earthMoonDistKm);
+      earthMesh.scale.setScalar(exactEarthR / EARTH_FAR_RADIUS);
+    }
     sunDirUniform.value.copy(ephemeris.sunDirScene);
 
     // Rotate the real J2000 Hipparcos starfield & Solar System planets into exact Lunar ME/PA scene frame!
