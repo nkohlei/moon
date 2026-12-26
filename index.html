@@ -496,6 +496,63 @@
                 </div>
             </div>
 
+            <!-- Mid-Left Real Physical Compass Card (between Target and Horizon cards) -->
+            <section id="scope-compass-card" class="scope-card scope-compass-card" aria-label="Live Telescope Compass">
+                <div class="scope-compass-head">
+                    <span class="scope-k mono" data-i18n="scopeCompassLbl">PUSULA · BAKIŞ YÖNÜ</span>
+                    <span id="scope-compass-mode" class="scope-compass-mode mono">KİLİTLİ</span>
+                </div>
+                <div class="scope-compass-body">
+                    <div class="scope-compass-dial-wrap">
+                        <svg id="scope-compass-svg" class="scope-compass-svg" viewBox="0 0 180 180" aria-hidden="true">
+                            <defs>
+                                <radialGradient id="compassFaceGrad" cx="50%" cy="45%" r="55%">
+                                    <stop offset="0%" stop-color="#191e26" />
+                                    <stop offset="72%" stop-color="#0d1015" />
+                                    <stop offset="100%" stop-color="#06080b" />
+                                </radialGradient>
+                            </defs>
+                            <!-- Outer Metallic Housing Bezel -->
+                            <circle cx="90" cy="90" r="85" fill="url(#compassFaceGrad)" stroke="rgba(255,255,255,0.22)" stroke-width="1.5" />
+                            <circle cx="90" cy="90" r="79.5" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="0.8" />
+                            <!-- Rotating Rose & Degree Ring -->
+                            <g id="scope-compass-dial" transform="rotate(0 90 90)">
+                                <g id="scope-compass-ticks"></g>
+                                <!-- Inner Subtle Ring -->
+                                <circle cx="90" cy="90" r="46" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="0.7" />
+                                <!-- Classic 4-Point Faceted Compass Rose -->
+                                <polygon points="90,34 95,90 90,85" fill="#e55245" />
+                                <polygon points="90,34 85,90 90,85" fill="#b9362b" />
+                                <polygon points="90,146 95,90 90,95" fill="rgba(225,232,242,0.82)" />
+                                <polygon points="90,146 85,90 90,95" fill="rgba(140,150,166,0.58)" />
+                                <polygon points="134,90 90,85.5 94,90" fill="rgba(220,228,240,0.48)" />
+                                <polygon points="134,90 90,94.5 94,90" fill="rgba(130,140,155,0.30)" />
+                                <polygon points="46,90 90,85.5 86,90" fill="rgba(220,228,240,0.48)" />
+                                <polygon points="46,90 90,94.5 86,90" fill="rgba(130,140,155,0.30)" />
+                                <!-- Optional Target Bearing Indicator Pip on Outer Rim -->
+                                <circle id="scope-compass-target-pip" cx="90" cy="11.5" r="2.7" fill="#7ce0a8" stroke="#080b0f" stroke-width="1" opacity="0" />
+                            </g>
+                            <!-- Fixed Top Lubber Triangle & Subtle Sightline -->
+                            <polygon points="90,1.5 85.2,9.5 94.8,9.5" fill="#f5f7fa" />
+                            <line x1="90" y1="11" x2="90" y2="26" stroke="rgba(255,255,255,0.45)" stroke-width="1.1" />
+                            <!-- Central Brass/Steel Pivot Cap -->
+                            <circle cx="90" cy="90" r="4.6" fill="#181c22" stroke="rgba(255,255,255,0.62)" stroke-width="1.2" />
+                            <circle cx="90" cy="90" r="1.6" fill="#eef2f8" />
+                        </svg>
+                    </div>
+                    <div class="scope-compass-readout mono">
+                        <div class="scope-compass-hdg">
+                            <span id="scope-compass-deg" class="scope-compass-deg">000.0°</span>
+                            <span id="scope-compass-cardinal" class="scope-compass-cardinal">K</span>
+                        </div>
+                        <div class="scope-compass-alt-row">
+                            <span class="scope-k" data-i18n="scopeAlt">İRTİFA</span>
+                            <span id="scope-compass-alt" class="scope-compass-alt">+0.0°</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
             <!-- Bottom-Left Frosted-Glass Horizon & Optics Telemetry Card (Click to transition to 3D Celestial Hemisphere View) -->
             <section id="scope-tele-bl" class="scope-card scope-tele-bl scope-tele-bl-interactive" role="button" tabindex="0" aria-label="Horizon and Optics Telemetry — Open 3D Sky Dome">
                 <div class="scope-bl-trigger-bar">

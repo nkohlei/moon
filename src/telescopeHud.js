@@ -121,6 +121,15 @@ export function createTelescopeHUD({
   const locReadoutEl = document.getElementById('scope-loc-readout');
   const driftBadgeEl = document.getElementById('scope-drift-badge');
 
+  // Mid-Left Physical Compass Elements
+  const compassDialEl = document.getElementById('scope-compass-dial');
+  const compassTicksEl = document.getElementById('scope-compass-ticks');
+  const compassTargetPipEl = document.getElementById('scope-compass-target-pip');
+  const compassDegEl = document.getElementById('scope-compass-deg');
+  const compassCardEl = document.getElementById('scope-compass-cardinal');
+  const compassAltEl = document.getElementById('scope-compass-alt');
+  const compassModeEl = document.getElementById('scope-compass-mode');
+
   // Below-Horizon Overlay Banner
   const horizonBannerEl = document.getElementById('scope-below-horizon');
   const horizonAltTextEl = document.getElementById('scope-horizon-alt-text');
@@ -167,6 +176,83 @@ export function createTelescopeHUD({
   let currentSearchItems = [];
   let highlightedIdx = -1;
   const targetBtns = new Map();
+
+  function buildCompassTicks() {
+    if (!compassTicksEl) return;
+    const lang = getLang();
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    compassTicksEl.innerHTML = '';
+
+    const cardLabels = lang === 'tr'
+      ? { 0: 'K', 45: 'KD', 90: 'D', 135: 'GD', 180: 'G', 225: 'GB', 270: 'B', 315: 'KB' }
+      : { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
+
+    for (let deg = 0; deg < 360; deg += 5) {
+      const rad = ((deg - 90) * Math.PI) / 180;
+      const cosA = Math.cos(rad);
+      const sinA = Math.sin(rad);
+      const isCardinal = deg % 90 === 0;
+      const isInter = deg % 45 === 0 && !isCardinal;
+      const isMajor = deg % 15 === 0;
+
+      const rOut = 78.5;
+      const rIn = isCardinal ? 68.5 : isInter ? 70.5 : isMajor ? 72.5 : 75.0;
+
+      const line = document.createElementNS(SVG_NS, 'line');
+      line.setAttribute('x1', (90 + cosA * rIn).toFixed(2));
+      line.setAttribute('y1', (90 + sinA * rIn).toFixed(2));
+      line.setAttribute('x2', (90 + cosA * rOut).toFixed(2));
+      line.setAttribute('y2', (90 + sinA * rOut).toFixed(2));
+      line.setAttribute(
+        'stroke',
+        deg === 0
+          ? '#e55245'
+          : isCardinal
+            ? 'rgba(255,255,255,0.88)'
+            : isMajor
+              ? 'rgba(255,255,255,0.46)'
+              : 'rgba(255,255,255,0.20)'
+      );
+      line.setAttribute('stroke-width', isCardinal ? '1.6' : isMajor ? '1.0' : '0.65');
+      compassTicksEl.appendChild(line);
+
+      if (cardLabels[deg]) {
+        const rTxt = isCardinal ? 57.5 : 61.5;
+        const tx = 90 + cosA * rTxt;
+        const ty = 90 + sinA * rTxt;
+        const txt = document.createElementNS(SVG_NS, 'text');
+        txt.setAttribute('x', tx.toFixed(2));
+        txt.setAttribute('y', ty.toFixed(2));
+        txt.setAttribute('text-anchor', 'middle');
+        txt.setAttribute('dominant-baseline', 'central');
+        txt.setAttribute('transform', `rotate(${deg} ${tx.toFixed(2)} ${ty.toFixed(2)})`);
+        txt.setAttribute('font-family', 'JetBrains Mono, ui-monospace, monospace');
+        txt.setAttribute('font-size', isCardinal ? '11.2' : '7.4');
+        txt.setAttribute('font-weight', isCardinal ? '700' : '500');
+        txt.setAttribute(
+          'fill',
+          deg === 0 ? '#e55245' : isCardinal ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.52)'
+        );
+        txt.textContent = cardLabels[deg];
+        compassTicksEl.appendChild(txt);
+      } else if (deg % 30 === 0) {
+        const rNum = 63.0;
+        const nx = 90 + cosA * rNum;
+        const ny = 90 + sinA * rNum;
+        const num = document.createElementNS(SVG_NS, 'text');
+        num.setAttribute('x', nx.toFixed(2));
+        num.setAttribute('y', ny.toFixed(2));
+        num.setAttribute('text-anchor', 'middle');
+        num.setAttribute('dominant-baseline', 'central');
+        num.setAttribute('transform', `rotate(${deg} ${nx.toFixed(2)} ${ny.toFixed(2)})`);
+        num.setAttribute('font-family', 'JetBrains Mono, ui-monospace, monospace');
+        num.setAttribute('font-size', '6.6');
+        num.setAttribute('fill', 'rgba(255,255,255,0.34)');
+        num.textContent = String(deg);
+        compassTicksEl.appendChild(num);
+      }
+    }
+  }
 
   function buildTargetGrid() {
     if (!targetGridEl) return;
@@ -708,20 +794,60 @@ export function createTelescopeHUD({
   }
 
   /**
-   * Throttled (~12 Hz) live astronomical telemetry DOM update.
+   * Live 60 FPS physical compass dial update + throttled (~12 Hz) DOM telemetry update.
    */
   function updateTelemetry(frameState, nowMs) {
     if (!frameState || !frameState.telemetry) return;
-    if (nowMs - lastUiUpdateMs < 85) return;
-    lastUiUpdateMs = nowMs;
 
     const lang = getLang();
     const topo = frameState.telemetry;
+    const liveAzDeg = Number.isFinite(frameState.viewAzDeg) ? frameState.viewAzDeg : topo.azimuthDeg;
+    const liveAltDeg = Number.isFinite(frameState.viewAltDeg) ? frameState.viewAltDeg : topo.altitudeDeg;
+    const isFreeLook = Boolean(frameState.isPannedAway);
+
+    // 60 FPS buttery smooth physical compass needle / dial rotation
+    if (compassDialEl) {
+      compassDialEl.setAttribute('transform', `rotate(${(-liveAzDeg).toFixed(2)} 90 90)`);
+    }
+    if (compassTargetPipEl) {
+      const pipRad = ((topo.azimuthDeg - 90) * Math.PI) / 180;
+      compassTargetPipEl.setAttribute('cx', (90 + Math.cos(pipRad) * 79.5).toFixed(2));
+      compassTargetPipEl.setAttribute('cy', (90 + Math.sin(pipRad) * 79.5).toFixed(2));
+      compassTargetPipEl.setAttribute('opacity', isFreeLook ? '0.92' : '0');
+    }
+
+    if (nowMs - lastUiUpdateMs < 85) return;
+    lastUiUpdateMs = nowMs;
+
     const eph = frameState.ephemeris;
     const spec = frameState.targetSpec;
     const tId = frameState.targetId;
     const isMoon = tId === 'moon';
     const isIss = tId === 'iss';
+
+    // When user pans/interacts with the sky, target button is no longer highlighted as selected!
+    for (const [id, refs] of targetBtns.entries()) {
+      refs.btn.classList.toggle('active', !isFreeLook && id === tId);
+    }
+
+    // Update live compass numeric heading & mode badge
+    const liveCard = formatCardinalAz(liveAzDeg, lang);
+    if (compassDegEl) {
+      compassDegEl.textContent = `${liveAzDeg.toFixed(1).padStart(5, '0')}°`;
+    }
+    if (compassCardEl) {
+      compassCardEl.textContent = liveCard;
+    }
+    if (compassAltEl) {
+      const aSign = liveAltDeg >= 0 ? '+' : '';
+      compassAltEl.textContent = `${aSign}${liveAltDeg.toFixed(1)}°`;
+    }
+    if (compassModeEl) {
+      compassModeEl.classList.toggle('free', isFreeLook);
+      compassModeEl.textContent = isFreeLook
+        ? (lang === 'tr' ? 'SERBEST' : 'FREE')
+        : (lang === 'tr' ? 'KİLİTLİ' : 'LOCKED');
+    }
 
     if (spec) {
       if (targetNameEl) targetNameEl.textContent = lang === 'tr' ? spec.nameTr : spec.nameEn;
@@ -785,17 +911,19 @@ export function createTelescopeHUD({
     }
 
     const isSpace = frameState.platformMode === 'space';
-    const card = formatCardinalAz(topo.azimuthDeg, lang);
-    if (azValEl) azValEl.textContent = `${topo.azimuthDeg.toFixed(1)}° ${card}`;
+    const liveAirmass = liveAltDeg > 1.0
+      ? Math.min(35.0, 1.0 / (Math.sin((liveAltDeg * Math.PI) / 180) + 0.025 * Math.exp(-11 * Math.sin((liveAltDeg * Math.PI) / 180))))
+      : (isFreeLook ? NaN : topo.airmass);
+    if (azValEl) azValEl.textContent = `${liveAzDeg.toFixed(1)}° ${liveCard}`;
     if (altValEl) {
-      const sign = topo.altitudeDeg >= 0 ? '+' : '';
-      altValEl.textContent = `${sign}${topo.altitudeDeg.toFixed(1)}°`;
-      altValEl.classList.toggle('warn', !isSpace && !topo.isAboveHorizon);
+      const sign = liveAltDeg >= 0 ? '+' : '';
+      altValEl.textContent = `${sign}${liveAltDeg.toFixed(1)}°`;
+      altValEl.classList.toggle('warn', !isSpace && liveAltDeg < 0);
     }
     if (airmassEl) {
       airmassEl.textContent = isSpace
         ? (lang === 'tr' ? '0.00× (Vakum)' : '0.00× (Vacuum)')
-        : (topo.isAboveHorizon ? `${topo.airmass.toFixed(2)}×` : '—');
+        : (liveAltDeg > 0 && Number.isFinite(liveAirmass) ? `${liveAirmass.toFixed(2)}×` : '—');
     }
     if (skyCondEl) {
       skyCondEl.textContent = isSpace
@@ -1021,6 +1149,7 @@ export function createTelescopeHUD({
   });
 
   buildTargetGrid();
+  buildCompassTicks();
   updateSearchPlaceholder();
   resizeReticle();
 
@@ -1030,6 +1159,7 @@ export function createTelescopeHUD({
     resizeReticle,
     refreshLang: () => {
       buildTargetGrid();
+      buildCompassTicks();
       updateSearchPlaceholder();
       syncControlsFromState(telescopeController.getStateSnapshot());
     },

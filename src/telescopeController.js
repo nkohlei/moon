@@ -23,7 +23,8 @@ export const SPACE_OPTICS_PRESETS = [
   { id: 'ultra', mag: 2000, labelTr: '2000× Derin', labelEn: '2000× Deep' },
 ];
 
-const AFOV_DEG = 52.0;        // Authentic Plössl / Nagler-class eyepiece apparent field of view
+const AFOV_DEG = 52.0;        // Authentic Plössl / Nagler-class eyepiece apparent field of view (>= 14x)
+const NAKED_EYE_1X_FOV_DEG = 22.0; // True 1:1 perceptual human-eye vertical FOV on display (~55mm lens, realistic Moon size!)
 const FIELD_STOP_FRAC = 0.915;// Circular eyepiece diameter as fraction of min viewport dimension
 const MIN_MAG = 1;
 const GROUND_MAX_MAG = 400;
@@ -173,7 +174,15 @@ export function createTelescopeController({
   }
 
   function getTrueFovDeg(mag = magnification) {
-    return AFOV_DEG / THREE.MathUtils.clamp(mag, MIN_MAG, getMaxMag());
+    const m = THREE.MathUtils.clamp(mag, MIN_MAG, getMaxMag());
+    // Smooth, strictly monotonic transition from true 1:1 naked-eye perspective (22° at 1×,
+    // realistic lunar apparent size on screen) to authentic 52° Plössl eyepiece optics at >= 14×!
+    if (m < 14.0) {
+      const t = (m - 1.0) / 13.0;
+      const effAfov = NAKED_EYE_1X_FOV_DEG + (AFOV_DEG - NAKED_EYE_1X_FOV_DEG) * Math.pow(t, 1.35);
+      return effAfov / m;
+    }
+    return AFOV_DEG / m;
   }
 
   function computeCameraVerticalFovDeg(mag = magnification) {
@@ -1085,7 +1094,9 @@ export function createTelescopeController({
     }
 
     const tfovDeg = getTrueFovDeg(magnification);
-    const isPannedAway = Math.hypot(panAzRad, panAltRad) > THREE.MathUtils.degToRad(1.5) || !trackingLocked;
+    const panSepRad = Math.hypot(panAzRad, panAltRad);
+    const panReleaseThresh = THREE.MathUtils.degToRad(Math.min(0.4, Math.max(0.02, tfovDeg * 0.12)));
+    const isPannedAway = panSepRad > panReleaseThresh || !trackingLocked;
     return {
       mode,
       blend,

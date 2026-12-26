@@ -2824,6 +2824,111 @@ body.telescope-dragging #lunar-canvas {
   padding: 11px 14px;
 }
 
+/* Mid-Left Real Physical Compass Card (between Top-Left & Bottom-Left cards) */
+.scope-compass-card {
+  top: 50%;
+  left: 16px;
+  transform: translateY(-50%);
+  width: 262px;
+  padding: 10px 14px 11px;
+}
+
+.scope-compass-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.scope-compass-mode {
+  font-size: 0.52rem;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.58);
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.scope-compass-mode.free {
+  color: #f4d38a;
+  border-color: rgba(244, 211, 138, 0.36);
+  background: rgba(244, 211, 138, 0.08);
+}
+
+.scope-compass-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.scope-compass-dial-wrap {
+  width: 158px;
+  height: 158px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scope-compass-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.55));
+}
+
+.scope-compass-readout {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.scope-compass-hdg {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.scope-compass-deg {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.96);
+  letter-spacing: 0.03em;
+}
+
+.scope-compass-cardinal {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #e55245;
+  letter-spacing: 0.06em;
+}
+
+.scope-compass-alt-row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.scope-compass-alt {
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+@media (min-width: 901px) and (max-height: 760px) {
+  .scope-compass-card {
+    padding: 8px 12px 9px;
+  }
+  .scope-compass-dial-wrap {
+    width: 122px;
+    height: 122px;
+  }
+}
+
 .scope-kv-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -3691,6 +3796,43 @@ body.telescope-mode-active .time-console {
     right: 10px;
     width: auto;
     padding: 7px 10px;
+  }
+
+  .scope-compass-card {
+    top: calc(134px + env(safe-area-inset-top, 0px));
+    left: 10px;
+    transform: none;
+    width: 112px;
+    padding: 6px 8px;
+  }
+
+  .scope-compass-head {
+    display: none;
+  }
+
+  .scope-compass-dial-wrap {
+    width: 82px;
+    height: 82px;
+  }
+
+  .scope-compass-readout {
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding-top: 4px;
+  }
+
+  .scope-compass-deg {
+    font-size: 0.72rem;
+  }
+
+  .scope-compass-cardinal,
+  .scope-compass-alt {
+    font-size: 0.62rem;
+  }
+
+  .scope-compass-alt-row .scope-k {
+    display: none;
   }
 
   .scope-tele-bl .scope-kv-grid {
