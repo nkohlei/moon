@@ -36,10 +36,32 @@ import { createSolarSystemPlanetRigs } from './planetMeshes.js';
 
 const D_ISS = 6.0;
 const D_MOON = 8.0;
+const D_SUN = 26.0;
+const SUN_RADIUS_KM = 695700.0;
 const ISS_MODEL_URL = '/models/iss.glb';
 const AU_KM = 149597870.7;
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
+
+function createSolarCoronaTexture() {
+  const size = 256;
+  const mid = size / 2;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(mid, mid, 0, mid, mid, mid);
+  g.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  g.addColorStop(0.18, 'rgba(255, 252, 244, 0.92)');
+  g.addColorStop(0.36, 'rgba(255, 240, 212, 0.42)');
+  g.addColorStop(0.68, 'rgba(220, 232, 255, 0.08)');
+  g.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 function planetSafeDistance(distAU) {
   return 10.0 + THREE.MathUtils.clamp(Math.log10(Math.max(0.2, distAU) / 0.2) * 2.3, 0, 5.5);
@@ -119,7 +141,7 @@ export function createTargetDetailRenderer(renderer = null) {
   const vacuumAmbient = new THREE.AmbientLight(0x0c1018, 0.024);
   targetScene.add(vacuumAmbient);
 
-  // --- SIMULTANEOUS 7-PLANET 3D RIG + 3D COMPANION MOON ---
+  // --- SIMULTANEOUS 7-PLANET 3D RIG + 3D COMPANION MOON + REAL PHYSICAL 3D SUN ---
   const planetRigs = createSolarSystemPlanetRigs({
     maxAnisotropy,
     sphereWidthSegs: 112,
@@ -127,6 +149,29 @@ export function createTargetDetailRenderer(renderer = null) {
     includeCompanionMoon: true,
   });
   targetScene.add(planetRigs.rootGroup);
+
+  const sunTargetGroup = new THREE.Group();
+  sunTargetGroup.name = 'RealPhysicalSun3D';
+  sunTargetGroup.visible = false;
+  const sunPhotosphere = new THREE.Mesh(
+    new THREE.SphereGeometry(1.0, 48, 36),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.995, 0.97), toneMapped: false })
+  );
+  sunPhotosphere.frustumCulled = false;
+  sunTargetGroup.add(sunPhotosphere);
+  const sunCorona = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: createSolarCoronaTexture(),
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    })
+  );
+  sunCorona.scale.set(5.6, 5.6, 1);
+  sunCorona.frustumCulled = false;
+  sunTargetGroup.add(sunCorona);
+  targetScene.add(sunTargetGroup);
 
   // --- OFFICIAL NASA 3D ISS MODEL (GLTFLoader + Local Draco WASM Decoder) ---
   const issGroup = new THREE.Group();
@@ -261,6 +306,9 @@ export function createTargetDetailRenderer(renderer = null) {
   const _moonPos = new THREE.Vector3();
   const _moonCoarseEqj = new THREE.Vector3();
   const _moonDirHoriz = new THREE.Vector3();
+  const _sunEqj = new THREE.Vector3();
+  const _sunDirHoriz = new THREE.Vector3();
+  const _refracAxisBlend = new THREE.Vector3();
   const _rendered3DPlanetIds = new Set();
 
   let lastCoarseSimMs = NaN;
@@ -271,6 +319,8 @@ export function createTargetDetailRenderer(renderer = null) {
 
   let lastMoonCoarseSimMs = NaN;
   let cachedMoonAngDiamDeg = 0.52;
+  let lastSunCoarseSimMs = NaN;
+  let cachedSunAngHalfRad = THREE.MathUtils.degToRad(0.266);
 
   function updateTargetScene({
     targetTelemetry,
@@ -303,33 +353,40 @@ export function createTargetDetailRenderer(renderer = null) {
     const latDeg = targetTelemetry.latDeg;
     const lonDeg = targetTelemetry.lonDeg;
     const elevMeters = targetTelemetry.elevMeters || 0;
-    const targetDir = targetTelemetry.targetDirHoriz;
+    // In Orbital Space Telescope mode there is ZERO atmosphere -> use unrefracted geometric targetDir!
+    const targetDir =
+      spaceMode && targetTelemetry.targetDirHorizGeo
+        ? targetTelemetry.targetDirHorizGeo
+        : targetTelemetry.targetDirHoriz;
 
     // 1. Align real 41,411-star Hipparcos catalog & fallback distant planet dots to observer's
     //    exact right-handed Horizontal sky frame (+X=East, +Y=Up, -Z=North, det=+1, 0.000" error!)
     computeEqjToHorizQuaternion(simDate, latDeg, lonDeg, elevMeters, _eqjToHorizQuat);
     _skyQuat.copy(_eqjToHorizQuat);
 
-    // Match atmospheric refraction vertically at the active view direction:
-    //   - Near selected target: exact targetTelemetry.refractionDeg (0.000" relative error)
-    //   - When freely panned far across the sky: exact Astronomy.Refraction at current look altitude!
-    const nearTargetCos = THREE.MathUtils.clamp(lookDirHoriz.dot(targetDir), -1, 1);
-    const refracAxisDir = nearTargetCos > 0.99 ? targetDir : lookDirHoriz;
-    const lookAltDeg = Math.asin(THREE.MathUtils.clamp(lookDirHoriz.y, -1, 1)) * RAD2DEG;
-    const localRefracDeg =
-      !spaceMode && lookAltDeg > -1.0
-        ? Astronomy.Refraction('normal', lookAltDeg)
+    // In Ground Mode only (strictly ZERO in orbital Space Mode!), smoothly match atmospheric
+    // refraction vertically with zero discontinuity anywhere during 360° free panning!
+    if (!spaceMode) {
+      const nearTargetCos = THREE.MathUtils.clamp(lookDirHoriz.dot(targetDir), -1, 1);
+      const targetBlend = THREE.MathUtils.smoothstep(nearTargetCos, 0.96, 0.998);
+      const lookAltDeg = Math.asin(THREE.MathUtils.clamp(lookDirHoriz.y, -1, 1)) * RAD2DEG;
+      const localRefracDeg =
+        lookAltDeg > -1.0
+          ? Astronomy.Refraction('normal', Math.max(-0.5, lookAltDeg)) *
+            THREE.MathUtils.smoothstep(lookAltDeg, -1.0, 0.0)
+          : 0;
+      const targetRefracDeg = Number.isFinite(targetTelemetry.refractionDeg)
+        ? targetTelemetry.refractionDeg
         : 0;
-    const targetRefracDeg = Number.isFinite(targetTelemetry.refractionDeg)
-      ? targetTelemetry.refractionDeg
-      : 0;
-    const refracDeg = nearTargetCos > 0.99 ? targetRefracDeg : localRefracDeg;
-    if (Math.abs(refracDeg) > 1e-4) {
-      _refracAxis.crossVectors(refracAxisDir, _upY);
-      if (_refracAxis.lengthSq() > 1e-6) {
-        _refracAxis.normalize();
-        _refracQuat.setFromAxisAngle(_refracAxis, refracDeg * DEG2RAD);
-        _skyQuat.premultiply(_refracQuat);
+      const refracDeg = THREE.MathUtils.lerp(localRefracDeg, targetRefracDeg, targetBlend);
+      if (Math.abs(refracDeg) > 1e-4) {
+        _refracAxisBlend.copy(lookDirHoriz).lerp(targetDir, targetBlend).normalize();
+        _refracAxis.crossVectors(_refracAxisBlend, _upY);
+        if (_refracAxis.lengthSq() > 1e-6) {
+          _refracAxis.normalize();
+          _refracQuat.setFromAxisAngle(_refracAxis, refracDeg * DEG2RAD);
+          _skyQuat.premultiply(_refracQuat);
+        }
       }
     }
     starDome.quaternion.copy(_skyQuat);
@@ -531,6 +588,26 @@ export function createTargetDetailRenderer(renderer = null) {
       }
     } else {
       planetRigs.updateCompanionMoon(null);
+    }
+
+    // 4b. Real Physical 3D Sun (visible during 360° free panning, Mercury/Venus transits, & Solar Eclipses!)
+    if (!Number.isFinite(lastSunCoarseSimMs) || Math.abs(simMs - lastSunCoarseSimMs) > 15000) {
+      lastSunCoarseSimMs = simMs;
+      const aTimeS = Astronomy.MakeTime(simDate);
+      const gs = Astronomy.GeoVector(Astronomy.Body.Sun, aTimeS, true);
+      const gsLen = Math.max(1e-5, Math.hypot(gs.x, gs.y, gs.z));
+      _sunEqj.set(gs.x / gsLen, gs.y / gsLen, gs.z / gsLen);
+      cachedSunAngHalfRad = Math.asin(THREE.MathUtils.clamp(SUN_RADIUS_KM / (gsLen * AU_KM), 0, 1));
+    }
+    _sunDirHoriz.copy(_sunEqj).applyQuaternion(_skyQuat).normalize();
+    const sunSep = Math.acos(THREE.MathUtils.clamp(_sunDirHoriz.dot(lookDirHoriz), -1, 1));
+    if (sunSep <= fovMarginRad + cachedSunAngHalfRad * 4.5 + THREE.MathUtils.degToRad(0.5)) {
+      const rSunSafe = D_SUN * Math.sin(cachedSunAngHalfRad);
+      sunTargetGroup.visible = true;
+      sunTargetGroup.position.copy(_sunDirHoriz).multiplyScalar(D_SUN);
+      sunTargetGroup.scale.setScalar(rSunSafe);
+    } else {
+      sunTargetGroup.visible = false;
     }
 
     // 5. Photometric telescopic starfield exposure

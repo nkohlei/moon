@@ -144,8 +144,13 @@ export function computeRealTimeEphemeris(date = new Date(), moonRadiusUnits = 5)
   const eqjToSceneMatrix = new THREE.Matrix4().makeBasis(eqjBasisXScene, eqjBasisYScene, eqjBasisZScene);
   const eqjToSceneQuaternion = new THREE.Quaternion().setFromRotationMatrix(eqjToSceneMatrix);
 
-  // Exact Sun direction in Lunar ME/PA Scene Frame
+  // Exact Sun direction in Lunar ME/PA Scene Frame (selenocentric = from Moon)
   const sunDirScene = eqjToScene(sunFromMoonEQJ).normalize();
+  // Exact Geocentric Sun direction in Lunar ME/PA Scene Frame (from Earth, for Moon Telescope eclipses!)
+  const gSunLen = Math.max(1e-6, Math.hypot(gSun.x, gSun.y, gSun.z));
+  const sunFromEarthDirScene = eqjToScene(
+    new THREE.Vector3(gSun.x / gSunLen, gSun.y / gSunLen, gSun.z / gSunLen)
+  ).normalize();
   const subsolarLatDeg = Math.asin(THREE.MathUtils.clamp(sunDirScene.y, -1, 1)) * RAD2DEG;
   const subsolarLonDeg = Math.atan2(sunDirScene.x, sunDirScene.z) * RAD2DEG;
 
@@ -210,6 +215,7 @@ export function computeRealTimeEphemeris(date = new Date(), moonRadiusUnits = 5)
 
     // Sun in Lunar ME/PA Scene Frame
     sunDirScene,
+    sunFromEarthDirScene,
     subsolarLatDeg,
     subsolarLonDeg,
     sunDistKm,

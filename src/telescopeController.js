@@ -309,7 +309,12 @@ export function createTelescopeController({
    */
   function buildHorizPointingBasis(topo) {
     const baseAz = topo.azimuthDeg * DEG2RAD;
-    const baseAlt = topo.altitudeDeg * DEG2RAD;
+    // In Orbital Space Telescope mode there is ZERO atmosphere -> use unrefracted geometric altitude!
+    const useAltDeg =
+      platformMode === 'space' && Number.isFinite(topo.geoAltitudeDeg)
+        ? topo.geoAltitudeDeg
+        : topo.altitudeDeg;
+    const baseAlt = useAltDeg * DEG2RAD;
 
     let viewAz = baseAz;
     let viewAlt = baseAlt;
@@ -697,7 +702,11 @@ export function createTelescopeController({
         THREE.MathUtils.clamp(latestTelemetry.moonDirFromObserver.dot(latestTelemetry.zenithScene), -1, 1)
       );
     }
-    return (latestTelemetry.altitudeDeg || 0) * DEG2RAD;
+    const useAltDeg =
+      platformMode === 'space' && Number.isFinite(latestTelemetry.geoAltitudeDeg)
+        ? latestTelemetry.geoAltitudeDeg
+        : latestTelemetry.altitudeDeg;
+    return (useAltDeg || 0) * DEG2RAD;
   }
 
   // --- INTERACTIVE EYEPIECE SLEW & OPTICAL ZOOM INPUTS (100% UNRESTRICTED 360° FREE PANNING!) ---
@@ -1051,6 +1060,9 @@ export function createTelescopeController({
       siteId,
       hasGpsFix,
       observerName,
+      observerLat,
+      observerLon,
+      observerElevM,
       driftArcsecPerSec: lastDriftRateArcsecPerSec,
       transitSec: (tfovDeg * 3600) / Math.max(0.5, lastDriftRateArcsecPerSec),
       trackingLocked,

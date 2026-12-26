@@ -388,13 +388,18 @@ export function computeSinglePlanetSelenocentricEqj(planetId, date, targetDir = 
  * (~2.5x faster than full topocentric Equator+Horizon), ideal for background dot placement &
  * wide-angle FOV proximity culling before promoting in-FOV planets to per-frame exact 3D.
  */
-export function computeCoarsePlanetsEqj(date, prevMagCache = null) {
+export function computeCoarsePlanetsEqj(date, prevMagCache = null, mode = 'topocentric') {
   const aTime = Astronomy.MakeTime(date);
+  const isSelenocentric = mode === 'selenocentric';
+  const gMoon = isSelenocentric ? Astronomy.GeoVector(Astronomy.Body.Moon, aTime, true) : null;
   const out = [];
   for (let i = 0; i < REAL_PLANETS.length; i++) {
     const p = REAL_PLANETS[i];
     const gv = Astronomy.GeoVector(p.body, aTime, true);
-    const distAU = Math.max(1e-5, Math.hypot(gv.x, gv.y, gv.z));
+    const dx = isSelenocentric ? gv.x - gMoon.x : gv.x;
+    const dy = isSelenocentric ? gv.y - gMoon.y : gv.y;
+    const dz = isSelenocentric ? gv.z - gMoon.z : gv.z;
+    const distAU = Math.max(1e-5, Math.hypot(dx, dy, dz));
     const distKm = distAU * AU_KM;
     const angularDiameterDeg = 2 * Math.asin(THREE.MathUtils.clamp(p.radiusKm / distKm, 0, 1)) * RAD2DEG;
     const mag =
@@ -404,7 +409,7 @@ export function computeCoarsePlanetsEqj(date, prevMagCache = null) {
 
     out.push({
       ...p,
-      dirEqj: new THREE.Vector3(gv.x / distAU, gv.y / distAU, gv.z / distAU),
+      dirEqj: new THREE.Vector3(dx / distAU, dy / distAU, dz / distAU),
       mag,
       distAU,
       distKm,

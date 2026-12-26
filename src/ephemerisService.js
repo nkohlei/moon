@@ -304,7 +304,10 @@ export function computeTargetObservation(
       elevMeters: elevM || 0,
       sunAltitudeDeg: horSun.altitude,
       topocentricDistKm: issObs.rangeKm,
+      geoAltitudeDeg: issObs.altitudeDeg,
+      refractionDeg: 0,
       targetDirHoriz: azAltToEnu(issObs.azimuthDeg, issObs.altitudeDeg),
+      targetDirHorizGeo: azAltToEnu(issObs.azimuthDeg, issObs.altitudeDeg),
       bloomStrength: issObs.sunlit ? spec.bloomStrength : 0.0,
     };
   }
@@ -385,6 +388,7 @@ export function computeTargetObservation(
     elevMeters: elevM || 0,
     azimuthDeg: hor.azimuth,
     altitudeDeg: hor.altitude,
+    geoAltitudeDeg: horGeo.altitude,
     refractionDeg,
     isAboveHorizon,
     sunAltitudeDeg: horSun.altitude,
@@ -401,6 +405,7 @@ export function computeTargetObservation(
     phaseAngleDeg: illum.phase_angle,
     illumination: illum.phase_fraction,
     targetDirHoriz: azAltToEnu(hor.azimuth, hor.altitude),
+    targetDirHorizGeo: azAltToEnu(horGeo.azimuth, horGeo.altitude),
     sunDirHoriz,
     poleDirHoriz,
     spinAngleRad,

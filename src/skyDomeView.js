@@ -1,12 +1,15 @@
 import * as THREE from 'three';
+import * as Astronomy from 'astronomy-engine';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { computeDiurnalSkyTrack } from './ephemerisService.js';
+import { computeTopocentricObservation } from './ephemeris.js';
 import {
   REAL_PLANETS,
   createRealStarfieldPoints,
   computeEqjToHorizQuaternion,
-  computeRealPlanetsState,
+  computeCoarsePlanetsEqj,
 } from './starCatalog.js';
+import { PLANET_TEXTURES, SATURN_RING_TEXTURE } from './planetMeshes.js';
 
 /**
  * Observatory-Grade 3D Celestial Hemisphere Sky-Dome View.
@@ -316,6 +319,10 @@ export function createSkyDomeView({
   let targetGroup = null;
   let moonOrientGroup = null;
   let moonMesh = null;
+  let planetTargetMesh = null;
+  let planetTargetRingMesh = null;
+  let companionMoonGroup = null;
+  let companionMoonOrient = null;
   let moonLight = null;
   let hemiSkyLight = null;
   let sceneAmbientLight = null;
@@ -323,6 +330,9 @@ export function createSkyDomeView({
   let targetHaloSprite = null;
   let targetReticleRing = null;
   let sunMarkerGroup = null;
+  let domePlanetTexCache = {};
+  let domeSaturnRingTex = null;
+  let activeDomePlanetTexId = null;
 
   let sightlineGeom = null;
   let sightlineMat = null;
@@ -362,7 +372,13 @@ export function createSkyDomeView({
   const _southVec = new THREE.Vector3();
   const _basisMat = new THREE.Matrix4();
   const _domeSkyQuat = new THREE.Quaternion();
-  let lastDomePlanetsKey = '';
+  const _domePlanetDir = new THREE.Vector3();
+  const _domeMoonBasisMat = new THREE.Matrix4();
+  const _domeMoonSouth = new THREE.Vector3();
+  let lastDomeCoarseMs = NaN;
+  let lastDomeMagMs = NaN;
+  let domeMagCache = null;
+  let cachedDomePlanets = [];
   const _camAnim = {
     active: false,
     startMs: 0,
@@ -1346,6 +1362,47 @@ export function createSkyDomeView({
     moonMesh.rotation.y = -Math.PI / 2;
     moonOrientGroup.add(moonMesh);
 
+    // Authentic 2K NASA Planet Target Sphere + Saturn Cassini Ring (shown when selected target is a planet,
+    // replacing the cratered Moon texture so Jupiter/Saturn/Mars look like real planets on the 3D dome!)
+    const planetTargetMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.85,
+      metalness: 0.0,
+      emissive: new THREE.Color(0x181c24),
+      emissiveIntensity: 0.28,
+    });
+    planetTargetMesh = new THREE.Mesh(new THREE.SphereGeometry(0.42, 48, 36), planetTargetMat);
+    planetTargetMesh.visible = false;
+    targetGroup.add(planetTargetMesh);
+
+    domeSaturnRingTex = moonLoader.load(SATURN_RING_TEXTURE);
+    domeSaturnRingTex.colorSpace = THREE.SRGBColorSpace;
+    const domeRingGeo = new THREE.RingGeometry(0.50, 0.98, 96, 1);
+    domeRingGeo.rotateX(-Math.PI / 2);
+    planetTargetRingMesh = new THREE.Mesh(
+      domeRingGeo,
+      new THREE.MeshBasicMaterial({
+        map: domeSaturnRingTex,
+        transparent: true,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    planetTargetRingMesh.rotation.z = THREE.MathUtils.degToRad(26.7);
+    planetTargetRingMesh.visible = false;
+    targetGroup.add(planetTargetRingMesh);
+
+    // Always-present Companion Real 3D Moon (visible whenever selected target !== 'moon' so the real
+    // Moon NEVER disappears from the 3D Sky-Dome when inspecting Jupiter/Saturn/Mars/ISS!)
+    companionMoonGroup = new THREE.Group();
+    companionMoonOrient = new THREE.Group();
+    const compMoonMesh = new THREE.Mesh(new THREE.SphereGeometry(0.40, 36, 28), moonMat);
+    compMoonMesh.rotation.y = -Math.PI / 2;
+    companionMoonOrient.add(compMoonMesh);
+    companionMoonGroup.add(companionMoonOrient);
+    companionMoonGroup.visible = false;
+    domeScene.add(companionMoonGroup);
+
     const haloTex = createSoftGlowSpriteTexture(
       'rgba(255, 253, 246, 0.65)',
       'rgba(218, 232, 252, 0.24)',
@@ -1517,6 +1574,7 @@ export function createSkyDomeView({
     makeLabel('azAngle', 'dome-lbl-angle dome-lbl-az');
     makeLabel('altAngle', 'dome-lbl-angle dome-lbl-alt');
     makeLabel('sun', 'dome-lbl-sun');
+    makeLabel('companionMoon', 'dome-lbl-planet');
     makeLabel('rise', 'dome-lbl-event dome-lbl-rise');
     makeLabel('transit', 'dome-lbl-event dome-lbl-transit');
     makeLabel('set', 'dome-lbl-event dome-lbl-set');
@@ -2034,9 +2092,13 @@ export function createSkyDomeView({
       rebuildTrackGeometry(cachedTrack);
     }
 
-    // 1. Real-Time Day / Golden-Hour / Twilight / Night Sky-Dome & Atmospheric Backdrop
-    const sunAz = cachedTrack ? cachedTrack.sunAzDeg : 180;
-    const sunAlt = Number.isFinite(topo.sunAltitudeDeg) ? topo.sunAltitudeDeg : -20;
+    // 1. Exact Live Per-Frame Sun Horizontal Position (ZERO 5-minute lag!)
+    const aNow = Astronomy.MakeTime(lastSimDate);
+    const obsNow = new Astronomy.Observer(topo.latDeg, topo.lonDeg, topo.elevMeters || 0);
+    const eqSunLive = Astronomy.Equator(Astronomy.Body.Sun, aNow, obsNow, true, true);
+    const horSunLive = Astronomy.Horizon(aNow, obsNow, eqSunLive.ra, eqSunLive.dec, 'normal');
+    const sunAz = horSunLive.azimuth;
+    const sunAlt = horSunLive.altitude;
     azAltToDomeVec(sunAz, sunAlt, 1.0, _sunVec);
     domeShellMat.uniforms.uSunDir.value.copy(_sunVec);
     domeShellMat.uniforms.uSunAltDeg.value = sunAlt;
@@ -2044,14 +2106,14 @@ export function createSkyDomeView({
 
     const dayFactor = THREE.MathUtils.smoothstep(sunAlt, -4, 14);
     const starNightAlpha = THREE.MathUtils.lerp(1.0, 0.0, THREE.MathUtils.smoothstep(sunAlt, -8, 6));
+    computeEqjToHorizQuaternion(
+      lastSimDate,
+      topo.latDeg,
+      topo.lonDeg,
+      topo.elevMeters || 0,
+      _domeSkyQuat
+    );
     if (domeStarsGroup) {
-      computeEqjToHorizQuaternion(
-        lastSimDate,
-        topo.latDeg,
-        topo.lonDeg,
-        topo.elevMeters || 0,
-        _domeSkyQuat
-      );
       domeStarsGroup.quaternion.copy(_domeSkyQuat);
     }
     if (domeInnerStars) {
@@ -2064,56 +2126,60 @@ export function createSkyDomeView({
       domeOuterStars.points.visible = starNightAlpha > 0.02;
     }
 
-    // 1b. Update live real Solar System Planets on the 3D Celestial Hemisphere!
-    const pTimeBucket = Math.floor(lastSimDate.getTime() / 60000);
-    const pKey = `${frameState.targetId}|${topo.latDeg.toFixed(2)}|${topo.lonDeg.toFixed(2)}|${pTimeBucket}|${lang}`;
-    if (pKey !== lastDomePlanetsKey && domePlanetEntries.length > 0) {
-      lastDomePlanetsKey = pKey;
-      const planetsState = computeRealPlanetsState(lastSimDate, {
-        mode: 'topocentric',
-        latDeg: topo.latDeg,
-        lonDeg: topo.lonDeg,
-        elevM: topo.elevMeters || 0,
-      });
-      for (let i = 0; i < domePlanetEntries.length; i++) {
-        const entry = domePlanetEntries[i];
-        const st = planetsState[i];
-        const isCurrentTarget = st && st.id === frameState.targetId;
-        const showOnDome = Boolean(st && !isCurrentTarget && st.altDeg > 0.5);
-        entry.group.visible = showOnDome;
-        if (showOnDome) {
-          azAltToDomeVec(st.azDeg, st.altDeg, DOME_RADIUS - 0.02, entry.group.position);
-          // Physically scale dot & halo by real-time apparent visual magnitude (Venus/Jupiter brightest!)
-          const bright = THREE.MathUtils.clamp((2.6 - st.mag) / 6.5, 0.15, 1.25);
-          const dotScale = 0.62 + bright * 0.72;
-          entry.dotMesh.scale.setScalar(dotScale);
-          const haloScale = 0.42 + bright * 0.78;
-          entry.halo.scale.set(haloScale, haloScale, 1);
-
-          // Show clean observatory labels for naked-eye planets (Mercury..Saturn)
-          const isNakedEye = st.mag < 3.6;
-          if (entry.label) {
-            entry.label.visible = isNakedEye;
-            if (isNakedEye) {
-              entry.label.worldPos.copy(entry.group.position).add(new THREE.Vector3(0, 0.44, 0));
-              const pName = lang === 'tr' ? st.nameTr : st.nameEn;
-              entry.label.el.textContent = `${pName} · ${st.altDeg.toFixed(0)}°`;
-            }
-          }
-        } else if (entry.label) {
-          entry.label.visible = false;
+    // 1b. Real-Time Live Solar System Planets in 60 FPS lockstep with stars (ZERO 60-second lag!)
+    const simMs = lastSimDate.getTime();
+    if (!Number.isFinite(lastDomeMagMs) || Math.abs(simMs - lastDomeMagMs) > 6 * 3600 * 1000) {
+      lastDomeMagMs = simMs;
+      domeMagCache = null;
+    }
+    if (!Number.isFinite(lastDomeCoarseMs) || Math.abs(simMs - lastDomeCoarseMs) > 15000) {
+      lastDomeCoarseMs = simMs;
+      cachedDomePlanets = computeCoarsePlanetsEqj(lastSimDate, domeMagCache, 'topocentric');
+      if (!domeMagCache) {
+        domeMagCache = {};
+        for (let i = 0; i < cachedDomePlanets.length; i++) {
+          domeMagCache[cachedDomePlanets[i].id] = cachedDomePlanets[i].mag;
         }
       }
     }
-    // Fade daytime planet halos smoothly (Venus stays subtly visible into bright twilight)
     for (let i = 0; i < domePlanetEntries.length; i++) {
       const entry = domePlanetEntries[i];
-      if (!entry.group.visible) continue;
-      const isVenus = entry.spec.id === 'venus';
-      const pVis = isVenus
-        ? THREE.MathUtils.lerp(0.92, 0.28, dayFactor)
-        : THREE.MathUtils.lerp(0.88, 0.14, dayFactor);
-      entry.halo.material.opacity = pVis;
+      const st = cachedDomePlanets[i];
+      const isCurrentTarget = st && st.id === frameState.targetId;
+      if (!st || isCurrentTarget) {
+        entry.group.visible = false;
+        if (entry.label) entry.label.visible = false;
+        continue;
+      }
+      _domePlanetDir.copy(st.dirEqj).applyQuaternion(_domeSkyQuat).normalize();
+      const altDeg = Math.asin(THREE.MathUtils.clamp(_domePlanetDir.y, -1, 1)) * (180 / Math.PI);
+      const showOnDome = altDeg > 0.3;
+      entry.group.visible = showOnDome;
+      if (showOnDome) {
+        entry.group.position.copy(_domePlanetDir).multiplyScalar(DOME_RADIUS - 0.02);
+        const bright = THREE.MathUtils.clamp((2.6 - st.mag) / 6.5, 0.15, 1.25);
+        const dotScale = 0.62 + bright * 0.72;
+        entry.dotMesh.scale.setScalar(dotScale);
+        const haloScale = 0.42 + bright * 0.78;
+        entry.halo.scale.set(haloScale, haloScale, 1);
+
+        const isVenus = entry.spec.id === 'venus';
+        entry.halo.material.opacity = isVenus
+          ? THREE.MathUtils.lerp(0.92, 0.28, dayFactor)
+          : THREE.MathUtils.lerp(0.88, 0.14, dayFactor);
+
+        const isNakedEye = st.mag < 3.6;
+        if (entry.label) {
+          entry.label.visible = isNakedEye;
+          if (isNakedEye) {
+            entry.label.worldPos.copy(entry.group.position).add(new THREE.Vector3(0, 0.44, 0));
+            const pName = lang === 'tr' ? st.nameTr : st.nameEn;
+            entry.label.el.textContent = `${pName} · ${altDeg.toFixed(0)}°`;
+          }
+        }
+      } else if (entry.label) {
+        entry.label.visible = false;
+      }
     }
 
     if (sceneAmbientLight) {
@@ -2133,7 +2199,7 @@ export function createSkyDomeView({
       labels.sun.visible = false;
     }
 
-    // 2. Real 3D Moon positioned at exact (az, alt) on y=0 hemisphere + EXACT Near-Side Orientation!
+    // 2. Real 3D Tracked Target at exact (az, alt) + Always-Present Real Moon + Real Planet Textures!
     azAltToDomeVec(topo.azimuthDeg, topo.altitudeDeg, DOME_RADIUS, _tmpPos);
     targetGroup.position.copy(_tmpPos);
     _tmpNorm.copy(_tmpPos).normalize();
@@ -2141,9 +2207,33 @@ export function createSkyDomeView({
     targetReticleRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), _tmpNorm);
 
     const isMoon = frameState.targetId === 'moon';
-    if (isMoon && topo.eastTangentScene && topo.zenithScene && topo.northTangentScene) {
-      _southVec.copy(topo.northTangentScene).negate();
-      _basisMat.makeBasis(topo.eastTangentScene, topo.zenithScene, _southVec);
+    const isPlanet = Boolean(PLANET_TEXTURES[frameState.targetId]);
+
+    // Real Moon topocentric state (ALWAYS computed so companion Moon & nighttime meadow moonlight are 100% real!)
+    const realMoonTopo = isMoon
+      ? topo
+      : computeTopocentricObservation(
+          lastSimDate,
+          topo.latDeg,
+          topo.lonDeg,
+          topo.elevMeters || 0,
+          frameState.ephemeris || null,
+          5
+        );
+    const realMoonIllum =
+      frameState.ephemeris && Number.isFinite(frameState.ephemeris.illumination)
+        ? frameState.ephemeris.illumination
+        : (Number.isFinite(realMoonTopo.illumination) ? realMoonTopo.illumination : 0.5);
+
+    if (isMoon && realMoonTopo.eastTangentScene && realMoonTopo.zenithScene && realMoonTopo.northTangentScene) {
+      moonOrientGroup.visible = true;
+      planetTargetMesh.visible = false;
+      planetTargetRingMesh.visible = false;
+      if (companionMoonGroup) companionMoonGroup.visible = false;
+      if (labels.companionMoon) labels.companionMoon.visible = false;
+
+      _southVec.copy(realMoonTopo.northTangentScene).negate();
+      _basisMat.makeBasis(realMoonTopo.eastTangentScene, realMoonTopo.zenithScene, _southVec);
       _basisMat.transpose();
       moonOrientGroup.quaternion.setFromRotationMatrix(_basisMat);
 
@@ -2153,45 +2243,80 @@ export function createSkyDomeView({
       } else {
         moonLight.position.copy(_sunVec).multiplyScalar(32);
       }
+      moonMesh.material.color.setHex(0xffffff);
+      moonMesh.scale.setScalar(1.0);
     } else {
       moonLight.position.copy(_sunVec).multiplyScalar(32);
-      moonOrientGroup.quaternion.identity();
+      if (isPlanet) {
+        moonOrientGroup.visible = false;
+        planetTargetMesh.visible = true;
+        planetTargetRingMesh.visible = frameState.targetId === 'saturn';
+        if (activeDomePlanetTexId !== frameState.targetId) {
+          activeDomePlanetTexId = frameState.targetId;
+          if (!domePlanetTexCache[activeDomePlanetTexId]) {
+            const loader = new THREE.TextureLoader();
+            const tex = loader.load(PLANET_TEXTURES[activeDomePlanetTexId]);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            domePlanetTexCache[activeDomePlanetTexId] = tex;
+          }
+          planetTargetMesh.material.map = domePlanetTexCache[activeDomePlanetTexId];
+          planetTargetMesh.material.needsUpdate = true;
+        }
+      } else {
+        // ISS target marker
+        moonOrientGroup.visible = false;
+        planetTargetMesh.visible = true;
+        planetTargetRingMesh.visible = false;
+        if (activeDomePlanetTexId !== 'iss') {
+          activeDomePlanetTexId = 'iss';
+          planetTargetMesh.material.map = null;
+          planetTargetMesh.material.color.setHex(0xb5e8ff);
+          planetTargetMesh.material.needsUpdate = true;
+        }
+      }
+      if (isPlanet) planetTargetMesh.material.color.setHex(0xffffff);
+
+      // Show the REAL 3D Moon on the dome whenever it is above the horizon!
+      if (companionMoonGroup) {
+        const showCompMoon = realMoonTopo.altitudeDeg > -1.0;
+        companionMoonGroup.visible = showCompMoon;
+        if (showCompMoon) {
+          azAltToDomeVec(realMoonTopo.azimuthDeg, realMoonTopo.altitudeDeg, DOME_RADIUS - 0.04, companionMoonGroup.position);
+          if (realMoonTopo.eastTangentScene && realMoonTopo.zenithScene && realMoonTopo.northTangentScene) {
+            _domeMoonSouth.copy(realMoonTopo.northTangentScene).negate();
+            _domeMoonBasisMat.makeBasis(realMoonTopo.eastTangentScene, realMoonTopo.zenithScene, _domeMoonSouth).transpose();
+            companionMoonOrient.quaternion.setFromRotationMatrix(_domeMoonBasisMat);
+          }
+          if (labels.companionMoon) {
+            labels.companionMoon.visible = true;
+            labels.companionMoon.worldPos.copy(companionMoonGroup.position).add(new THREE.Vector3(0, 0.56, 0));
+            labels.companionMoon.el.textContent = `${lang === 'tr' ? 'Ay' : 'Moon'} · +${Math.max(0, realMoonTopo.altitudeDeg).toFixed(0)}°`;
+          }
+        } else if (labels.companionMoon) {
+          labels.companionMoon.visible = false;
+        }
+      }
     }
 
-    const targetTint =
-      isMoon ? 0xffffff :
-      frameState.targetId === 'mars' ? 0xe08d6b :
-      frameState.targetId === 'jupiter' ? 0xe6cfa8 :
-      frameState.targetId === 'saturn' ? 0xecdcb6 :
-      frameState.targetId === 'venus' ? 0xfff5dc :
-      frameState.targetId === 'uranus' ? 0x9ce2ea :
-      frameState.targetId === 'neptune' ? 0x6ea0f5 :
-      frameState.targetId === 'iss' ? 0xb5e8ff : 0xd8d6d0;
-    moonMesh.material.color.setHex(targetTint);
-    moonMesh.scale.setScalar(isMoon ? 1.0 : 0.72);
     targetHaloSprite.material.opacity = topo.isAboveHorizon ? 0.72 : 0.36;
 
     const isBelow = !topo.isAboveHorizon;
     subHorizonGroup.visible = isBelow;
 
     // 3. Position Child + Telescope on the curved grassy ground so Telescope Barrel is 100% COLLINEAR
-    //    with the (0, 0, 0) -> Moon Sightline and Altitude Wedge!
+    //    with the (0, 0, 0) -> Target Sightline and Altitude Wedge!
     let obsPos = { x: 0, y: HILL_PEAK_Y, z: 0 };
     if (childTelescopeRig) {
       obsPos = childTelescopeRig.updatePose(topo.azimuthDeg, topo.altitudeDeg, _tmpPos);
     }
 
     if (terrainMat) {
-      // Smooth physical 4-stage Day / Golden-Hour / Twilight / Moonlit-Night brightness curve:
-      //  - Deep Night (sunAlt < -12°): calm, dark moonlit forest-emerald green (clearly green, NOT glowing!)
-      //  - Twilight (-12° .. 0°): soft dusk/dawn green lift
-      //  - Golden Hour (-2° .. +12°): warm sunlit grazing green-gold
-      //  - Bright Day (sunAlt > +14°): vibrant, bright, sun-drenched meadow green (~3.5x brighter than night!)
+      // Smooth physical 4-stage Day / Golden-Hour / Twilight / Moonlit-Night brightness curve
+      // driven strictly by the REAL Sun and REAL Moon (never by a selected planet!):
       const twiGrass = THREE.MathUtils.smoothstep(sunAlt, -14, -2) * (1 - THREE.MathUtils.smoothstep(sunAlt, -2, 10));
       const goldGrass = THREE.MathUtils.smoothstep(sunAlt, -4, 3) * (1 - THREE.MathUtils.smoothstep(4, 16, sunAlt));
-      const moonAltFactor = topo.isAboveHorizon ? THREE.MathUtils.smoothstep(topo.altitudeDeg, 0, 45) : 0.0;
-      const moonIllum = Number.isFinite(topo.illumination) ? topo.illumination : 0.75;
-      const moonNightLift = moonAltFactor * (0.30 + 0.70 * moonIllum) * (1 - dayFactor);
+      const moonAltFactor = realMoonTopo.isAboveHorizon ? THREE.MathUtils.smoothstep(realMoonTopo.altitudeDeg, 0, 45) : 0.0;
+      const moonNightLift = moonAltFactor * (0.30 + 0.70 * realMoonIllum) * (1 - dayFactor);
 
       terrainMat.color.setRGB(
         THREE.MathUtils.lerp(0.14, 0.76, dayFactor) + twiGrass * 0.06 + goldGrass * 0.22,
@@ -2362,7 +2487,7 @@ export function createSkyDomeView({
     document.body.classList.add('sky-dome-open');
     resize();
     lastTrackKey = '';
-    lastDomePlanetsKey = '';
+    lastDomeCoarseMs = NaN;
     lastBuiltAz = NaN;
     lastBuiltAlt = NaN;
     lastBgSunBucket = NaN;
@@ -2391,7 +2516,7 @@ export function createSkyDomeView({
   function refreshLang() {
     refreshLabelTexts();
     lastTrackKey = '';
-    lastDomePlanetsKey = '';
+    lastDomeCoarseMs = NaN;
     lastHudSyncMs = 0;
     if (isOpen && lastFrameState) {
       syncHudReadouts(lastFrameState, lastSimDate || new Date());

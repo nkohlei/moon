@@ -88,6 +88,29 @@ export function createSunSystem(scene, initialEphemeris = null) {
 
   const _camToSun = new THREE.Vector3();
   const _camToMoon = new THREE.Vector3();
+  let telescopeAnchored = false;
+
+  /**
+   * In Earth-surface Moon Telescope Mode, the camera stands on Earth (~1,106 units from origin).
+   * Anchoring the Sun to `camera.position + sunFromEarthDirScene * SUN_DISTANCE` eliminates the
+   * 3.4° artificial parallax so real Solar Eclipses & 360° sky panning align to 0.000°!
+   */
+  function syncForTelescopeObserver(camera, sunFromObserverSceneDir, moonRadius = 5) {
+    if (!camera || !sunFromObserverSceneDir) return;
+    telescopeAnchored = true;
+    sunGroup.position
+      .copy(camera.position)
+      .addScaledVector(sunFromObserverSceneDir, SUN_DISTANCE);
+    updateForCamera(camera, moonRadius);
+  }
+
+  function restoreSpacePosition() {
+    if (!telescopeAnchored) return;
+    telescopeAnchored = false;
+    if (currentEphemeris) {
+      sunGroup.position.copy(currentEphemeris.sunDirScene).multiplyScalar(SUN_DISTANCE);
+    }
+  }
 
   // Attenuate 3D inner corona smoothly when the Sun is deeply occluded behind the Moon
   // (prevents oversized corona ring poking around a distant small Moon during total eclipse,
@@ -127,5 +150,7 @@ export function createSunSystem(scene, initialEphemeris = null) {
     getSunWorldPosition,
     update: applyEphemeris,
     updateForCamera,
+    syncForTelescopeObserver,
+    restoreSpacePosition,
   };
 }

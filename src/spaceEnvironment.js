@@ -83,6 +83,7 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   let starsEnabled = true;
 
   let lastCoarseSimMs = NaN;
+  let lastCoarseMode = '';
   let lastMagCacheSimMs = NaN;
   let magCache = null;
   let lastPlanetsState = [];
@@ -478,9 +479,14 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       lastMagCacheSimMs = simMs;
       magCache = null;
     }
-    if (!Number.isFinite(lastCoarseSimMs) || Math.abs(simMs - lastCoarseSimMs) > 15000) {
+    if (
+      lastCoarseMode !== lastPlanetViewOpts.mode ||
+      !Number.isFinite(lastCoarseSimMs) ||
+      Math.abs(simMs - lastCoarseSimMs) > 15000
+    ) {
+      lastCoarseMode = lastPlanetViewOpts.mode;
       lastCoarseSimMs = simMs;
-      lastPlanetsState = computeCoarsePlanetsEqj(simDate, magCache);
+      lastPlanetsState = computeCoarsePlanetsEqj(simDate, magCache, lastPlanetViewOpts.mode);
       if (!magCache) {
         magCache = {};
         for (let i = 0; i < lastPlanetsState.length; i++) {

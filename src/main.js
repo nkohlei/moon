@@ -1241,9 +1241,10 @@ function animate() {
     const tickRes = timeController ? timeController.tick(now) : { date: new Date(), isFast: false };
     const simDate = tickRes.date;
     const isMoonActiveTarget = telescopeController.getTargetId() === 'moon';
-    // Compute exact per-frame lunar ephemeris every frame when observing Moon; when observing
-    // Planets or ISS, throttle lunar scene ephemeris to 2 Hz (saves ~0.75 ms/frame for silky 120 FPS!).
-    if (isMoonActiveTarget || now - lastScopeEphMs > 500) {
+    const domeOpenNow = Boolean(skyDomeView && skyDomeView.isOpen());
+    // Compute exact per-frame lunar ephemeris whenever Moon is active, Sky-Dome is open,
+    // or fast-forwarding; otherwise throttle lunar scene ephemeris to 2 Hz for silky 120 FPS!
+    if (isMoonActiveTarget || domeOpenNow || tickRes.isFast || now - lastScopeEphMs > 500) {
       currentEphemeris = computeRealTimeEphemeris(simDate, MOON_RADIUS);
       sunSystem.update(currentEphemeris);
       if (lunarSurface) lunarSurface.updateLighting(currentEphemeris);
@@ -1272,11 +1273,16 @@ function animate() {
         if (spaceEnv) {
           spaceEnv.update(currentEphemeris, {
             mode: 'topocentric',
-            latDeg: scopeFrame.observerLat,
-            lonDeg: scopeFrame.observerLon,
-            elevM: scopeFrame.observerElevM || 0,
+            latDeg: scopeFrame.telemetry.latDeg,
+            lonDeg: scopeFrame.telemetry.lonDeg,
+            elevM: scopeFrame.telemetry.elevMeters || 0,
           });
           spaceEnv.syncCameraPosition(camera);
+        }
+        // Anchor the 3D Sun to the Earth observer's true topocentric sightline (eliminates 3.4° parallax
+        // in Moon Telescope Mode so Solar Eclipses & 360° sky panning align to 0.000°!)
+        if (sunSystem && sunSystem.syncForTelescopeObserver && currentEphemeris.sunFromEarthDirScene) {
+          sunSystem.syncForTelescopeObserver(camera, currentEphemeris.sunFromEarthDirScene, MOON_RADIUS);
         }
         if (moonQuadtree) moonQuadtree.update(camera);
       } else if (targetDetailRenderer) {
@@ -1320,7 +1326,8 @@ function animate() {
       return;
     }
 
-    // Just finished smooth exit back to free space: restore distant Earth, selenocentric planets & normal shading!
+    // Just finished smooth exit back to free space: restore distant Earth, selenocentric planets, Sun & normal shading!
+    if (sunSystem && sunSystem.restoreSpacePosition) sunSystem.restoreSpacePosition();
     if (spaceEnv) {
       if (spaceEnv.earthGroup) spaceEnv.earthGroup.visible = true;
       spaceEnv.update(currentEphemeris);
@@ -1381,8 +1388,8 @@ function init() {
     const limTan = aspect < 1.0 ? tanHalfV * aspect : tanHalfV;
     const fillFrac = aspect < 1.0 ? 0.74 : 0.64;
     const initialDist = MOON_RADIUS * Math.sqrt(1 + 1 / Math.pow(fillFrac * limTan, 2));
-    const earthFacingDir = currentEphemeris.earthDir
-      ? currentEphemeris.earthDir.clone().normalize()
+    const earthFacingDir = currentEphemeris.earthDirScene
+      ? currentEphemeris.earthDirScene.clone().normalize()
       : new THREE.Vector3(0, 0, 1);
     camera.position.copy(earthFacingDir).multiplyScalar(initialDist);
     camera.lookAt(0, 0, 0);
@@ -1493,7 +1500,11 @@ function init() {
           }
           if (moonQuadtree) moonQuadtree.setPhotoMode(true); // Always use zero-shadow physical LRO albedo & live shadows!
         } else if (state.mode === 'inactive') {
-          if (spaceEnv && spaceEnv.earthGroup) spaceEnv.earthGroup.visible = true;
+          if (sunSystem && sunSystem.restoreSpacePosition) sunSystem.restoreSpacePosition();
+          if (spaceEnv) {
+            if (spaceEnv.earthGroup) spaceEnv.earthGroup.visible = true;
+            if (currentEphemeris) spaceEnv.update(currentEphemeris);
+          }
           if (lunarSurface && lunarSurface.setTelescopeMode) lunarSurface.setTelescopeMode(false);
           if (moonQuadtree && photoExposure) moonQuadtree.setPhotoMode(photoExposure.isPhotoMode());
         }
