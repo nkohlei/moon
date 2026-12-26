@@ -228,9 +228,8 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
           const details = computePlanet3DDetailsEqj(p.id, lastSimDate);
           if (details) {
             _pSunWorld.copy(details.sunDirEqj).applyQuaternion(celestialSkyGroup.quaternion).normalize();
-            // Physical 1.15-pixel optical visibility floor for Galilean moons (zero bloating at high zoom!)
-            const minMoonAngRad = THREE.MathUtils.degToRad((effFovDeg / viewportH) * 0.60);
-            const minMoonR = dSky * Math.sin(minMoonAngRad);
+            const globePxDiam = (angDiamDeg / Math.max(0.001, effFovDeg)) * viewportH;
+            const prNow = isCapture ? 1.0 : (renderer ? renderer.getPixelRatio() : pixelRatio);
             planetRigs3D.updatePlanet(p.id, {
               visible: true,
               position: _pPosEqj,
@@ -240,7 +239,8 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
               poleDir: details.poleDirEqj,
               spinAngleRad: details.spinAngleRad,
               jupiterMoons: details.jupiterMoonsEqj,
-              minMoonRadius: minMoonR,
+              jupiterPxDiam: globePxDiam,
+              pixelRatio: prNow,
             });
             visible3DIds.push(p.id);
             if (pxSpan >= dotHidePx) {

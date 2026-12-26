@@ -504,9 +504,9 @@ export function createTargetDetailRenderer(renderer = null) {
         }
       }
 
-      // Dynamic ~1.1-pixel optical diffraction floor for Galilean moons (preserves true relative size at 1000x-4000x!)
-      const minMoonAngRad = THREE.MathUtils.degToRad((verticalFovDeg / viewportH) * 0.58);
-      const minMoonR = dSafe * Math.sin(minMoonAngRad);
+      const pxSpan = ((angDiamDeg * (p.spanMult || 1.0)) / Math.max(0.002, verticalFovDeg)) * viewportH;
+      const globePxDiam = (angDiamDeg / Math.max(0.002, verticalFovDeg)) * viewportH;
+      const prNow = renderer ? renderer.getPixelRatio() : pixelRatio;
       planetRigs.updatePlanet(p.id, {
         visible: true,
         position: _pPos,
@@ -516,10 +516,10 @@ export function createTargetDetailRenderer(renderer = null) {
         poleDir: _pPole,
         spinAngleRad,
         jupiterMoons,
-        minMoonRadius: minMoonR,
+        jupiterPxDiam: globePxDiam,
+        pixelRatio: prNow,
       });
 
-      const pxSpan = ((angDiamDeg * (p.spanMult || 1.0)) / Math.max(0.002, verticalFovDeg)) * viewportH;
       if (isSelected || pxSpan >= 1.8) {
         _rendered3DPlanetIds.add(p.id);
         excludedMask |= 1 << i;

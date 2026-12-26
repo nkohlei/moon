@@ -319,15 +319,19 @@ void main() {
 }
 `;
 
-// Self-lit Galilean moon shader (completely independent of scene DirectionalLights -> works cleanly alongside ISS/Saturn/Moon!)
+// True-scale 3D Galilean moon shader (shown once moon resolves >= 1.8 screen pixels at high magnification!)
+// Uses physical Minnaert limb darkening + real per-moon geometric albedo + smooth Jovian eclipse penumbra!
 const GALILEAN_MOON_VERT = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
 
 varying vec3 vNormalWorld;
+varying vec3 vWorldPos;
 void main() {
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
   vNormalWorld = normalize(mat3(modelMatrix) * normal);
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
   #include <logdepthbuf_vertex>
 }
 `;
@@ -338,16 +342,24 @@ const GALILEAN_MOON_FRAG = /* glsl */ `
 
 uniform vec3 uColor;
 uniform vec3 uSunDirWorld;
-uniform float uEclipsed;
+uniform float uAlbedoGain;
+uniform float uEclipseVis; // 1.0 = sunlit, 0.0 = deep Jovian umbra
 
 varying vec3 vNormalWorld;
+varying vec3 vWorldPos;
 void main() {
   #include <logdepthbuf_fragment>
 
   vec3 N = normalize(vNormalWorld);
+  vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = normalize(uSunDirWorld);
   float ndl = max(dot(N, L), 0.0);
-  float lit = mix(0.28 + 1.85 * pow(ndl, 0.72), 0.015, uEclipsed);
+  float ndv = max(dot(N, V), 0.05);
+
+  // Physical Minnaert limb darkening calibrated against Jupiter's cloud-top radiance (never clipped white!)
+  float dayMask = smoothstep(-0.04, 0.08, dot(N, L));
+  float minnaert = pow(ndl, 1.12) * pow(ndv, 0.14) * dayMask;
+  float lit = mix(0.012, minnaert * uAlbedoGain + 0.008, uEclipseVis);
   vec3 col = uColor * lit;
 
   gl_FragColor = vec4(col, 1.0);
@@ -355,6 +367,75 @@ void main() {
   #include <colorspace_fragment>
 }
 `;
+
+// Sub-pixel optical Airy PSF shader for unresolved Galilean moons at low/medium magnification (20x-400x):
+// Renders delicate, perfectly circular anti-aliased starlike pinpoints with real per-moon visual magnitude
+// flux (Ganymede brightest +4.6 -> Io +5.0 -> Europa +5.3 -> Callisto noticeably fainter +5.6),
+// eliminating jagged 1-pixel 3D polygon squares/bars!
+const GALILEAN_AIRY_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+
+attribute vec3 aColor;
+attribute float aSizePx;
+attribute float aFlux;
+
+uniform float uPixelRatio;
+
+varying vec3 vColor;
+varying float vFlux;
+
+void main() {
+  vColor = aColor;
+  vFlux = aFlux;
+  gl_PointSize = aFlux > 0.004 ? clamp(aSizePx * uPixelRatio, 1.8, 18.0) : 0.0;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+  #include <logdepthbuf_vertex>
+}
+`;
+
+const GALILEAN_AIRY_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+
+varying vec3 vColor;
+varying float vFlux;
+
+void main() {
+  #include <logdepthbuf_fragment>
+
+  if (vFlux <= 0.004) discard;
+  vec2 d = gl_PointCoord - vec2(0.5);
+  float r = length(d) * 2.0;
+  if (r > 1.0) discard;
+
+  // Crisp circular Airy central core + delicate soft diffraction skirt (zero square pixel edges!)
+  float core = exp(-r * r / 0.14);
+  float skirt = pow(max(0.0, 1.0 - r), 3.0) * 0.24;
+  float psf = clamp(core + skirt, 0.0, 1.15);
+  float alpha = psf * vFlux;
+  if (alpha < 0.004) discard;
+
+  // Subtle incandescent lift at pinpoint center while preserving Io gold / Europa icy / Callisto dim tint
+  vec3 col = mix(vColor, vec3(1.0), core * 0.22) * (0.78 + core * 0.55) * vFlux;
+  gl_FragColor = vec4(col, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+// Real physical photometric profiles for the 4 Galilean moons (Io, Europa, Ganymede, Callisto)
+const GALILEAN_PHOTOMETRY = [
+  // 0: Io (Vmag +5.02, albedo 0.63, pale sulfur-gold)
+  { albedoGain: 1.18, airyFlux: 0.78, airyPx: 3.1, tint: 0xf4dc92 },
+  // 1: Europa (Vmag +5.29, albedo 0.67, crisp icy ivory-white)
+  { albedoGain: 1.24, airyFlux: 0.66, airyPx: 2.9, tint: 0xf0eee8 },
+  // 2: Ganymede (Vmag +4.61, albedo 0.43, brightest overall due to large 5268 km diameter)
+  { albedoGain: 0.96, airyFlux: 0.96, airyPx: 3.4, tint: 0xd8d1c4 },
+  // 3: Callisto (Vmag +5.65, albedo 0.22, visibly darker/dimmer smoky taupe)
+  { albedoGain: 0.58, airyFlux: 0.44, airyPx: 2.55, tint: 0xa29a8f },
+];
 
 // Companion 3D Moon shader (used in Planets/ISS Telescope mode whenever the real Moon enters the FOV!)
 const COMPANION_MOON_VERT = /* glsl */ `
@@ -388,9 +469,7 @@ void main() {
   float ndl = dot(N, L);
   // Lommel-Seeliger-like flat lunar regolith response + very subtle Earthshine floor
   float diffuse = smoothstep(-0.025, 0.04, ndl) * pow(max(ndl, 0.0), 0.74);
-  vec3 albedo = uCaptureQuality > 0.5
-    ? samplePlanetCubic(uMap, vUv)
-    : texture2D(uMap, vUv).rgb;
+  vec3 albedo = texture2D(uMap, vUv).rgb;
   vec3 col = albedo * (diffuse * 1.95 + 0.0045);
 
   gl_FragColor = vec4(col, 1.0);
@@ -601,6 +680,7 @@ export function createSolarSystemPlanetRigs({
 
     let galileanGroup = null;
     let galileanMeshes = null;
+    let galileanAiry = null;
     if (id === 'jupiter') {
       galileanGroup = new THREE.Group();
       galileanGroup.name = 'JupiterGalileanMoons';
@@ -608,10 +688,12 @@ export function createSolarSystemPlanetRigs({
       rootGroup.add(galileanGroup);
       galileanMeshes = [];
       for (let m = 0; m < 4; m++) {
+        const photo = GALILEAN_PHOTOMETRY[m];
         const mUniforms = {
-          uColor: { value: new THREE.Color(0xffffff) },
+          uColor: { value: new THREE.Color(photo.tint) },
           uSunDirWorld: { value: new THREE.Vector3(1, 0, 0) },
-          uEclipsed: { value: 0.0 },
+          uAlbedoGain: { value: photo.albedoGain },
+          uEclipseVis: { value: 1.0 },
         };
         const mMat = new THREE.ShaderMaterial({
           uniforms: mUniforms,
@@ -624,6 +706,57 @@ export function createSolarSystemPlanetRigs({
         galileanGroup.add(mMesh);
         galileanMeshes.push({ mesh: mMesh, uniforms: mUniforms });
       }
+
+      // Smooth circular Airy PSF pinpoint layer for unresolved sub-pixel moons (20x-400x)
+      const airyPos = new Float32Array(4 * 3);
+      const airyCol = new Float32Array(4 * 3);
+      const airySize = new Float32Array(4);
+      const airyFlux = new Float32Array(4);
+      const tmpC = new THREE.Color();
+      for (let m = 0; m < 4; m++) {
+        const photo = GALILEAN_PHOTOMETRY[m];
+        tmpC.setHex(photo.tint);
+        airyCol[m * 3 + 0] = tmpC.r;
+        airyCol[m * 3 + 1] = tmpC.g;
+        airyCol[m * 3 + 2] = tmpC.b;
+        airySize[m] = photo.airyPx;
+        airyFlux[m] = photo.airyFlux;
+      }
+      const airyGeo = new THREE.BufferGeometry();
+      const posAttr = new THREE.BufferAttribute(airyPos, 3);
+      const sizeAttr = new THREE.BufferAttribute(airySize, 1);
+      const fluxAttr = new THREE.BufferAttribute(airyFlux, 1);
+      airyGeo.setAttribute('position', posAttr);
+      airyGeo.setAttribute('aColor', new THREE.BufferAttribute(airyCol, 3));
+      airyGeo.setAttribute('aSizePx', sizeAttr);
+      airyGeo.setAttribute('aFlux', fluxAttr);
+
+      const airyUniforms = {
+        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      };
+      const airyMat = new THREE.ShaderMaterial({
+        uniforms: airyUniforms,
+        vertexShader: GALILEAN_AIRY_VERT,
+        fragmentShader: GALILEAN_AIRY_FRAG,
+        transparent: true,
+        depthTest: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: true,
+      });
+      const airyPts = new THREE.Points(airyGeo, airyMat);
+      airyPts.frustumCulled = false;
+      galileanGroup.add(airyPts);
+      galileanAiry = {
+        points: airyPts,
+        uniforms: airyUniforms,
+        positions: airyPos,
+        sizes: airySize,
+        fluxes: airyFlux,
+        posAttr,
+        sizeAttr,
+        fluxAttr,
+      };
     }
 
     rigs[id] = {
@@ -635,6 +768,7 @@ export function createSolarSystemPlanetRigs({
       ringMesh,
       galileanGroup,
       galileanMeshes,
+      galileanAiry,
       texBound: false,
     };
   }
@@ -736,39 +870,71 @@ export function createSolarSystemPlanetRigs({
       if (Array.isArray(state.jupiterMoons) && state.jupiterMoons.length === 4) {
         rig.galileanGroup.visible = true;
         const rSafe = state.radius;
-        const minMoonR = state.minMoonRadius || rSafe * 0.03;
+        const jupPxDiam = Number.isFinite(state.jupiterPxDiam) ? state.jupiterPxDiam : 120;
+        const airy = rig.galileanAiry;
+        if (airy) {
+          airy.uniforms.uPixelRatio.value = Number.isFinite(state.pixelRatio)
+            ? state.pixelRatio
+            : Math.min(window.devicePixelRatio || 1, 2);
+        }
 
         for (let i = 0; i < 4; i++) {
           const md = state.jupiterMoons[i];
           const entry = rig.galileanMeshes[i];
-          if (!md || !entry) continue;
+          const photo = GALILEAN_PHOTOMETRY[i];
+          if (!md || !entry || !photo) continue;
 
           const posRj = md.posRj;
-          entry.mesh.position.set(
-            state.position.x + posRj.x * rSafe,
-            state.position.y + posRj.y * rSafe,
-            state.position.z + posRj.z * rSafe
-          );
-          // True physical Galilean moon radius (Io 0.0255 Rj .. Ganymede 0.0368 Rj),
-          // floored strictly at the optical Airy diffraction / 1-pixel visibility limit!
-          const moonR = Math.max(minMoonR, md.radiusRj * rSafe);
-          entry.mesh.scale.setScalar(moonR);
+          const mx = state.position.x + posRj.x * rSafe;
+          const my = state.position.y + posRj.y * rSafe;
+          const mz = state.position.z + posRj.z * rSafe;
+
+          // Exact true-scale physical radius (ZERO artificial bloating!)
+          const moonR = md.radiusRj * rSafe;
+          const moonPxDiam = jupPxDiam * md.radiusRj;
 
           // Real-time transit shadow uniforms on Jupiter's cloud tops
           _moonLocal.copy(posRj).applyQuaternion(_invQuat);
           rig.uniforms.uMoonPosLocal.value[i].copy(_moonLocal);
           rig.uniforms.uMoonRadLocal.value[i] = md.radiusRj;
 
-          // Real-time Jovian shadow-cone eclipse check
+          // Smooth real-time Jovian shadow-cone penumbra check (1.0 = sunlit, 0.0 = eclipsed in umbra)
           const projBehind = posRj.dot(state.sunDir);
-          let eclipsed = false;
+          let eclipseVis = 1.0;
           if (projBehind < 0) {
-            const perpSq = posRj.lengthSq() - projBehind * projBehind;
-            if (perpSq < 0.96) eclipsed = true;
+            const perpR = Math.sqrt(Math.max(0, posRj.lengthSq() - projBehind * projBehind));
+            eclipseVis = THREE.MathUtils.smoothstep(perpR, 0.94, 1.02);
           }
-          entry.uniforms.uColor.value.setHex(md.colorHex);
-          entry.uniforms.uSunDirWorld.value.copy(_sunWorld);
-          entry.uniforms.uEclipsed.value = eclipsed ? 1.0 : 0.0;
+
+          // Regime 1: Resolved 3D limb-darkened globe once moon spans >= 1.8 screen pixels (~400x-4000x)
+          const show3DGlobe = moonPxDiam >= 1.8;
+          entry.mesh.visible = show3DGlobe;
+          if (show3DGlobe) {
+            entry.mesh.position.set(mx, my, mz);
+            entry.mesh.scale.setScalar(moonR);
+            entry.uniforms.uColor.value.setHex(photo.tint);
+            entry.uniforms.uSunDirWorld.value.copy(_sunWorld);
+            entry.uniforms.uAlbedoGain.value = photo.albedoGain;
+            entry.uniforms.uEclipseVis.value = eclipseVis;
+          }
+
+          // Regime 2: Smooth circular Airy PSF pinpoint for unresolved sub-pixel moons (20x-400x),
+          // fading smoothly to 0 as the true 3D globe resolves cleanly between 1.8 px and 4.2 px!
+          if (airy) {
+            airy.positions[i * 3 + 0] = mx;
+            airy.positions[i * 3 + 1] = my;
+            airy.positions[i * 3 + 2] = mz;
+            const airyFade = 1.0 - THREE.MathUtils.smoothstep(moonPxDiam, 1.8, 4.2);
+            // Scale Airy pinpoint slightly tighter at wide low-mag views so moons never overwhelm Jupiter!
+            const magScale = THREE.MathUtils.clamp(0.76 + jupPxDiam * 0.008, 0.76, 1.12);
+            airy.sizes[i] = photo.airyPx * magScale;
+            airy.fluxes[i] = photo.airyFlux * airyFade * eclipseVis;
+          }
+        }
+        if (airy) {
+          airy.posAttr.needsUpdate = true;
+          airy.sizeAttr.needsUpdate = true;
+          airy.fluxAttr.needsUpdate = true;
         }
       } else {
         rig.galileanGroup.visible = false;
