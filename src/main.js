@@ -1319,6 +1319,7 @@ function animate() {
         if (spaceEnv && spaceEnv.updateGroundHorizon) spaceEnv.updateGroundHorizon({ visible: false });
         targetDetailRenderer.updateTargetScene({
           targetTelemetry: scopeFrame.telemetry,
+          targetSelected: scopeFrame.targetSelected,
           simDate,
           lookDirHoriz: scopeFrame.lookDirHoriz,
           upDirHoriz: scopeFrame.upDirHoriz,

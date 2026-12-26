@@ -635,12 +635,21 @@ export function createTelescopeHUD({
       reticleEl.classList.toggle('visible', isActive && state.reticleVisible);
     }
 
-    // Highlight active target button
+    // Highlight active target button strictly by `targetSelected` (stays active even if user pans,
+    // and turns off completely when user clicks the selected target button again to unbind!)
+    const isTargetSelected = state.targetSelected !== false;
     for (const [id, refs] of targetBtns.entries()) {
-      refs.btn.classList.toggle('active', id === state.targetId);
+      refs.btn.classList.toggle('active', isTargetSelected && id === state.targetId);
     }
 
-    if (state.targetSpec) {
+    if (!isTargetSelected) {
+      if (targetNameEl) targetNameEl.textContent = lang === 'tr' ? 'Serbest Gökyüzü' : 'Free Sky';
+      if (targetTypeEl) targetTypeEl.textContent = lang === 'tr' ? 'BAĞIMSIZ GÖZLEM' : 'UNBOUND VIEW';
+      if (magAppValEl) magAppValEl.textContent = '—';
+      if (illumValEl) illumValEl.textContent = '—';
+      if (distValEl) distValEl.textContent = '—';
+      if (angDiamEl) angDiamEl.textContent = '—';
+    } else if (state.targetSpec) {
       if (targetNameEl) {
         targetNameEl.textContent = lang === 'tr' ? state.targetSpec.nameTr : state.targetSpec.nameEn;
       }
@@ -650,10 +659,10 @@ export function createTelescopeHUD({
     }
 
     if (issStripEl) {
-      issStripEl.classList.toggle('visible', state.targetId === 'iss');
+      issStripEl.classList.toggle('visible', isTargetSelected && state.targetId === 'iss');
     }
     if (phaseFootEl) {
-      phaseFootEl.classList.toggle('visible', state.targetId === 'moon');
+      phaseFootEl.classList.toggle('visible', isTargetSelected && state.targetId === 'moon');
     }
 
     const displayLocName = state.siteId === 'gps' && state.hasGpsFix
@@ -734,14 +743,18 @@ export function createTelescopeHUD({
     });
 
     if (trackingBtn) {
-      trackingBtn.classList.toggle('active', state.trackingLocked);
-      trackingBtn.textContent = state.trackingLocked
+      trackingBtn.disabled = !isTargetSelected;
+      trackingBtn.classList.toggle('active', isTargetSelected && state.trackingLocked);
+      trackingBtn.textContent = isTargetSelected && state.trackingLocked
         ? (lang === 'tr' ? 'KİLİTLİ' : 'LOCKED')
-        : (lang === 'tr' ? 'SERBEST' : 'DRIFT');
+        : (lang === 'tr' ? 'SERBEST' : 'FREE');
+    }
+    if (recenterBtn) {
+      recenterBtn.disabled = !isTargetSelected;
     }
 
     if (driftBadgeEl) {
-      driftBadgeEl.classList.toggle('visible', isActive && !state.trackingLocked);
+      driftBadgeEl.classList.toggle('visible', isActive && isTargetSelected && !state.trackingLocked);
       const timeRate = getTimeRate ? getTimeRate() : 1;
       driftBadgeEl.textContent = formatDriftBadgeText(
         state.driftArcsecPerSec,
@@ -803,7 +816,8 @@ export function createTelescopeHUD({
     const topo = frameState.telemetry;
     const liveAzDeg = Number.isFinite(frameState.viewAzDeg) ? frameState.viewAzDeg : topo.azimuthDeg;
     const liveAltDeg = Number.isFinite(frameState.viewAltDeg) ? frameState.viewAltDeg : topo.altitudeDeg;
-    const isFreeLook = Boolean(frameState.isPannedAway);
+    const isTargetSelected = frameState.targetSelected !== false;
+    const isFreeLook = !isTargetSelected || Boolean(frameState.isPannedAway);
 
     // 60 FPS buttery smooth physical compass needle / dial rotation
     if (compassDialEl) {
@@ -813,7 +827,8 @@ export function createTelescopeHUD({
       const pipRad = ((topo.azimuthDeg - 90) * Math.PI) / 180;
       compassTargetPipEl.setAttribute('cx', (90 + Math.cos(pipRad) * 79.5).toFixed(2));
       compassTargetPipEl.setAttribute('cy', (90 + Math.sin(pipRad) * 79.5).toFixed(2));
-      compassTargetPipEl.setAttribute('opacity', isFreeLook ? '0.92' : '0');
+      // Show target bearing pip ONLY when a target is actually selected and panned off-center!
+      compassTargetPipEl.setAttribute('opacity', isTargetSelected && frameState.isPannedAway ? '0.92' : '0');
     }
 
     if (nowMs - lastUiUpdateMs < 85) return;
@@ -822,12 +837,13 @@ export function createTelescopeHUD({
     const eph = frameState.ephemeris;
     const spec = frameState.targetSpec;
     const tId = frameState.targetId;
-    const isMoon = tId === 'moon';
-    const isIss = tId === 'iss';
+    const isMoon = isTargetSelected && tId === 'moon';
+    const isIss = isTargetSelected && tId === 'iss';
 
-    // When user pans/interacts with the sky, target button is no longer highlighted as selected!
+    // Target selection highlight reflects explicit `targetSelected` state (remains bound while panning;
+    // click the active target button again to deselect and unbind completely!)
     for (const [id, refs] of targetBtns.entries()) {
-      refs.btn.classList.toggle('active', !isFreeLook && id === tId);
+      refs.btn.classList.toggle('active', isTargetSelected && id === tId);
     }
 
     // Update live compass numeric heading & mode badge
@@ -843,41 +859,52 @@ export function createTelescopeHUD({
       compassAltEl.textContent = `${aSign}${liveAltDeg.toFixed(1)}°`;
     }
     if (compassModeEl) {
-      compassModeEl.classList.toggle('free', isFreeLook);
-      compassModeEl.textContent = isFreeLook
-        ? (lang === 'tr' ? 'SERBEST' : 'FREE')
-        : (lang === 'tr' ? 'KİLİTLİ' : 'LOCKED');
+      compassModeEl.classList.toggle('free', !isTargetSelected);
+      compassModeEl.textContent = !isTargetSelected
+        ? (lang === 'tr' ? 'BAĞIMSIZ' : 'UNBOUND')
+        : (frameState.isPannedAway
+            ? (lang === 'tr' ? 'SERBEST' : 'FREE')
+            : (lang === 'tr' ? 'KİLİTLİ' : 'LOCKED'));
     }
 
-    if (spec) {
-      if (targetNameEl) targetNameEl.textContent = lang === 'tr' ? spec.nameTr : spec.nameEn;
-      if (targetTypeEl) targetTypeEl.textContent = lang === 'tr' ? spec.typeTr : spec.typeEn;
-    }
-
-    if (magAppValEl && Number.isFinite(topo.magnitude)) {
-      const mSign = topo.magnitude > 0 ? '+' : '';
-      magAppValEl.textContent = `${mSign}${topo.magnitude.toFixed(1)} mag`;
-    }
-
-    if (illumValEl && Number.isFinite(topo.illumination)) {
-      const pct = (topo.illumination * 100).toFixed(1);
-      illumValEl.textContent = lang === 'tr' ? `%${pct}` : `${pct}%`;
-    }
-
-    if (distValEl && Number.isFinite(topo.distKm)) {
-      if (isMoon || isIss) {
-        distValEl.textContent = `${Math.round(topo.distKm).toLocaleString()} km`;
-      } else {
-        const milKm = (topo.distKm / 1e6).toFixed(1);
-        distValEl.textContent = `${topo.distAU.toFixed(2)} AU (${milKm}M km)`;
+    if (!isTargetSelected) {
+      if (targetNameEl) targetNameEl.textContent = lang === 'tr' ? 'Serbest Gökyüzü' : 'Free Sky';
+      if (targetTypeEl) targetTypeEl.textContent = lang === 'tr' ? 'BAĞIMSIZ GÖZLEM' : 'UNBOUND VIEW';
+      if (magAppValEl) magAppValEl.textContent = '—';
+      if (illumValEl) illumValEl.textContent = '—';
+      if (distValEl) distValEl.textContent = '—';
+      if (angDiamEl) angDiamEl.textContent = '—';
+    } else {
+      if (spec) {
+        if (targetNameEl) targetNameEl.textContent = lang === 'tr' ? spec.nameTr : spec.nameEn;
+        if (targetTypeEl) targetTypeEl.textContent = lang === 'tr' ? spec.typeTr : spec.typeEn;
       }
-    }
 
-    if (angDiamEl) {
-      if (isMoon) {
-        angDiamEl.textContent = `${topo.angularDiameterArcmin.toFixed(1)}′ (${topo.angularDiameterDeg.toFixed(2)}°)`;
-      } else {
-        angDiamEl.textContent = `${topo.angularDiameterArcsec.toFixed(1)}″`;
+      if (magAppValEl && Number.isFinite(topo.magnitude)) {
+        const mSign = topo.magnitude > 0 ? '+' : '';
+        magAppValEl.textContent = `${mSign}${topo.magnitude.toFixed(1)} mag`;
+      }
+
+      if (illumValEl && Number.isFinite(topo.illumination)) {
+        const pct = (topo.illumination * 100).toFixed(1);
+        illumValEl.textContent = lang === 'tr' ? `%${pct}` : `${pct}%`;
+      }
+
+      if (distValEl && Number.isFinite(topo.distKm)) {
+        if (isMoon || isIss) {
+          distValEl.textContent = `${Math.round(topo.distKm).toLocaleString()} km`;
+        } else {
+          const milKm = (topo.distKm / 1e6).toFixed(1);
+          distValEl.textContent = `${topo.distAU.toFixed(2)} AU (${milKm}M km)`;
+        }
+      }
+
+      if (angDiamEl) {
+        if (isMoon) {
+          angDiamEl.textContent = `${topo.angularDiameterArcmin.toFixed(1)}′ (${topo.angularDiameterDeg.toFixed(2)}°)`;
+        } else {
+          angDiamEl.textContent = `${topo.angularDiameterArcsec.toFixed(1)}″`;
+        }
       }
     }
 
@@ -947,7 +974,9 @@ export function createTelescopeHUD({
     }
 
     if (raDecValEl) {
-      raDecValEl.textContent = `${formatRaHms(topo.raHours)} · ${formatDecDms(topo.decDeg)}`;
+      raDecValEl.textContent = isTargetSelected
+        ? `${formatRaHms(topo.raHours)} · ${formatDecDms(topo.decDeg)}`
+        : '—';
     }
 
     if (locReadoutEl) {
@@ -966,7 +995,7 @@ export function createTelescopeHUD({
       }
     }
 
-    if (driftBadgeEl && !frameState.trackingLocked) {
+    if (driftBadgeEl && isTargetSelected && !frameState.trackingLocked) {
       const timeRate = getTimeRate ? getTimeRate() : 1;
       driftBadgeEl.textContent = formatDriftBadgeText(
         frameState.driftArcsecPerSec,
@@ -976,10 +1005,10 @@ export function createTelescopeHUD({
       );
     }
 
-    // Dynamic below-horizon banner (hides cleanly in Space Mode OR when user pans up to freely explore the sky!)
+    // Dynamic below-horizon banner (hides cleanly in Space Mode, when NO target is selected, or when peering above sky!)
     if (horizonBannerEl) {
       const peeringAboveSky = Boolean(frameState.isPannedAway && Number.isFinite(frameState.viewAltDeg) && frameState.viewAltDeg > 1.5);
-      const showBelow = !isSpace && frameState.mode === 'active' && !topo.isAboveHorizon && !peeringAboveSky;
+      const showBelow = isTargetSelected && !isSpace && frameState.mode === 'active' && !topo.isAboveHorizon && !peeringAboveSky;
       horizonBannerEl.classList.toggle('visible', showBelow);
       if (showBelow && horizonAltTextEl && spec) {
         const tLabel = (lang === 'tr' ? spec.nameTr : spec.nameEn).toUpperCase();

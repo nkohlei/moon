@@ -76,6 +76,7 @@ export function createTelescopeController({
 
   // Active Celestial Target ('moon' | 'mercury' | 'venus' | 'mars' | 'jupiter' | 'saturn' | 'uranus' | 'neptune' | 'iss')
   let targetId = 'moon';
+  let targetSelected = true; // true = bound/tracking selected target; false = unbound free-sky view (toggle off by clicking active target again!)
   let slewOffsetRightRad = 0;
   let slewOffsetUpRad = 0;
 
@@ -235,6 +236,7 @@ export function createTelescopeController({
       platformMode,
       maxMag: getMaxMag(),
       targetId,
+      targetSelected,
       targetSpec: getTargetSpec(targetId),
       siteId,
       observerName,
@@ -423,8 +425,11 @@ export function createTelescopeController({
     panAltRad = 0;
     targetPanAzRad = 0;
     targetPanAltRad = 0;
+    velAzRad = 0;
+    velAltRad = 0;
     slewOffsetRightRad = 0;
     slewOffsetUpRad = 0;
+    targetSelected = true;
     trackingLocked = true;
     hasFixedAltAz = false;
 
@@ -514,16 +519,41 @@ export function createTelescopeController({
     emitState();
   }
 
+  function deselectTarget() {
+    if (!targetSelected) return;
+    if (latestTelemetry) {
+      snapshotCurrentAltAz(latestTelemetry);
+    }
+    targetSelected = false;
+    trackingLocked = false;
+    velAzRad = 0;
+    velAltRad = 0;
+    slewOffsetRightRad = 0;
+    slewOffsetUpRad = 0;
+    emitState();
+  }
+
   function selectTarget(nextTargetId) {
     const spec = getTargetSpec(nextTargetId);
     if (!spec) return;
+
+    // Clicking the currently selected target button again cleanly DESELECTS it -> completely unbound free sky!
+    if (targetSelected && targetId === spec.id) {
+      deselectTarget();
+      return;
+    }
+
+    const wasSelected = targetSelected;
     const prevId = targetId;
+    targetSelected = true;
     targetId = spec.id;
 
     panAzRad = 0;
     panAltRad = 0;
     targetPanAzRad = 0;
     targetPanAltRad = 0;
+    velAzRad = 0;
+    velAltRad = 0;
     trackingLocked = true;
     hasFixedAltAz = false;
     lastDriftCalcMs = 0;
@@ -559,18 +589,17 @@ export function createTelescopeController({
       lastDriftRateArcsecPerSec = latestTelemetry.driftArcsecPerSec;
     }
 
-    // Preserve current optical magnification when switching between planets so their REAL
-    // distance-dependent sizes are directly comparable! Only shift reference mag when crossing
-    // between Moon (~31') and Planets/ISS (arcsecond scale).
+    // Preserve current magnification when re-selecting the same target or switching between planets;
+    // otherwise smoothly adapt to the target's optical reference magnification.
     const isPlanetId = (id) => id !== 'moon' && id !== 'iss';
     let nextMag = targetMagnification;
-    if (isPlanetId(prevId) && isPlanetId(targetId)) {
+    if (prevId === targetId || (wasSelected && isPlanetId(prevId) && isPlanetId(targetId))) {
       nextMag = THREE.MathUtils.clamp(targetMagnification, MIN_MAG, getMaxMag());
     } else {
       nextMag = computeRecommendedMag(spec);
     }
     targetMagnification = nextMag;
-    if (prevId !== targetId) {
+    if (prevId !== targetId || !wasSelected) {
       const tfovRad = THREE.MathUtils.degToRad(getTrueFovDeg(nextMag));
       slewOffsetRightRad = tfovRad * 0.18;
       slewOffsetUpRad = -tfovRad * 0.10;
@@ -586,6 +615,7 @@ export function createTelescopeController({
   }
 
   function setTrackingLocked(locked) {
+    if (!targetSelected) return;
     const next = Boolean(locked);
     if (next === trackingLocked) return;
 
@@ -603,6 +633,7 @@ export function createTelescopeController({
   }
 
   function recenterOnMoon() {
+    if (!targetSelected) return;
     targetPanAzRad = 0;
     targetPanAltRad = 0;
     velAzRad = 0;
@@ -1169,6 +1200,7 @@ export function createTelescopeController({
       platformMode,
       maxMag: getMaxMag(),
       targetId,
+      targetSelected,
       targetSpec: getTargetSpec(targetId),
       magnification,
       tfovDeg,
@@ -1227,6 +1259,7 @@ export function createTelescopeController({
     getTargetId: () => targetId,
     setPlatformMode,
     selectTarget,
+    deselectTarget,
     setMagnification,
     setTrackingLocked,
     recenterOnMoon,

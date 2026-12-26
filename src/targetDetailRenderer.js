@@ -345,6 +345,7 @@ export function createTargetDetailRenderer(renderer = null) {
 
   function updateTargetScene({
     targetTelemetry,
+    targetSelected = true,
     simDate,
     lookDirHoriz,
     upDirHoriz,
@@ -442,7 +443,7 @@ export function createTargetDetailRenderer(renderer = null) {
     const promoteMarginRad = fovMarginRad + THREE.MathUtils.degToRad(2.5);
 
     _planetFadeMap.clear();
-    const activeId = targetTelemetry.targetId;
+    const activeId = targetSelected ? targetTelemetry.targetId : null;
 
     for (let i = 0; i < cachedCoarsePlanets.length; i++) {
       const p = cachedCoarsePlanets[i];
