@@ -23,8 +23,8 @@ export const SPACE_OPTICS_PRESETS = [
   { id: 'ultra', mag: 2000, labelTr: '2000× Derin', labelEn: '2000× Deep' },
 ];
 
-const AFOV_DEG = 52.0;        // Authentic Plössl / Nagler-class eyepiece apparent field of view (>= 14x)
-const NAKED_EYE_1X_FOV_DEG = 22.0; // True 1:1 perceptual human-eye vertical FOV on display (~55mm lens, realistic Moon size!)
+const AFOV_DEG = 52.0;        // Authentic Plössl / Nagler-class eyepiece apparent field of view (>= 10x)
+const NAKED_EYE_1X_FOV_DEG = 46.0; // Sweeping real-world open-sky dome vertical FOV (~74° horizontal on 16:9!)
 const FIELD_STOP_FRAC = 0.915;// Circular eyepiece diameter as fraction of min viewport dimension
 const MIN_MAG = 1;
 const GROUND_MAX_MAG = 400;
@@ -122,6 +122,10 @@ export function createTelescopeController({
   let panAltRad = 0;
   let targetPanAzRad = 0;
   let targetPanAltRad = 0;
+  // Natural wide-field inertial head-turn angular velocity (rad/s) for effortless horizon-to-zenith sweeps!
+  let velAzRad = 0;
+  let velAltRad = 0;
+  let lastDragMs = 0;
 
   // Earth-fixed Alt/Az telescope pointing when Tracking Lock is OFF
   let fixedAzRad = 0;
@@ -175,11 +179,11 @@ export function createTelescopeController({
 
   function getTrueFovDeg(mag = magnification) {
     const m = THREE.MathUtils.clamp(mag, MIN_MAG, getMaxMag());
-    // Smooth, strictly monotonic transition from true 1:1 naked-eye perspective (22° at 1×,
-    // realistic lunar apparent size on screen) to authentic 52° Plössl eyepiece optics at >= 14×!
-    if (m < 14.0) {
-      const t = (m - 1.0) / 13.0;
-      const effAfov = NAKED_EYE_1X_FOV_DEG + (AFOV_DEG - NAKED_EYE_1X_FOV_DEG) * Math.pow(t, 1.35);
+    // Smooth, strictly monotonic transition from sweeping 46° naked-eye sky dome at 1×
+    // to authentic 52° Plössl telescope eyepiece optics at >= 10×!
+    if (m < 10.0) {
+      const t = (m - 1.0) / 9.0;
+      const effAfov = NAKED_EYE_1X_FOV_DEG + (AFOV_DEG - NAKED_EYE_1X_FOV_DEG) * Math.pow(t, 1.2);
       return effAfov / m;
     }
     return AFOV_DEG / m;
@@ -601,6 +605,8 @@ export function createTelescopeController({
   function recenterOnMoon() {
     targetPanAzRad = 0;
     targetPanAltRad = 0;
+    velAzRad = 0;
+    velAltRad = 0;
     slewOffsetRightRad = 0;
     slewOffsetUpRad = 0;
     if (!trackingLocked && latestTelemetry) {
@@ -741,7 +747,7 @@ export function createTelescopeController({
     return (useAltDeg || 0) * DEG2RAD;
   }
 
-  // --- INTERACTIVE EYEPIECE SLEW & OPTICAL ZOOM INPUTS (360° FREE PAN + REAL GROUND HORIZON FLOOR!) ---
+  // --- INTERACTIVE EYEPIECE SLEW & OPTICAL ZOOM INPUTS (360° FREE PAN + EFFORTLESS HEAD-TURN INERTIA!) ---
   function applySlewDelta(dxPx, dyPx) {
     const wideOpen = 1.0 - THREE.MathUtils.smoothstep(magnification, 3.0, 14.0);
     const stopFrac = platformMode === 'space'
@@ -749,33 +755,57 @@ export function createTelescopeController({
       : THREE.MathUtils.lerp(FIELD_STOP_FRAC, 1.0, wideOpen);
     const minDim = Math.max(1, Math.min(window.innerWidth, window.innerHeight) * stopFrac);
     const tfovRad = THREE.MathUtils.degToRad(getTrueFovDeg(magnification));
-    const radPerPx = tfovRad / minDim;
+    // Natural head-turn sensitivity in wide sky (1.95x at 1x -> 1.0x precision at >= 14x):
+    // ONE effortless drag lifts your gaze smoothly from the Earth horizon (0°) all the way to Zenith (90°)!
+    const headTurnGain = THREE.MathUtils.lerp(1.0, 1.95, wideOpen);
+    const radPerPx = (tfovRad / minDim) * headTurnGain;
 
     const dRight = -dxPx * radPerPx;
     const dUp = dyPx * radPerPx;
+
+    const nowMs = performance.now();
+    const dtDrag = THREE.MathUtils.clamp((nowMs - lastDragMs) / 1000, 0.008, 0.06);
+    lastDragMs = nowMs;
 
     if (trackingLocked) {
       const baseAlt = getBaseTargetAltRad();
       const curAlt = THREE.MathUtils.clamp(baseAlt + targetPanAltRad, -MAX_POLE_ALT_RAD, MAX_POLE_ALT_RAD);
       const cosAlt = Math.max(0.12, Math.cos(curAlt));
-      // Completely unbounded 360° azimuth slewing across the entire sky!
-      targetPanAzRad += dRight / cosAlt;
-      // In Ground Mode: lowers smoothly right down to the physical Earth horizon (-2.5°) and stops cleanly!
-      // If starting below horizon, always allows panning UP into the visible sky!
+      const dAz = dRight / cosAlt;
+      targetPanAzRad += dAz;
       const minAltRad = platformMode === 'ground'
         ? Math.min(curAlt, MIN_GROUND_ALT_RAD)
         : -MAX_POLE_ALT_RAD;
       const nextAlt = THREE.MathUtils.clamp(curAlt + dUp, minAltRad, MAX_POLE_ALT_RAD);
+      const actualDUp = nextAlt - curAlt;
       targetPanAltRad = nextAlt - baseAlt;
       panAzRad = targetPanAzRad;
       panAltRad = targetPanAltRad;
+      // Record wide-field flick velocity for silky inertial coasting (zeroed at high telescopic mag!)
+      if (wideOpen > 0.05) {
+        velAzRad = THREE.MathUtils.lerp(velAzRad, THREE.MathUtils.clamp(dAz / dtDrag, -6.0, 6.0), 0.45);
+        velAltRad = THREE.MathUtils.lerp(velAltRad, THREE.MathUtils.clamp(actualDUp / dtDrag, -4.5, 4.5), 0.45);
+      } else {
+        velAzRad = 0;
+        velAltRad = 0;
+      }
     } else if (hasFixedAltAz) {
       const cosAlt = Math.max(0.12, Math.cos(fixedAltRad));
-      fixedAzRad += dRight / cosAlt;
+      const dAz = dRight / cosAlt;
+      fixedAzRad += dAz;
       const minAltRad = platformMode === 'ground'
         ? Math.min(fixedAltRad, MIN_GROUND_ALT_RAD)
         : -MAX_POLE_ALT_RAD;
-      fixedAltRad = THREE.MathUtils.clamp(fixedAltRad + dUp, minAltRad, MAX_POLE_ALT_RAD);
+      const nextAlt = THREE.MathUtils.clamp(fixedAltRad + dUp, minAltRad, MAX_POLE_ALT_RAD);
+      const actualDUp = nextAlt - fixedAltRad;
+      fixedAltRad = nextAlt;
+      if (wideOpen > 0.05) {
+        velAzRad = THREE.MathUtils.lerp(velAzRad, THREE.MathUtils.clamp(dAz / dtDrag, -6.0, 6.0), 0.45);
+        velAltRad = THREE.MathUtils.lerp(velAltRad, THREE.MathUtils.clamp(actualDUp / dtDrag, -4.5, 4.5), 0.45);
+      } else {
+        velAzRad = 0;
+        velAltRad = 0;
+      }
     }
   }
 
@@ -783,6 +813,9 @@ export function createTelescopeController({
     if (mode !== 'active' || e.button !== 0) return;
     e.preventDefault();
     dragging = true;
+    velAzRad = 0;
+    velAltRad = 0;
+    lastDragMs = performance.now();
     lastPointer = { x: e.clientX, y: e.clientY };
     document.body.classList.add('telescope-dragging');
   }
@@ -981,6 +1014,39 @@ export function createTelescopeController({
     const panLerp = 1 - Math.exp(-dt * 12.0);
     panAzRad = THREE.MathUtils.lerp(panAzRad, targetPanAzRad, panLerp);
     panAltRad = THREE.MathUtils.lerp(panAltRad, targetPanAltRad, panLerp);
+
+    // Silky physical inertial head-turn glide after releasing wide-sky drag (damps smoothly to zero!)
+    if (!dragging && mode === 'active' && (Math.abs(velAzRad) > 1e-4 || Math.abs(velAltRad) > 1e-4)) {
+      const wideCoast = 1.0 - THREE.MathUtils.smoothstep(magnification, 3.0, 14.0);
+      if (wideCoast > 0.05) {
+        const damp = Math.exp(-dt * 5.8);
+        const stepAz = velAzRad * dt * wideCoast;
+        const stepAlt = velAltRad * dt * wideCoast;
+        if (trackingLocked) {
+          const baseAlt = getBaseTargetAltRad();
+          const curAlt = THREE.MathUtils.clamp(baseAlt + targetPanAltRad, -MAX_POLE_ALT_RAD, MAX_POLE_ALT_RAD);
+          targetPanAzRad += stepAz;
+          const minAltRad = platformMode === 'ground'
+            ? Math.min(curAlt, MIN_GROUND_ALT_RAD)
+            : -MAX_POLE_ALT_RAD;
+          const nextAlt = THREE.MathUtils.clamp(curAlt + stepAlt, minAltRad, MAX_POLE_ALT_RAD);
+          targetPanAltRad = nextAlt - baseAlt;
+          panAzRad = targetPanAzRad;
+          panAltRad = targetPanAltRad;
+        } else if (hasFixedAltAz) {
+          fixedAzRad += stepAz;
+          const minAltRad = platformMode === 'ground'
+            ? Math.min(fixedAltRad, MIN_GROUND_ALT_RAD)
+            : -MAX_POLE_ALT_RAD;
+          fixedAltRad = THREE.MathUtils.clamp(fixedAltRad + stepAlt, minAltRad, MAX_POLE_ALT_RAD);
+        }
+        velAzRad *= damp;
+        velAltRad *= damp;
+      } else {
+        velAzRad = 0;
+        velAltRad = 0;
+      }
+    }
 
     const slewDecay = Math.exp(-dt * 9.5);
     slewOffsetRightRad *= slewDecay;

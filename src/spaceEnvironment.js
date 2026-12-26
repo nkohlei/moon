@@ -107,6 +107,8 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   const _horizBasisMat = new THREE.Matrix4();
   const _southSceneVec = new THREE.Vector3();
   const _sunHorizVec = new THREE.Vector3();
+  const _moonHorizVec = new THREE.Vector3();
+  const _planetFadeMap = new Map();
 
   let lastCoarseSimMs = NaN;
   let lastCoarseMode = '';
@@ -123,7 +125,6 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   const _pPosEqj = new THREE.Vector3();
   const _pWorldPos = new THREE.Vector3();
   const _pSunWorld = new THREE.Vector3();
-  const _resolved3DIds = new Set();
 
   function applySkyMaterials(effEV) {
     if (!starsEnabled) {
@@ -142,25 +143,25 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
         sunAltDeg = -30,
         spaceMode = false,
         starEv = 0.35,
+        zenithScene = null,
+        timeSec = 0,
       } = telescopeOpticsOverride;
 
-      // Realistic aperture/magnification limiting magnitude:
-      //   1x naked eye (dark night): ~6.7 mag (~12,000+ crisp real stars + Milky Way + M31/M42/M45!)
-      //   7x binoculars: ~8.5 mag (~65,000 stars)
-      //   50x telescope: ~10.3 mag (~110,000+ stars)
-      //   200x-400x Ground / 4000x Space: up to ~12.8 mag (ALL 118,216 real stars + faint Messier/NGC!)
-      const magGain = Math.log2(Math.max(1, magnification)) * 0.62;
+      // Exact SAME unified Pogson limiting magnitude curve as targetDetailRenderer.js:
+      //   1x dark sky: ~6.35 mag (Uranus +5.7 faint, Neptune +7.8 invisible!)
+      //   7x binoculars: ~8.2 mag; 50x-400x: deepens up to 12.5-13.6 mag!
+      const magGain = Math.log2(Math.max(1, magnification)) * 0.65;
       const daySkyExt = spaceMode ? 0.0 : THREE.MathUtils.smoothstep(sunAltDeg, -10, 6);
       const deepNight = spaceMode ? 1.0 : (1.0 - THREE.MathUtils.smoothstep(sunAltDeg, -14, -3));
 
-      const rawLim = 6.75 + magGain + starEv * 0.90 + (spaceMode ? 0.85 : 0.0) - daySkyExt * 6.4;
-      const magLimit = THREE.MathUtils.clamp(rawLim, 0.5, 13.6);
+      const rawLim = 6.35 + magGain + starEv * 0.90 + (spaceMode ? 1.1 : 0.0) - daySkyExt * 8.2;
+      const magLimit = THREE.MathUtils.clamp(rawLim, -2.8, 13.6);
       const expGain = THREE.MathUtils.clamp(
-        (0.95 + starEv * 0.30 + (spaceMode ? 0.18 : 0.0)) * (1.0 - daySkyExt * 0.72),
-        0.18,
+        (1.05 + starEv * 0.30 + (spaceMode ? 0.15 : 0.0)) * (1.0 - daySkyExt * 0.55),
+        0.28,
         2.35
       );
-      const overallOp = THREE.MathUtils.clamp((0.88 + starEv * 0.12) * (1.0 - daySkyExt * 0.82), 0.04, 1.0);
+      const overallOp = THREE.MathUtils.clamp((0.92 + starEv * 0.10) * (1.0 - daySkyExt * 0.65), 0.10, 1.0);
       const wideBoost = 1.0 - THREE.MathUtils.smoothstep(magnification, 2.0, 20.0);
 
       realStars.uniforms.uPixelRatio.value = pr;
@@ -168,17 +169,23 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       realStars.uniforms.uExposureGain.value = expGain;
       realStars.uniforms.uOpacity.value = overallOp;
       realStars.uniforms.uPointScale.value = capturePointScale;
+      if (zenithScene) realStars.uniforms.uZenithWorld.value.copy(zenithScene).normalize();
+      realStars.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
+      realStars.uniforms.uScintillation.value = spaceMode ? 0.0 : (0.75 + wideBoost * 0.25);
+      realStars.uniforms.uTime.value = timeSec;
       realStars.points.visible = overallOp > 0.02;
 
       realPlanets.uniforms.uPixelRatio.value = pr;
-      realPlanets.uniforms.uMagLimit.value = Math.max(magLimit + 0.5, 2.0 - daySkyExt * 4.2);
-      realPlanets.uniforms.uExposureGain.value = Math.max(0.45, expGain);
-      realPlanets.uniforms.uOpacity.value = Math.min(1.0, Math.max(0.28, overallOp * 1.08));
+      realPlanets.uniforms.uMagLimit.value = magLimit;
+      realPlanets.uniforms.uExposureGain.value = expGain;
+      realPlanets.uniforms.uOpacity.value = Math.min(1.0, Math.max(0.45, overallOp));
       realPlanets.uniforms.uPointScale.value = capturePointScale;
+      if (zenithScene) realPlanets.uniforms.uZenithWorld.value.copy(zenithScene).normalize();
+      realPlanets.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
       realPlanets.points.visible = true;
 
       // Real Milky Way shines delicately on dark wide-field nights & Space Mode, fading softly in twilight/daylight!
-      const mwStrength = deepNight * (0.20 + wideBoost * 0.16 + (spaceMode ? 0.08 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starEv * 0.35), 0.4, 2.2);
+      const mwStrength = deepNight * (0.20 + wideBoost * 0.18 + (spaceMode ? 0.08 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starEv * 0.35), 0.4, 2.2);
       const dsoStrength = deepNight * (0.28 + (1.0 - wideBoost) * 0.24 + (spaceMode ? 0.12 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starEv * 0.35), 0.4, 2.2);
       deepSky.update({
         visible: deepNight > 0.02,
@@ -190,10 +197,7 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       return;
     }
 
-    // Main Space View physical limiting magnitude curve driven by effective photographic exposure (ΔEV - glareStops):
-    //   Nominal space exposure (effEV ≈ 0.0): magLimit ≈ 5.65 (unmistakable constellations + bright planets)
-    //   Heavy solar glare (effEV ≈ -2.6): magLimit ≈ 2.2 (faint stars wash out, Venus/Jupiter/Sirius remain!)
-    //   Long exposure / high ISO (+3.0 EV): magLimit ≈ 9.8 (100k+ real stars + real Milky Way & DSOs!)
+    // Main Space View physical limiting magnitude curve (zero atmosphere, zero scintillation!)
     const magLimit = THREE.MathUtils.clamp(5.65 + effEV * 1.15, 0.2, 11.2);
     const expGain = THREE.MathUtils.clamp(Math.pow(2, effEV * 0.34), 0.28, 2.35);
     const overallOp = THREE.MathUtils.clamp(0.88 + effEV * 0.08, 0.12, 1.0);
@@ -204,13 +208,16 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     realStars.uniforms.uExposureGain.value = expGain;
     realStars.uniforms.uOpacity.value = overallOp;
     realStars.uniforms.uPointScale.value = longExpSize * capturePointScale;
+    realStars.uniforms.uAtmExtinction.value = 0.0;
+    realStars.uniforms.uScintillation.value = 0.0;
     realStars.points.visible = overallOp > 0.02;
 
     realPlanets.uniforms.uPixelRatio.value = pr;
-    realPlanets.uniforms.uMagLimit.value = magLimit + 0.35;
+    realPlanets.uniforms.uMagLimit.value = magLimit;
     realPlanets.uniforms.uExposureGain.value = expGain;
     realPlanets.uniforms.uOpacity.value = Math.min(1.0, overallOp * 1.08);
     realPlanets.uniforms.uPointScale.value = longExpSize * capturePointScale;
+    realPlanets.uniforms.uAtmExtinction.value = 0.0;
     realPlanets.points.visible = overallOp > 0.02;
 
     // Subtle real Milky Way & DSOs emerge gracefully in dark Main Space & long-exposure Photo Mode
@@ -259,15 +266,27 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       _sunHorizVec.set(0, -1, 0);
     }
 
-    const moonLit = topo.isAboveHorizon
-      ? THREE.MathUtils.clamp(illumination * Math.sin(THREE.MathUtils.degToRad(Math.max(0, topo.altitudeDeg))), 0, 1)
-      : 0.0;
+    if (topo.moonDirFromObserver) {
+      _moonHorizVec
+        .set(
+          topo.moonDirFromObserver.dot(topo.eastTangentScene),
+          topo.moonDirFromObserver.dot(topo.zenithScene),
+          -topo.moonDirFromObserver.dot(topo.northTangentScene)
+        )
+        .normalize();
+    } else {
+      _moonHorizVec.set(0, -1, 0);
+    }
+
+    const moonAbove = THREE.MathUtils.smoothstep(topo.altitudeDeg, -2.5, 5.0);
 
     groundHorizon.update({
       visible: true,
       sunDirHoriz: _sunHorizVec,
       sunAltDeg: topo.sunAltitudeDeg,
-      moonLit,
+      moonDirHoriz: _moonHorizVec,
+      moonIllum: THREE.MathUtils.clamp(illumination, 0, 1),
+      moonAbove,
       skyOpacity: 1.0,
       groundOpacity: 1.0,
     });
@@ -325,9 +344,8 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     const minResolvePx = isCapture ? 1.15 : 1.4;
     const dotHidePx = isCapture ? 1.85 : 2.2;
 
-    _resolved3DIds.clear();
+    _planetFadeMap.clear();
     const visible3DIds = [];
-    let excludedMask = 0;
 
     for (let i = 0; i < lastPlanetsState.length; i++) {
       const p = lastPlanetsState[i];
@@ -336,7 +354,6 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       // Exact frustum test in world space (works for ANY off-center crop rectangle anywhere on screen!)
       const dCoarse = 22000 + THREE.MathUtils.clamp(Math.log10(Math.max(0.2, p.distAU) / 0.2) * 1200, 0, 2600);
       _pWorldPos.copy(p.dirEqj).applyQuaternion(celestialSkyGroup.quaternion).multiplyScalar(dCoarse).add(cam.position);
-      // Generous bounding radius covering Saturn's rings & Jupiter's Galilean moons (~0.35° pad)
       const coarsePadR = Math.max(
         dCoarse * Math.tan(THREE.MathUtils.degToRad(Math.max(0.35, p.angularDiameterDeg * (p.spanMult || 1.0)))),
         60.0
@@ -363,7 +380,6 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
 
         if (pxSpan >= minResolvePx) {
           const dSky = 22000 + THREE.MathUtils.clamp(Math.log10(Math.max(0.2, distAU) / 0.2) * 1200, 0, 2600);
-          // Exact spherical angular radius relation: R = D * sin(angRadiusRad)
           const rSky = dSky * Math.sin(THREE.MathUtils.degToRad(Math.max(0.00005, angDiamDeg * 0.5)));
           _pPosEqj.copy(dir).multiplyScalar(dSky);
 
@@ -385,24 +401,22 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
               pixelRatio: prNow,
             });
             visible3DIds.push(p.id);
-            if (pxSpan >= dotHidePx) {
-              _resolved3DIds.add(p.id);
-              excludedMask |= 1 << i;
-            }
+            const dotFade = isCapture
+              ? (pxSpan >= dotHidePx ? 0.0 : 1.0)
+              : (1.0 - THREE.MathUtils.smoothstep(globePxDiam, 2.4, 8.5));
+            _planetFadeMap.set(p.id, dotFade);
           }
         } else {
           planetRigs3D.updatePlanet(p.id, null);
+          _planetFadeMap.set(p.id, 1.0);
         }
       } else {
         planetRigs3D.updatePlanet(p.id, null);
+        _planetFadeMap.set(p.id, 1.0);
       }
     }
 
-    if (excludedMask !== lastExcludedMask) {
-      realPlanets.setExcludedIds(_resolved3DIds);
-      lastExcludedMask = excludedMask;
-    }
-
+    realPlanets.setExcludedIds(_planetFadeMap);
     return visible3DIds;
   }
 
@@ -635,7 +649,7 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
           magCache[lastPlanetsState[i].id] = lastPlanetsState[i].mag;
         }
       }
-      realPlanets.updatePlanets(lastPlanetsState, _resolved3DIds);
+      realPlanets.updatePlanets(lastPlanetsState, _planetFadeMap);
     }
   }
 

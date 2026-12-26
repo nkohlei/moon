@@ -330,16 +330,16 @@ export function createTargetDetailRenderer(renderer = null) {
   const _sunEqj = new THREE.Vector3();
   const _sunDirHoriz = new THREE.Vector3();
   const _refracAxisBlend = new THREE.Vector3();
-  const _rendered3DPlanetIds = new Set();
+  const _planetFadeMap = new Map();
 
   let lastCoarseSimMs = NaN;
   let lastMagCacheSimMs = NaN;
   let magCache = null;
   let cachedCoarsePlanets = [];
-  let lastExcludedMask = -1;
 
   let lastMoonCoarseSimMs = NaN;
   let cachedMoonAngDiamDeg = 0.52;
+  let cachedMoonIllum = 0.5;
   let lastSunCoarseSimMs = NaN;
   let cachedSunAngHalfRad = THREE.MathUtils.degToRad(0.266);
 
@@ -352,6 +352,7 @@ export function createTargetDetailRenderer(renderer = null) {
     starExposureDeltaEV = 0.35,
     spaceMode = false,
     magnification = 100,
+    timeSec = 0,
   }) {
     if (!targetTelemetry || targetTelemetry.targetId === 'moon') return;
 
@@ -440,8 +441,7 @@ export function createTargetDetailRenderer(renderer = null) {
     const fovMarginRad = Math.max(halfDiagRad * 1.55, THREE.MathUtils.degToRad(1.2));
     const promoteMarginRad = fovMarginRad + THREE.MathUtils.degToRad(2.5);
 
-    _rendered3DPlanetIds.clear();
-    let excludedMask = 0;
+    _planetFadeMap.clear();
     const activeId = targetTelemetry.targetId;
 
     for (let i = 0; i < cachedCoarsePlanets.length; i++) {
@@ -454,6 +454,7 @@ export function createTargetDetailRenderer(renderer = null) {
         const coarseSep = Math.acos(THREE.MathUtils.clamp(_pDir.dot(lookDirHoriz), -1, 1));
         if (coarseSep > promoteMarginRad) {
           planetRigs.updatePlanet(p.id, null);
+          _planetFadeMap.set(p.id, 1.0);
           continue;
         }
       }
@@ -480,6 +481,7 @@ export function createTargetDetailRenderer(renderer = null) {
       const sepRad = Math.acos(THREE.MathUtils.clamp(_pDir.dot(lookDirHoriz), -1, 1));
       if (!isSelected && sepRad > fovMarginRad) {
         planetRigs.updatePlanet(p.id, null);
+        _planetFadeMap.set(p.id, 1.0);
         continue;
       }
 
@@ -525,11 +527,10 @@ export function createTargetDetailRenderer(renderer = null) {
         }
       }
 
-      const pxSpan = ((angDiamDeg * (p.spanMult || 1.0)) / Math.max(0.002, verticalFovDeg)) * viewportH;
       const globePxDiam = (angDiamDeg / Math.max(0.002, verticalFovDeg)) * viewportH;
       const prNow = renderer ? renderer.getPixelRatio() : pixelRatio;
       planetRigs.updatePlanet(p.id, {
-        visible: true,
+        visible: globePxDiam >= 1.2 || isSelected,
         position: _pPos,
         radius: rSafe,
         sunDir: _pSun,
@@ -541,19 +542,17 @@ export function createTargetDetailRenderer(renderer = null) {
         pixelRatio: prNow,
       });
 
-      if (isSelected || pxSpan >= 1.8) {
-        _rendered3DPlanetIds.add(p.id);
-        excludedMask |= 1 << i;
-      }
+      // CRITICAL PHOTOMETRY FIX: NEVER hide a planet's blazing true-magnitude optical PSF while
+      // its 3D globe is sub-pixel (< 2.4px) — even when selected! Smoothly crossfade 1.0 -> 0.0
+      // only as the true-scale 3D globe resolves cleanly from 2.4px to 8.5px!
+      const dotFade = 1.0 - THREE.MathUtils.smoothstep(globePxDiam, 2.4, 8.5);
+      _planetFadeMap.set(p.id, dotFade);
     }
 
-    // Upload distant fallback planet points ONLY when coarse EQJ changed or 3D-exclusion mask changed!
     if (coarseRefreshed) {
-      realPlanets.updatePlanets(cachedCoarsePlanets, _rendered3DPlanetIds);
-      lastExcludedMask = excludedMask;
-    } else if (excludedMask !== lastExcludedMask) {
-      realPlanets.setExcludedIds(_rendered3DPlanetIds);
-      lastExcludedMask = excludedMask;
+      realPlanets.updatePlanets(cachedCoarsePlanets, _planetFadeMap);
+    } else {
+      realPlanets.setExcludedIds(_planetFadeMap);
     }
 
     // 4. Companion 3D Moon (zero 500ms snapping: coarse 5s proximity check -> exact per-frame topocentric 3D
@@ -566,6 +565,7 @@ export function createTargetDetailRenderer(renderer = null) {
       _moonCoarseEqj.set(gm.x / gmLen, gm.y / gmLen, gm.z / gmLen);
       cachedMoonAngDiamDeg =
         2 * Math.asin(THREE.MathUtils.clamp(MOON_RADIUS_KM / (gmLen * AU_KM), 0, 1)) * RAD2DEG;
+      cachedMoonIllum = Astronomy.Illumination(Astronomy.Body.Moon, aTimeM).phase_fraction;
     }
 
     _moonDirHoriz.copy(_moonCoarseEqj).applyQuaternion(_skyQuat);
@@ -631,26 +631,29 @@ export function createTargetDetailRenderer(renderer = null) {
       sunTargetGroup.visible = false;
     }
 
-    // 5. Photometric telescopic starfield, Real Milky Way, 283 Real DSOs & Physical Ground Horizon!
+    // 5. Unified Photometric Starfield + Planets (EXACT same Pogson magLimit!), Scintillation,
+    //    Real Milky Way, 283 Real DSOs, & Photorealistic 3-Layer Earth Landscape + Lunar Aureole!
     const pr = renderer ? renderer.getPixelRatio() : pixelRatio;
     const sunAltDeg = Number.isFinite(targetTelemetry.sunAltitudeDeg) ? targetTelemetry.sunAltitudeDeg : -30;
-    const magGain = Math.log2(Math.max(1, magnification)) * 0.62;
+    const magGain = Math.log2(Math.max(1, magnification)) * 0.65;
     const daySkyExt = spaceMode ? 0.0 : THREE.MathUtils.smoothstep(sunAltDeg, -10, 6);
     const deepNight = spaceMode ? 1.0 : (1.0 - THREE.MathUtils.smoothstep(sunAltDeg, -14, -3));
 
+    // At 1x dark sky: magLimit ≈ 6.35 (authentic pristine naked-eye limit -> Uranus +5.7 faint, Neptune +7.8 invisible!)
+    // At 7x binoculars: ~8.2 -> Neptune +7.8 emerges! At 50x-400x: deepens to 10.5-12.5!
     const skyMagLim = THREE.MathUtils.clamp(
-      6.75 + magGain + starExposureDeltaEV * 0.90 + (spaceMode ? 0.85 : 0.0) - daySkyExt * 6.4,
-      0.5,
+      6.35 + magGain + starExposureDeltaEV * 0.90 + (spaceMode ? 1.1 : 0.0) - daySkyExt * 8.2,
+      -2.8,
       13.6
     );
     const skyGain = THREE.MathUtils.clamp(
-      (0.95 + starExposureDeltaEV * 0.30 + (spaceMode ? 0.18 : 0.0)) * (1.0 - daySkyExt * 0.72),
-      0.18,
+      (1.05 + starExposureDeltaEV * 0.30 + (spaceMode ? 0.15 : 0.0)) * (1.0 - daySkyExt * 0.55),
+      0.28,
       2.35
     );
     const skyOp = THREE.MathUtils.clamp(
-      (0.88 + starExposureDeltaEV * 0.12) * (1.0 - daySkyExt * 0.82),
-      0.04,
+      (0.92 + starExposureDeltaEV * 0.10) * (1.0 - daySkyExt * 0.65),
+      0.10,
       1.0
     );
     const wideBoost = 1.0 - THREE.MathUtils.smoothstep(magnification, 2.0, 20.0);
@@ -659,14 +662,21 @@ export function createTargetDetailRenderer(renderer = null) {
     realStars.uniforms.uMagLimit.value = skyMagLim;
     realStars.uniforms.uExposureGain.value = skyGain;
     realStars.uniforms.uOpacity.value = skyOp;
+    realStars.uniforms.uZenithWorld.value.set(0, 1, 0);
+    realStars.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
+    realStars.uniforms.uScintillation.value = spaceMode ? 0.0 : (0.75 + wideBoost * 0.25);
+    realStars.uniforms.uTime.value = timeSec;
     realStars.points.visible = skyOp > 0.02;
 
+    // Planets share the EXACT SAME uMagLimit & atmospheric extinction (NO twinkling -> steady planetary glow!)
     realPlanets.uniforms.uPixelRatio.value = pr;
-    realPlanets.uniforms.uMagLimit.value = Math.max(skyMagLim + 0.5, 2.0 - daySkyExt * 4.2);
-    realPlanets.uniforms.uExposureGain.value = Math.max(0.45, skyGain);
-    realPlanets.uniforms.uOpacity.value = Math.min(1.0, Math.max(0.28, skyOp * 1.08));
+    realPlanets.uniforms.uMagLimit.value = skyMagLim;
+    realPlanets.uniforms.uExposureGain.value = skyGain;
+    realPlanets.uniforms.uOpacity.value = Math.min(1.0, Math.max(0.45, skyOp));
+    realPlanets.uniforms.uZenithWorld.value.set(0, 1, 0);
+    realPlanets.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
 
-    const mwStrength = deepNight * (0.20 + wideBoost * 0.16 + (spaceMode ? 0.08 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starExposureDeltaEV * 0.35), 0.4, 2.2);
+    const mwStrength = deepNight * (0.20 + wideBoost * 0.18 + (spaceMode ? 0.08 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starExposureDeltaEV * 0.35), 0.4, 2.2);
     const dsoStrength = deepNight * (0.28 + (1.0 - wideBoost) * 0.24 + (spaceMode ? 0.12 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starExposureDeltaEV * 0.35), 0.4, 2.2);
     deepSky.update({
       visible: deepNight > 0.02,
@@ -677,12 +687,15 @@ export function createTargetDetailRenderer(renderer = null) {
     });
 
     if (!spaceMode) {
-      const moonAltSin = Math.max(0, _moonDirHoriz.y);
+      const moonAltDeg = Math.asin(THREE.MathUtils.clamp(_moonDirHoriz.y, -1, 1)) * RAD2DEG;
+      const moonAbove = THREE.MathUtils.smoothstep(moonAltDeg, -2.5, 5.0);
       groundHorizon.update({
         visible: true,
         sunDirHoriz: _sunDirHoriz,
         sunAltDeg,
-        moonLit: THREE.MathUtils.clamp(moonAltSin * 0.55, 0, 1),
+        moonDirHoriz: _moonDirHoriz,
+        moonIllum: cachedMoonIllum,
+        moonAbove,
         skyOpacity: 1.0,
         groundOpacity: 1.0,
       });

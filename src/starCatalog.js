@@ -467,7 +467,8 @@ export function computePlanet3DDetailsEqj(planetId, date) {
 }
 
 // ============================================================================
-// PHOTOMETRIC GPU STARFIELD SHADER (Pogson Magnitude Scale + Airy Pinpoint PSF)
+// UNIFIED PHOTOMETRIC GPU STARFIELD SHADER (Exact Pogson Scale + Real Ground
+// Atmospheric Extinction + Real Altitude-Dependent Scintillation / Twinkling!)
 // Supports both standard and logarithmic depth buffers automatically!
 // ============================================================================
 const STAR_VERT = /* glsl */ `
@@ -484,43 +485,83 @@ uniform float uMagLimit;
 uniform float uExposureGain;
 uniform float uMinSize;
 uniform float uMaxSize;
-uniform float uClipHorizon; // 1.0 in Sky-Dome to softly clip stars below y=0 horizon
+uniform float uClipHorizon;    // 1.0 in Sky-Dome to softly clip stars below y=0 horizon
+uniform vec3 uZenithWorld;     // Observer local zenith unit vector in scene world space
+uniform float uAtmExtinction;  // 0.0 (Space) .. 1.0 (Ground Mode real airmass extinction + reddening)
+uniform float uScintillation;  // 0.0 (Space) .. 1.0 (Ground Mode real atmospheric star twinkling!)
+uniform float uTime;
 
 varying vec3 vColor;
 varying float vAlpha;
 varying float vCoreSharpness;
+varying float vGlare;
 
 void main() {
-  // Exact Pogson magnitude-to-flux transfer: +1 mag = 2.511886x fainter
-  float magDiff = uMagLimit - aMag;
-
-  // Smooth visibility cutoff near limiting magnitude (zero harsh popping during exposure changes!)
-  float vis = smoothstep(-0.75, 1.35, magDiff);
-
   vec4 wp = modelMatrix * vec4(position * uRadius, 1.0);
+  vec3 worldDir = normalize(mat3(modelMatrix) * position);
+
+  // 1. Real Ground-Mode Atmospheric Extinction (Rozenberg airmass law: ~0.22 mag/airmass)
+  float sinAlt = dot(worldDir, normalize(uZenithWorld));
+  float airmass = 1.0;
+  float extMag = 0.0;
+  float horizRed = 0.0;
+  if (uAtmExtinction > 0.01) {
+    float s = max(0.008, sinAlt);
+    airmass = min(26.0, 1.0 / (s + 0.025 * exp(-11.0 * s)));
+    extMag = (airmass - 1.0) * 0.22 * uAtmExtinction;
+    horizRed = clamp((airmass - 1.5) / 9.0, 0.0, 0.72) * uAtmExtinction;
+  }
+
+  float effMag = aMag + extMag;
+
+  // 2. Exact Pogson visibility cutoff (strictly matches Planet shader!)
+  float magDiff = uMagLimit - effMag;
+  float vis = smoothstep(-0.45, 1.15, magDiff);
+
   if (uClipHorizon > 0.5) {
-    // Gently hide stars below local horizon (y = 0 in Sky-Dome)
     float localY = wp.y / max(uRadius, 1.0);
     vis *= smoothstep(-0.015, 0.035, localY);
   }
 
-  // Logarithmic perceptual brightness + physical HDR core lift for 0th/1st-magnitude stars (Sirius, Vega, Rigel...)
-  // Uses clamped dynamic range so faint mag 9-13 telescopic stars remain razor-sharp pinpoints while Sirius stays crisp!
-  float effSpan = max(8.5, uMagLimit + 1.5);
-  float brightNorm = clamp((magDiff + 0.55) / effSpan, 0.0, 1.25);
-  float absBright = clamp((7.2 - aMag) / 8.8, 0.0, 1.35);
-  float sizeNorm = mix(brightNorm, max(brightNorm, absBright), 0.35);
-  float flux = pow(max(brightNorm, 0.0), 1.48) * uExposureGain;
-  float superBright = smoothstep(2.0, -1.5, aMag);
+  // 3. Real Ground-Mode Atmospheric Scintillation (Stars twinkle strongly near horizon, subtly at zenith;
+  //    Planets do NOT twinkle! Zero scintillation in Space Mode!)
+  float twkAmp = 1.0;
+  vec3 twkChroma = vec3(1.0);
+  if (uScintillation > 0.01 && vis > 0.004) {
+    float seed = dot(position, vec3(127.1, 311.7, 74.7)) * 437.5453;
+    float f1 = 2.6 + fract(seed * 0.13) * 3.8;
+    float f2 = 6.1 + fract(seed * 0.37) * 5.4;
+    float w = sin(uTime * f1 + seed) * 0.58 + sin(uTime * f2 + seed * 1.73) * 0.42;
+    float scStr = clamp(0.06 + pow(max(0.0, airmass - 1.0), 0.78) * 0.12, 0.06, 0.42) * uScintillation;
+    twkAmp = clamp(1.0 + w * scStr, 0.52, 1.48);
+    // Subtle authentic chromatic atmospheric dispersion flash on bright low-horizon stars (e.g. Sirius/Capella)
+    float brightLow = smoothstep(2.0, -1.0, aMag) * clamp((airmass - 2.0) / 6.0, 0.0, 1.0) * uScintillation;
+    float cw = sin(uTime * (f2 * 1.15) + seed * 2.1);
+    twkChroma = vec3(1.0 + cw * 0.24 * brightLow, 1.0, 1.0 - cw * 0.24 * brightLow);
+  }
 
-  // Calibrated point diameter: crisp 1.05px faint Milky Way pinpoints -> 5.6px Sirius/Canopus/Arcturus
-  float basePx = mix(uMinSize, uMaxSize, pow(clamp(sizeNorm, 0.0, 1.0), 1.55)) + superBright * 1.75;
-  gl_PointSize = vis > 0.004 ? clamp(basePx * uPointScale * uPixelRatio, 1.0, 42.0) : 0.0;
+  // 4. Unified Physical Pogson Luminance & Optical PSF Sizing (exact parity with Planets!)
+  //    - Faint mag 5-13 stars: razor-crisp 1.1-1.6px pinpoints
+  //    - 1st/0th mag stars (Vega, Arcturus, Capella, Betelgeuse): radiant 3.6-5.2px
+  //    - Sirius (-1.44): unmistakable 7.2px diamond with delicate optical glare
+  float relBright = clamp(magDiff / max(6.8, uMagLimit + 1.0), 0.0, 1.2);
+  float absBrilliance = clamp((3.2 - effMag) / 5.2, 0.0, 1.6); // 0 at +3.2, 0.62 at 0.0, 0.89 at Sirius -1.44
+  float beacon = max(0.0, 0.5 - effMag); // extra optical glare only for mag < +0.5 (Arcturus, Canopus, Sirius)
 
-  // Lift bright star cores subtly toward pure incandescent white while keeping authentic B-V outer color
-  vColor = mix(aColor, vec3(1.0), superBright * 0.36) * (0.24 + flux * 1.18);
-  vAlpha = vis * clamp(0.15 + pow(clamp(brightNorm, 0.0, 1.0), 0.78) * 0.94, 0.0, 1.0);
-  vCoreSharpness = mix(0.42, 0.27, superBright);
+  float basePx = mix(uMinSize, uMaxSize, pow(clamp(relBright, 0.0, 1.0), 1.65))
+    + pow(absBrilliance, 1.75) * 2.4
+    + beacon * 1.45;
+  gl_PointSize = vis > 0.004 ? clamp(basePx * uPointScale * uPixelRatio, 1.0, 48.0) : 0.0;
+
+  // Authentic Rayleigh horizon reddening + incandescent core lift on 0th/-1st mag stars
+  vec3 warmShift = mix(vec3(1.0), vec3(1.12, 0.86, 0.60), horizRed);
+  vec3 starRgb = aColor * warmShift * twkChroma;
+  float flux = (0.16 + pow(max(relBright, 0.0), 1.75) * 1.05 + pow(absBrilliance, 1.9) * 0.85) * uExposureGain * twkAmp;
+
+  vColor = mix(starRgb, vec3(1.0), clamp(absBrilliance * 0.34, 0.0, 0.48)) * flux;
+  vAlpha = vis * clamp((0.14 + pow(clamp(relBright, 0.0, 1.0), 0.95) * 0.82 + absBrilliance * 0.25) * twkAmp, 0.0, 1.0);
+  vCoreSharpness = mix(0.42, 0.24, clamp(absBrilliance * 0.75, 0.0, 1.0));
+  vGlare = clamp(beacon * 0.32, 0.0, 0.75);
 
   gl_Position = projectionMatrix * viewMatrix * wp;
   #include <logdepthbuf_vertex>
@@ -536,6 +577,7 @@ uniform float uOpacity;
 varying vec3 vColor;
 varying float vAlpha;
 varying float vCoreSharpness;
+varying float vGlare;
 
 void main() {
   #include <logdepthbuf_fragment>
@@ -544,26 +586,26 @@ void main() {
   float r = length(d) * 2.0;
   if (r > 1.0) discard;
 
-  // Physical Gaussian/Airy pinpoint core + delicate outer diffraction skirt
-  float core = exp(-r * r / max(0.06, vCoreSharpness * vCoreSharpness));
-  float halo = pow(max(0.0, 1.0 - r), 2.6) * 0.36;
-  float psf = clamp(core + halo, 0.0, 1.25);
+  // Physical Gaussian/Airy pinpoint core + delicate optical glare skirt on 0th/-1st mag stars
+  float core = exp(-r * r / max(0.04, vCoreSharpness * vCoreSharpness));
+  float halo = pow(max(0.0, 1.0 - r), 2.7) * (0.28 + vGlare * 0.45);
+  float psf = clamp(core + halo, 0.0, 1.35);
 
   float alpha = psf * vAlpha * uOpacity;
   if (alpha < 0.004) discard;
 
-  gl_FragColor = vec4(vColor * (0.85 + core * 0.45), alpha);
+  gl_FragColor = vec4(vColor * (0.85 + core * 0.55), alpha);
 }
 `;
 
 /**
- * Builds a single-draw-call GPU Points mesh hydrated asynchronously with the real Hipparcos J2000 catalog.
+ * Builds a single-draw-call GPU Points mesh hydrated asynchronously with the real Hipparcos/Tycho-2 J2000 catalog.
  */
 export function createRealStarfieldPoints({
   radius = 25000,
   maxStars = 118216,
   minSize = 1.15,
-  maxSize = 5.1,
+  maxSize = 4.6,
   magLimit = 6.2,
   exposureGain = 1.0,
   opacity = 1.0,
@@ -586,6 +628,10 @@ export function createRealStarfieldPoints({
     uMaxSize: { value: maxSize },
     uOpacity: { value: opacity },
     uClipHorizon: { value: clipHorizon ? 1.0 : 0.0 },
+    uZenithWorld: { value: new THREE.Vector3(0, 1, 0) },
+    uAtmExtinction: { value: 0.0 },
+    uScintillation: { value: 0.0 },
+    uTime: { value: 0.0 },
   };
 
   const mat = new THREE.ShaderMaterial({
@@ -632,7 +678,13 @@ export function createRealStarfieldPoints({
 
 // ============================================================================
 // REAL-TIME LUMINOUS SOLAR SYSTEM PLANETS SKY LAYER (Mercury .. Neptune)
-// Renders planets at their exact live EQJ directions with physical Vmag sizing!
+// 100% UNIFIED POGSON PHOTOMETRY WITH STARS!
+//   - Venus (-4.4): unmistakable blazing beacon with rich optical glare
+//   - Jupiter (-2.6): clearly brighter than Sirius (-1.44), steady non-twinkling glow
+//   - Mars / Saturn / Mercury: exact real-time Astronomy.Illumination magnitude parity
+//   - Uranus (+5.7): genuinely faint naked-eye whisper; crisp in binoculars/scope
+//   - Neptune (+7.8): strictly INVISIBLE to naked eye at 1x, emerges in telescope!
+//   - Smooth continuous `aVisible` [0..1] handoff into resolved 3D globes (NEVER vanishes!)
 // ============================================================================
 const PLANET_SKY_VERT = /* glsl */ `
 #include <common>
@@ -640,42 +692,77 @@ const PLANET_SKY_VERT = /* glsl */ `
 
 attribute float aMag;
 attribute vec3 aColor;
-attribute float aVisible;
+attribute float aVisible; // Continuous 0.0..1.0 crossfade into 3D planet globe
 
 uniform float uRadius;
 uniform float uPixelRatio;
 uniform float uPointScale;
 uniform float uMagLimit;
 uniform float uExposureGain;
+uniform vec3 uZenithWorld;
+uniform float uAtmExtinction;
 
 varying vec3 vColor;
 varying float vAlpha;
-varying float vBrilliance;
+varying float vBeacon;
+varying float vCoreSharpness;
 
 void main() {
-  if (aVisible < 0.5) {
+  if (aVisible <= 0.005) {
     gl_PointSize = 0.0;
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vColor = vec3(0.0);
     vAlpha = 0.0;
-    vBrilliance = 0.0;
+    vBeacon = 0.0;
+    vCoreSharpness = 0.35;
     return;
   }
 
-  float magDiff = uMagLimit - aMag;
-  float vis = smoothstep(-1.0, 1.2, magDiff);
-
-  // Calibrated optical PSF size for unresolved sub-pixel planets (matches bright stars cleanly,
-  // avoiding oversized dots that shrink jarring when handing off to the true-scale 3D globe!)
-  float brilliance = clamp((2.5 - aMag) / 6.8, 0.0, 1.25);
-  float basePx = mix(2.0, 6.2, pow(clamp((magDiff + 1.0) / 11.0, 0.0, 1.0), 1.35)) + brilliance * 1.45;
-  gl_PointSize = vis > 0.005 ? clamp(basePx * uPointScale * uPixelRatio, 1.4, 28.0) : 0.0;
-
-  vColor = aColor * (0.72 + brilliance * 0.78) * clamp(uExposureGain, 0.45, 2.2);
-  vAlpha = vis * clamp(0.42 + brilliance * 0.65, 0.0, 1.0);
-  vBrilliance = brilliance;
-
   vec4 wp = modelMatrix * vec4(position * uRadius, 1.0);
+  vec3 worldDir = normalize(mat3(modelMatrix) * position);
+
+  // 1. Same real Ground-Mode atmospheric extinction & horizon reddening as stars (NO twinkling!)
+  float sinAlt = dot(worldDir, normalize(uZenithWorld));
+  float extMag = 0.0;
+  float horizRed = 0.0;
+  if (uAtmExtinction > 0.01) {
+    float s = max(0.008, sinAlt);
+    float airmass = min(26.0, 1.0 / (s + 0.025 * exp(-11.0 * s)));
+    extMag = (airmass - 1.0) * 0.22 * uAtmExtinction;
+    horizRed = clamp((airmass - 1.5) / 9.0, 0.0, 0.72) * uAtmExtinction;
+  }
+
+  float effMag = aMag + extMag;
+
+  // 2. IDENTICAL Pogson cutoff as STAR_VERT -> Neptune (+7.8) is 100% invisible at 1x naked eye!
+  float magDiff = uMagLimit - effMag;
+  float vis = smoothstep(-0.45, 1.15, magDiff) * aVisible;
+
+  // 3. IDENTICAL Pogson brilliance curve extended continuously to -4.6 mag (Venus) & -2.7 mag (Jupiter)!
+  float relBright = clamp(magDiff / max(6.8, uMagLimit + 1.0), 0.0, 1.35);
+  float absBrilliance = clamp((3.2 - effMag) / 5.2, 0.0, 2.0);
+  float beacon = max(0.0, 0.5 - effMag); // Saturn (+0.5)->0, Sirius(-1.44)->1.94, Jupiter(-2.6)->3.1, Venus(-4.4)->4.9!
+
+  // Smooth optical PSF diameter:
+  //   Neptune (+7.8 at magLim 9): ~1.8 px
+  //   Uranus (+5.7 at magLim 6.7): ~1.5 px
+  //   Saturn (+0.5): ~4.8 px (matches 0th-1st mag stars!)
+  //   Jupiter (-2.6): ~11.2 px (clearly outshines Sirius!)
+  //   Venus (-4.4): ~16.5 px (blazing beacon!)
+  float basePx = mix(1.15, 4.6, pow(clamp(relBright, 0.0, 1.0), 1.65))
+    + pow(absBrilliance, 1.65) * 2.3
+    + pow(beacon, 1.15) * 1.95;
+  gl_PointSize = vis > 0.004 ? clamp(basePx * uPointScale * uPixelRatio, 1.0, 56.0) : 0.0;
+
+  vec3 warmShift = mix(vec3(1.0), vec3(1.12, 0.86, 0.60), horizRed);
+  vec3 planetRgb = aColor * warmShift;
+  float flux = (0.16 + pow(max(relBright, 0.0), 1.75) * 1.05 + pow(absBrilliance, 1.85) * 0.90 + beacon * 0.22) * uExposureGain;
+
+  vColor = mix(planetRgb, vec3(1.0), clamp(absBrilliance * 0.30, 0.0, 0.52)) * flux;
+  vAlpha = vis * clamp(0.14 + pow(clamp(relBright, 0.0, 1.0), 0.95) * 0.82 + absBrilliance * 0.30, 0.0, 1.0);
+  vBeacon = clamp(beacon / 4.8, 0.0, 1.15);
+  vCoreSharpness = mix(0.40, 0.17, clamp(vBeacon * 0.85, 0.0, 0.88));
+
   gl_Position = projectionMatrix * viewMatrix * wp;
   #include <logdepthbuf_vertex>
 }
@@ -689,7 +776,8 @@ uniform float uOpacity;
 
 varying vec3 vColor;
 varying float vAlpha;
-varying float vBrilliance;
+varying float vBeacon;
+varying float vCoreSharpness;
 
 void main() {
   #include <logdepthbuf_fragment>
@@ -698,17 +786,17 @@ void main() {
   float r = length(d) * 2.0;
   if (r > 1.0) discard;
 
-  // Crisp planetary disk core + soft atmospheric/optical bloom for Venus, Jupiter, Mars, Saturn
-  float disk = smoothstep(0.32, 0.08, r);
-  float innerGlow = exp(-r * r * 11.0) * 0.85;
-  float outerHalo = pow(max(0.0, 1.0 - r), 2.8) * (0.28 + 0.36 * vBrilliance);
-  float intensity = clamp(disk * 1.15 + innerGlow + outerHalo, 0.0, 1.5);
+  // Crisp incandescent planetary core + authentic atmospheric/ocular glare aura for Venus & Jupiter!
+  float core = exp(-r * r / max(0.022, vCoreSharpness * vCoreSharpness));
+  float innerGlow = exp(-r * r * 9.5) * (0.35 + 0.55 * vBeacon);
+  float outerAura = pow(max(0.0, 1.0 - r), 2.8) * (0.22 + 0.58 * vBeacon);
+  float psf = clamp(core * 1.18 + innerGlow + outerAura, 0.0, 1.6);
 
-  vec3 col = mix(vColor, vec3(1.0), disk * (0.35 + 0.30 * vBrilliance));
-  float alpha = clamp(intensity * vAlpha * uOpacity, 0.0, 1.0);
+  vec3 col = mix(vColor, vec3(1.0), clamp(core * (0.35 + 0.40 * vBeacon), 0.0, 0.85));
+  float alpha = clamp(psf * vAlpha * uOpacity, 0.0, 1.0);
   if (alpha < 0.004) discard;
 
-  gl_FragColor = vec4(col * intensity, alpha);
+  gl_FragColor = vec4(col * (0.88 + core * 0.65), alpha);
 }
 `;
 
@@ -753,6 +841,8 @@ export function createRealPlanetsSkyPoints({
     uMagLimit: { value: magLimit },
     uExposureGain: { value: exposureGain },
     uOpacity: { value: opacity },
+    uZenithWorld: { value: new THREE.Vector3(0, 1, 0) },
+    uAtmExtinction: { value: 0.0 },
   };
 
   const mat = new THREE.ShaderMaterial({
@@ -771,19 +861,24 @@ export function createRealPlanetsSkyPoints({
 
   let lastPlanetsState = [];
 
-  function updatePlanets(planetsState, excludeIds = null) {
-    lastPlanetsState = planetsState || [];
-    const isExcluded = (id) => {
-      if (!excludeIds) return false;
-      if (typeof excludeIds === 'string') return id === excludeIds;
-      if (excludeIds instanceof Set) return excludeIds.has(id);
-      if (Array.isArray(excludeIds)) return excludeIds.includes(id);
-      return false;
-    };
+  function resolveFadeValue(id, fadeSpec) {
+    if (!fadeSpec) return 1.0;
+    if (fadeSpec instanceof Map) {
+      const v = fadeSpec.get(id);
+      return Number.isFinite(v) ? v : 1.0;
+    }
+    if (typeof fadeSpec === 'string') return id === fadeSpec ? 0.0 : 1.0;
+    if (fadeSpec instanceof Set) return fadeSpec.has(id) ? 0.0 : 1.0;
+    if (Array.isArray(fadeSpec)) return fadeSpec.includes(id) ? 0.0 : 1.0;
+    if (typeof fadeSpec === 'object' && Number.isFinite(fadeSpec[id])) return fadeSpec[id];
+    return 1.0;
+  }
 
+  function updatePlanets(planetsState, fadeSpec = null) {
+    lastPlanetsState = planetsState || [];
     for (let i = 0; i < count; i++) {
       const st = lastPlanetsState[i];
-      if (!st || isExcluded(st.id)) {
+      if (!st) {
         visible[i] = 0.0;
         continue;
       }
@@ -791,27 +886,25 @@ export function createRealPlanetsSkyPoints({
       positions[i * 3 + 1] = st.dirEqj.y;
       positions[i * 3 + 2] = st.dirEqj.z;
       mags[i] = st.mag;
-      visible[i] = 1.0;
+      visible[i] = resolveFadeValue(st.id, fadeSpec);
     }
     posAttr.needsUpdate = true;
     magAttr.needsUpdate = true;
     visAttr.needsUpdate = true;
   }
 
-  function setExcludedIds(excludeIds) {
+  function setExcludedIds(fadeSpec) {
     if (!lastPlanetsState.length) return;
-    const isExcluded = (id) => {
-      if (!excludeIds) return false;
-      if (typeof excludeIds === 'string') return id === excludeIds;
-      if (excludeIds instanceof Set) return excludeIds.has(id);
-      if (Array.isArray(excludeIds)) return excludeIds.includes(id);
-      return false;
-    };
+    let changed = false;
     for (let i = 0; i < count; i++) {
       const st = lastPlanetsState[i];
-      visible[i] = st && !isExcluded(st.id) ? 1.0 : 0.0;
+      const nextV = st ? resolveFadeValue(st.id, fadeSpec) : 0.0;
+      if (Math.abs(visible[i] - nextV) > 0.008) {
+        visible[i] = nextV;
+        changed = true;
+      }
     }
-    visAttr.needsUpdate = true;
+    if (changed) visAttr.needsUpdate = true;
   }
 
   return {

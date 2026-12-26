@@ -1277,6 +1277,8 @@ function animate() {
             sunAltDeg: scopeFrame.telemetry.sunAltitudeDeg,
             spaceMode: scopeFrame.platformMode === 'space',
             starEv,
+            zenithScene: scopeFrame.telemetry.zenithScene,
+            timeSec: now * 0.001,
           });
           spaceEnv.update(currentEphemeris, {
             mode: 'topocentric',
