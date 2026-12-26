@@ -61,6 +61,7 @@ uniform float uSpaceMode;         // 0.0 = Ground-Based Amateur Telescope, 1.0 =
 uniform float uDiffractionSpikes; // 0.0 .. 1.0 (4-spoke secondary-mirror spider diffraction spikes in Space mode)
 uniform float uSpikeThreshold;    // HDR threshold before 4-spoke spikes fire (0.78 point sources, 2.40 extended spacecraft)
 uniform float uGroundReadNoise;   // 0.0 .. 0.03 (subtle ground CMOS read/thermal floor, 0.0 in Space mode)
+uniform float uWideFieldBlend;    // 0.0 (eyepiece >=14x) .. 1.0 (panoramic wide sky 1x-4x)
 uniform float uToneMappingExposure;
 
 varying vec2 vUv;
@@ -145,13 +146,15 @@ void main() {
   float sensorBorder = 0.0;
 
   if (uCaptureCropMode > 0.5) {
-    // Native 4K edge-to-edge prime-focus / Space Telescope export (or circular eyepiece in Ground visual mode)
+    // Native 4K edge-to-edge prime-focus / Space / wide-field export (circular eyepiece at high-mag Ground mode)
     if (uSensorMode < 0.5 && uSpaceMode < 0.5) {
       float minHalf = min(0.5, 0.5 * aspect);
       float fieldRadius = minHalf * 0.96;
       rOptic = rNorm / max(0.001, fieldRadius);
-      maskFactor = 1.0 - smoothstep(0.985, 1.006, rOptic);
-      stopRing = smoothstep(0.968, 0.992, rOptic) * (1.0 - smoothstep(0.992, 1.006, rOptic));
+      float circleMask = 1.0 - smoothstep(0.985, 1.006, rOptic);
+      maskFactor = mix(circleMask, 1.0, uWideFieldBlend);
+      stopRing = smoothstep(0.968, 0.992, rOptic) * (1.0 - smoothstep(0.992, 1.006, rOptic)) * (1.0 - uWideFieldBlend);
+      rOptic = mix(rOptic, length(centered * 2.0) * 0.60, uWideFieldBlend);
     } else {
       rOptic = length(centered * 2.0) * 0.72;
       maskFactor = 1.0;
@@ -163,13 +166,15 @@ void main() {
       maskFactor = 1.0;
       stopRing = 0.0;
     } else {
-      // Classic Ground Amateur Circular Eyepiece Field-Stop Mask
+      // Classic Ground Amateur Circular Eyepiece Field-Stop Mask (smoothly opens to full panoramic sky at 1x-8x!)
       float minHalf = min(0.5, 0.5 * aspect);
       float fieldRadius = minHalf * 0.915;
       rOptic = rNorm / max(0.001, fieldRadius);
       float insideMask = 1.0 - smoothstep(0.982, 1.008, rOptic);
-      maskFactor = mix(1.0, insideMask, uBlend);
-      stopRing = smoothstep(0.962, 0.992, rOptic) * (1.0 - smoothstep(0.992, 1.008, rOptic));
+      float eyepieceMask = mix(insideMask, 1.0, uWideFieldBlend);
+      maskFactor = mix(1.0, eyepieceMask, uBlend);
+      stopRing = smoothstep(0.962, 0.992, rOptic) * (1.0 - smoothstep(0.992, 1.008, rOptic)) * (1.0 - uWideFieldBlend);
+      rOptic = mix(rOptic, length(centered * 2.0) * 0.55, uWideFieldBlend);
     }
   } else {
     // Precision Prime-Focus Rectangular Camera Sensor Frame (3:2 / 16:9 / 4:3)
@@ -350,16 +355,17 @@ void main() {
   vec3 warmExtinction = mix(vec3(1.0), vec3(1.06, 0.91, 0.72), clamp(uHorizonExtinction * uBlend * extScale, 0.0, 0.85));
   col *= warmExtinction;
 
-  // 4. Observer Local Sky Scatter (zero in Space Telescope mode — pure deep-space vacuum black!)
-  float skyCut = atmGate;
+  // 4. Observer Local Sky Scatter (directional 3D Rayleigh/Mie sky dome handles primary atmospheric scatter;
+  //    this subtle floor preserves high-mag telescopic sky contrast when looking through narrow FOVs!)
+  float skyCut = atmGate * (1.0 - uWideFieldBlend * 0.72);
   if (abs(uFilterType - 2.0) < 0.4) skyCut *= 0.14;      // IR-Pass 685nm darkens daytime blue sky
   else if (abs(uFilterType - 3.0) < 0.4) skyCut *= 0.22; // H-Alpha 656nm darkens daytime blue sky
-  vec3 twilightSky = vec3(0.0055, 0.011, 0.028) * uTwilightFactor * skyCut;
-  vec3 daySky = vec3(0.032, 0.088, 0.215) * uDaySkyFactor * skyCut;
+  vec3 twilightSky = vec3(0.0035, 0.0075, 0.019) * uTwilightFactor * skyCut;
+  vec3 daySky = vec3(0.018, 0.052, 0.135) * uDaySkyFactor * skyCut;
   col += (twilightSky + daySky) * uBlend * (1.0 - uBelowHorizon * 0.85);
 
-  // Dim softly when Ground observer's chosen location currently has target below horizon (never in Space!)
-  col *= mix(1.0, 0.16, uBelowHorizon * uBlend * atmGate);
+  // Dim softly ONLY when Ground observer's active sightline is peering underground (never dims open sky!)
+  col *= mix(1.0, 0.35, uBelowHorizon * uBlend * atmGate);
 
   // 5. Sensor Exposure Multiplier (true 2^ΔEV physical stop scaling)
   col *= uExposureMult;
@@ -497,6 +503,7 @@ export function createTelescopePostProcessor(renderer) {
     uDiffractionSpikes: { value: 0.0 },
     uSpikeThreshold: { value: 0.78 },
     uGroundReadNoise: { value: 0.006 },
+    uWideFieldBlend: { value: 0.0 },
     uToneMappingExposure: { value: 0.62 },
   };
 
@@ -537,6 +544,7 @@ export function createTelescopePostProcessor(renderer) {
       seeingEnabled,
       seeingScale,
       altitudeDeg,
+      viewAltDeg = altitudeDeg,
       airmass,
       sunAltitudeDeg,
       isAboveHorizon,
@@ -549,6 +557,10 @@ export function createTelescopePostProcessor(renderer) {
     uniforms.uTime.value = timeSec;
     uniforms.uBlend.value = THREE.MathUtils.clamp(blend, 0, 1);
     uniforms.uSpaceMode.value = spaceMode ? 1.0 : 0.0;
+
+    // Smooth panoramic wide-field open-sky blend below 14x (full open view at 1x-4x!)
+    const wideFieldBlend = 1.0 - THREE.MathUtils.smoothstep(magnification, 3.0, 14.0);
+    uniforms.uWideFieldBlend.value = wideFieldBlend;
 
     const camActive = Boolean(cameraProfile && cameraProfile.enabled);
     const sensorMode = camActive ? cameraProfile.sensorMode : 0.0;
@@ -563,41 +575,47 @@ export function createTelescopePostProcessor(renderer) {
     const exposureMult = camActive ? (cameraProfile.exposureMult || 1.0) : 1.0;
     const noiseBase = camActive ? (cameraProfile.noiseAmount || 0.0) : 0.0;
     const caFactor = camActive ? (cameraProfile.caFactor ?? 1.0) : 1.0;
-    const defaultVig = spaceMode ? 0.06 : 0.34;
+    const defaultVig = spaceMode ? 0.06 : THREE.MathUtils.lerp(0.34, 0.08, wideFieldBlend);
     const vignetteStrength = camActive
       ? (spaceMode ? Math.min(0.10, cameraProfile.vignetteStrength ?? 0.08) : (cameraProfile.vignetteStrength ?? 0.34))
       : defaultVig;
 
-    // Physical Lucky Imaging & IR-Pass seeing attenuation (zeroed cleanly in Space Telescope mode!)
+    // Physical Lucky Imaging & IR-Pass seeing attenuation (zeroed cleanly in Space Mode and tapered at 1x-12x wide sky!)
     let wavelengthSeeingMul = 1.0;
     if (filterType === 2) wavelengthSeeingMul = 0.42;
     else if (filterType === 3) wavelengthSeeingMul = 0.65;
     else if (filterType === 4) wavelengthSeeingMul = 1.18;
 
     const stackDamp = stackFrames > 1 ? Math.max(0.08, 1.0 / Math.sqrt(stackFrames * 0.45)) : 1.0;
+    const lowMagSeeingTaper = THREE.MathUtils.smoothstep(magnification, 4.0, 22.0);
+    const effAltDeg = Number.isFinite(viewAltDeg) ? viewAltDeg : altitudeDeg;
+    const effAirmass = effAltDeg > 1.0
+      ? Math.min(20.0, 1.0 / Math.max(0.05, Math.sin(THREE.MathUtils.degToRad(effAltDeg))))
+      : airmass;
 
-    const airmassFactor = THREE.MathUtils.clamp((airmass - 0.85) / 2.8, 0.18, 2.2);
-    const magBoost = THREE.MathUtils.clamp(Math.sqrt(magnification / 60), 0.55, 2.0);
+    const airmassFactor = THREE.MathUtils.clamp((effAirmass - 0.85) / 2.8, 0.18, 2.2);
+    const magBoost = THREE.MathUtils.clamp(Math.sqrt(magnification / 60), 0.25, 2.0);
     uniforms.uSeeingStrength.value = !spaceMode && seeingEnabled
-      ? THREE.MathUtils.clamp(0.24 * airmassFactor * magBoost * seeingScale * wavelengthSeeingMul * stackDamp, 0, 1.45)
+      ? THREE.MathUtils.clamp(0.24 * airmassFactor * magBoost * seeingScale * wavelengthSeeingMul * stackDamp * lowMagSeeingTaper, 0, 1.45)
       : 0.0;
 
-    // Lateral CA (zeroed in Space mode or monochrome narrowband / IR-Pass)
+    // Lateral CA (zeroed in Space mode, narrowband, or naked-eye 1x-10x views)
     const isNarrowband = filterType === 2 || filterType === 3 || filterType === 4;
-    const caMag = THREE.MathUtils.clamp((magnification - 20) / 260, 0, 1);
+    const caMag = THREE.MathUtils.clamp((magnification - 12) / 260, 0, 1);
     uniforms.uChromaticStrength.value = spaceMode || isNarrowband
       ? 0.0
-      : (0.00055 + caMag * 0.00145) * caFactor;
+      : (0.00045 * lowMagSeeingTaper + caMag * 0.00145) * caFactor;
 
-    // Vertical atmospheric prism dispersion (zeroed in Space mode, when ADC is ON, or narrowband)
+    // Vertical atmospheric prism dispersion (zeroed in Space mode, ADC ON, narrowband, or naked-eye wide sky)
     const lowDisp = !spaceMode && seeingEnabled && !adcOn && !isNarrowband
-      ? THREE.MathUtils.clamp((25 - Math.max(0, altitudeDeg)) / 25, 0, 1)
+      ? THREE.MathUtils.clamp((25 - Math.max(0, effAltDeg)) / 25, 0, 1) * lowMagSeeingTaper
       : 0.0;
     uniforms.uDispersionStrength.value = lowDisp * lowDisp * 0.0014 * Math.min(1.5, magBoost);
 
     // Low-altitude Rayleigh horizon reddening (< 14 deg, zero in Space mode)
-    uniforms.uHorizonExtinction.value = !spaceMode && isAboveHorizon
-      ? THREE.MathUtils.clamp((14 - Math.max(0, altitudeDeg)) / 14, 0, 1) * 0.55
+    const viewAboveHorizon = effAltDeg > -1.0;
+    uniforms.uHorizonExtinction.value = !spaceMode && viewAboveHorizon
+      ? THREE.MathUtils.clamp((14 - Math.max(0, effAltDeg)) / 14, 0, 1) * 0.45 * (0.35 + 0.65 * lowMagSeeingTaper)
       : 0.0;
 
     // Real observer solar altitude -> night / twilight / daytime sky (zero in Space mode)
@@ -608,10 +626,11 @@ export function createTelescopePostProcessor(renderer) {
         (1.0 - THREE.MathUtils.smoothstep(sunAltitudeDeg, -1, 8));
     uniforms.uDaySkyFactor.value = dayF;
     uniforms.uTwilightFactor.value = twiF;
-    uniforms.uBelowHorizon.value = !spaceMode && !isAboveHorizon ? 1.0 : 0.0;
+    // Only dim if sightline is actually peering below ground (-3°), never when freely exploring open sky!
+    uniforms.uBelowHorizon.value = !spaceMode && effAltDeg < -3.0 ? 1.0 : 0.0;
 
     // Subtle Ground CMOS thermal/read floor vs Space Telescope zero-noise deep space
-    uniforms.uGroundReadNoise.value = spaceMode ? 0.0 : (0.0072 / Math.sqrt(stackFrames));
+    uniforms.uGroundReadNoise.value = spaceMode ? 0.0 : ((0.0072 * (0.35 + 0.65 * lowMagSeeingTaper)) / Math.sqrt(stackFrames));
 
     // Space Telescope 4-spoke secondary-mirror Diffraction Spikes:
     //   - Unresolved point sources (Galilean moons, bright stars): clean Hubble spider spikes

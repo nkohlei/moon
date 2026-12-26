@@ -8,10 +8,13 @@ import {
   computePlanet3DDetailsEqj,
 } from './starCatalog.js';
 import { createSolarSystemPlanetRigs, preloadPlanetTextures } from './planetMeshes.js';
+import { createDeepSkyLayer } from './deepSkyLayer.js';
+import { createGroundHorizonDome } from './horizonDome.js';
 
 /**
- * Scientific Deep-Space Sky (41,411 Real ESA Hipparcos J2000 Stars + Live Real-Time Solar System Planets)
- * & True 8K Ultra-HD Atmospheric Earth:
+ * Scientific Deep-Space Sky (118,216 Real ESA Hipparcos/Tycho-2 J2000 Stars + Real Milky Way
+ * Isophotes + 283 Real Messier/NGC/LMC/SMC Deep-Sky Objects + Live Real-Time Solar System Planets)
+ * & True 8K Ultra-HD Atmospheric Earth + Physical 360° Ground Horizon Dome (Ground Telescope Mode):
  * - Pure pitch-black space (#000000) with real Hipparcos stars (Vmag -1.44 Sirius -> +8.0) and real
  *   Ballesteros B-V blackbody colors, rotated by the EXACT `ephemeris.eqjToSceneQuaternion` into the
  *   Lunar IAU ME/PA frame and camera-centered every frame for 0.000° parallax error from 1x to 4000x!
@@ -42,8 +45,8 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
 
   const realStars = createRealStarfieldPoints({
     radius: STAR_SKY_RADIUS,
-    maxStars: 41411,
-    minSize: 1.30,
+    maxStars: 118216,
+    minSize: 1.15,
     maxSize: 5.1,
     magLimit: 5.8,
     exposureGain: 1.0,
@@ -52,6 +55,25 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     renderOrder: -10,
   });
   celestialSkyGroup.add(realStars.points);
+
+  // Real Astronomical Milky Way Galactic Band & 283 Real Messier/NGC/LMC/SMC Deep-Sky Objects (EQJ-locked!)
+  const deepSky = createDeepSkyLayer({
+    radius: 25600,
+    milkyWayIntensity: 0.14,
+    dsoIntensity: 0.22,
+    magLimit: 5.8,
+    fovDeg: 44.0,
+    renderOrderBase: -12,
+  });
+  celestialSkyGroup.add(deepSky.group);
+
+  // Physical 360° Ground Horizon & Rayleigh/Mie Atmospheric Sky Dome (active ONLY in Ground Moon Telescope Mode!)
+  // Placed at 250 / 265 units around camera (strictly IN FRONT of Moon at 1106, Sun, Planets, Stars!)
+  const groundHorizon = createGroundHorizonDome({
+    groundRadius: 250.0,
+    skyRadius: 265.0,
+  });
+  scene.add(groundHorizon.group);
 
   const realPlanets = createRealPlanetsSkyPoints({
     radius: PLANET_SKY_RADIUS,
@@ -81,6 +103,10 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   let lastEvDelta = 0;
   let lastIsPhotoMode = false;
   let starsEnabled = true;
+  let telescopeOpticsOverride = null; // non-null while inside Moon Telescope Mode
+  const _horizBasisMat = new THREE.Matrix4();
+  const _southSceneVec = new THREE.Vector3();
+  const _sunHorizVec = new THREE.Vector3();
 
   let lastCoarseSimMs = NaN;
   let lastCoarseMode = '';
@@ -103,19 +129,76 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     if (!starsEnabled) {
       realStars.points.visible = false;
       realPlanets.points.visible = false;
+      deepSky.update({ visible: false });
       return;
     }
 
-    // Physical limiting magnitude curve driven by effective photographic exposure (ΔEV - glareStops):
+    const pr = renderer ? renderer.getPixelRatio() : pixelRatio;
+
+    if (telescopeOpticsOverride) {
+      const {
+        magnification = 50,
+        fovDeg = 1.04,
+        sunAltDeg = -30,
+        spaceMode = false,
+        starEv = 0.35,
+      } = telescopeOpticsOverride;
+
+      // Realistic aperture/magnification limiting magnitude:
+      //   1x naked eye (dark night): ~6.7 mag (~12,000+ crisp real stars + Milky Way + M31/M42/M45!)
+      //   7x binoculars: ~8.5 mag (~65,000 stars)
+      //   50x telescope: ~10.3 mag (~110,000+ stars)
+      //   200x-400x Ground / 4000x Space: up to ~12.8 mag (ALL 118,216 real stars + faint Messier/NGC!)
+      const magGain = Math.log2(Math.max(1, magnification)) * 0.62;
+      const daySkyExt = spaceMode ? 0.0 : THREE.MathUtils.smoothstep(sunAltDeg, -10, 6);
+      const deepNight = spaceMode ? 1.0 : (1.0 - THREE.MathUtils.smoothstep(sunAltDeg, -14, -3));
+
+      const rawLim = 6.75 + magGain + starEv * 0.90 + (spaceMode ? 0.85 : 0.0) - daySkyExt * 6.4;
+      const magLimit = THREE.MathUtils.clamp(rawLim, 0.5, 13.6);
+      const expGain = THREE.MathUtils.clamp(
+        (0.95 + starEv * 0.30 + (spaceMode ? 0.18 : 0.0)) * (1.0 - daySkyExt * 0.72),
+        0.18,
+        2.35
+      );
+      const overallOp = THREE.MathUtils.clamp((0.88 + starEv * 0.12) * (1.0 - daySkyExt * 0.82), 0.04, 1.0);
+      const wideBoost = 1.0 - THREE.MathUtils.smoothstep(magnification, 2.0, 20.0);
+
+      realStars.uniforms.uPixelRatio.value = pr;
+      realStars.uniforms.uMagLimit.value = magLimit;
+      realStars.uniforms.uExposureGain.value = expGain;
+      realStars.uniforms.uOpacity.value = overallOp;
+      realStars.uniforms.uPointScale.value = capturePointScale;
+      realStars.points.visible = overallOp > 0.02;
+
+      realPlanets.uniforms.uPixelRatio.value = pr;
+      realPlanets.uniforms.uMagLimit.value = Math.max(magLimit + 0.5, 2.0 - daySkyExt * 4.2);
+      realPlanets.uniforms.uExposureGain.value = Math.max(0.45, expGain);
+      realPlanets.uniforms.uOpacity.value = Math.min(1.0, Math.max(0.28, overallOp * 1.08));
+      realPlanets.uniforms.uPointScale.value = capturePointScale;
+      realPlanets.points.visible = true;
+
+      // Real Milky Way shines delicately on dark wide-field nights & Space Mode, fading softly in twilight/daylight!
+      const mwStrength = deepNight * (0.20 + wideBoost * 0.16 + (spaceMode ? 0.08 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starEv * 0.35), 0.4, 2.2);
+      const dsoStrength = deepNight * (0.28 + (1.0 - wideBoost) * 0.24 + (spaceMode ? 0.12 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starEv * 0.35), 0.4, 2.2);
+      deepSky.update({
+        visible: deepNight > 0.02,
+        milkyWayStrength: mwStrength,
+        dsoStrength,
+        magLimit,
+        fovDeg,
+      });
+      return;
+    }
+
+    // Main Space View physical limiting magnitude curve driven by effective photographic exposure (ΔEV - glareStops):
     //   Nominal space exposure (effEV ≈ 0.0): magLimit ≈ 5.65 (unmistakable constellations + bright planets)
     //   Heavy solar glare (effEV ≈ -2.6): magLimit ≈ 2.2 (faint stars wash out, Venus/Jupiter/Sirius remain!)
-    //   Long exposure / high ISO (+3.0 EV): magLimit ≈ 8.5 (all 41,411 real Hipparcos stars + real Milky Way!)
-    const magLimit = THREE.MathUtils.clamp(5.65 + effEV * 0.92, 0.2, 8.65);
+    //   Long exposure / high ISO (+3.0 EV): magLimit ≈ 9.8 (100k+ real stars + real Milky Way & DSOs!)
+    const magLimit = THREE.MathUtils.clamp(5.65 + effEV * 1.15, 0.2, 11.2);
     const expGain = THREE.MathUtils.clamp(Math.pow(2, effEV * 0.34), 0.28, 2.35);
     const overallOp = THREE.MathUtils.clamp(0.88 + effEV * 0.08, 0.12, 1.0);
     const longExpSize = 1.0 + THREE.MathUtils.clamp((effEV - 1.0) / 5.5, 0, 0.32);
 
-    const pr = renderer ? renderer.getPixelRatio() : pixelRatio;
     realStars.uniforms.uPixelRatio.value = pr;
     realStars.uniforms.uMagLimit.value = magLimit;
     realStars.uniforms.uExposureGain.value = expGain;
@@ -129,6 +212,65 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     realPlanets.uniforms.uOpacity.value = Math.min(1.0, overallOp * 1.08);
     realPlanets.uniforms.uPointScale.value = longExpSize * capturePointScale;
     realPlanets.points.visible = overallOp > 0.02;
+
+    // Subtle real Milky Way & DSOs emerge gracefully in dark Main Space & long-exposure Photo Mode
+    const mwSpace = THREE.MathUtils.clamp(0.09 + effEV * 0.075, 0.0, 0.42);
+    const dsoSpace = THREE.MathUtils.clamp(0.14 + effEV * 0.095, 0.0, 0.55);
+    deepSky.update({
+      visible: mwSpace > 0.008 || dsoSpace > 0.008,
+      milkyWayStrength: mwSpace,
+      dsoStrength: dsoSpace,
+      magLimit,
+      fovDeg: 44.0,
+    });
+  }
+
+  function setTelescopeSkyOptics(opts = null) {
+    telescopeOpticsOverride = opts;
+    const glareStops = smoothedSunGlare * (lastIsPhotoMode ? 1.65 : 2.85);
+    applySkyMaterials(lastEvDelta - glareStops);
+  }
+
+  /**
+   * Positions and aligns the Physical 360° Ground Horizon & Atmospheric Sky Dome in Ground Moon Telescope Mode.
+   * Pass `null` or `{ visible: false }` to hide cleanly in Space Telescope Mode and Main Space View.
+   */
+  function updateGroundHorizon(opts = null) {
+    if (!opts || !opts.visible || !opts.topo || !opts.camera) {
+      groundHorizon.update({ visible: false });
+      return;
+    }
+    const { topo, camera: cam, sunFromEarthDirScene, illumination = 0.5 } = opts;
+    groundHorizon.group.position.copy(cam.position);
+    // Right-handed local observer horizontal basis: +X = East, +Y = Zenith/Up, +Z = South (-North)
+    _southSceneVec.copy(topo.northTangentScene).negate();
+    _horizBasisMat.makeBasis(topo.eastTangentScene, topo.zenithScene, _southSceneVec);
+    groundHorizon.group.quaternion.setFromRotationMatrix(_horizBasisMat);
+
+    if (sunFromEarthDirScene) {
+      _sunHorizVec
+        .set(
+          sunFromEarthDirScene.dot(topo.eastTangentScene),
+          sunFromEarthDirScene.dot(topo.zenithScene),
+          -sunFromEarthDirScene.dot(topo.northTangentScene)
+        )
+        .normalize();
+    } else {
+      _sunHorizVec.set(0, -1, 0);
+    }
+
+    const moonLit = topo.isAboveHorizon
+      ? THREE.MathUtils.clamp(illumination * Math.sin(THREE.MathUtils.degToRad(Math.max(0, topo.altitudeDeg))), 0, 1)
+      : 0.0;
+
+    groundHorizon.update({
+      visible: true,
+      sunDirHoriz: _sunHorizVec,
+      sunAltDeg: topo.sunAltitudeDeg,
+      moonLit,
+      skyOpacity: 1.0,
+      groundOpacity: 1.0,
+    });
   }
 
   function setStarExposure(evDelta = 0, sunGlare = 0, isPhotoMode = false, immediate = false) {
@@ -507,6 +649,8 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     prepareForCapture,
     finishCapture,
     setStarExposure,
+    setTelescopeSkyOptics,
+    updateGroundHorizon,
     setStarsVisible,
     setCapturePointScale,
   };

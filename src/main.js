@@ -1271,6 +1271,13 @@ function animate() {
       let activeCam = camera;
       if (isMoonTarget) {
         if (spaceEnv) {
+          spaceEnv.setTelescopeSkyOptics({
+            magnification: scopeFrame.magnification,
+            fovDeg: scopeFrame.verticalFovDeg,
+            sunAltDeg: scopeFrame.telemetry.sunAltitudeDeg,
+            spaceMode: scopeFrame.platformMode === 'space',
+            starEv,
+          });
           spaceEnv.update(currentEphemeris, {
             mode: 'topocentric',
             latDeg: scopeFrame.telemetry.latDeg,
@@ -1278,6 +1285,17 @@ function animate() {
             elevM: scopeFrame.telemetry.elevMeters || 0,
           });
           spaceEnv.syncCameraPosition(camera);
+          spaceEnv.updateGroundHorizon(
+            scopeFrame.platformMode === 'ground'
+              ? {
+                  visible: true,
+                  topo: scopeFrame.telemetry,
+                  camera,
+                  sunFromEarthDirScene: currentEphemeris.sunFromEarthDirScene,
+                  illumination: currentEphemeris.illumination,
+                }
+              : { visible: false }
+          );
         }
         // Anchor the 3D Sun to the Earth observer's true topocentric sightline (eliminates 3.4° parallax
         // in Moon Telescope Mode so Solar Eclipses & 360° sky panning align to 0.000°!)
@@ -1286,6 +1304,7 @@ function animate() {
         }
         if (moonQuadtree) moonQuadtree.update(camera);
       } else if (targetDetailRenderer) {
+        if (spaceEnv && spaceEnv.updateGroundHorizon) spaceEnv.updateGroundHorizon({ visible: false });
         targetDetailRenderer.updateTargetScene({
           targetTelemetry: scopeFrame.telemetry,
           simDate,
@@ -1308,6 +1327,7 @@ function animate() {
         seeingEnabled: scopeFrame.seeingEnabled,
         seeingScale: scopeFrame.seeingScale,
         altitudeDeg: scopeFrame.telemetry.altitudeDeg,
+        viewAltDeg: scopeFrame.viewAltDeg,
         airmass: scopeFrame.telemetry.airmass,
         sunAltitudeDeg: scopeFrame.telemetry.sunAltitudeDeg,
         isAboveHorizon: scopeFrame.telemetry.isAboveHorizon,
@@ -1329,6 +1349,8 @@ function animate() {
     // Just finished smooth exit back to free space: restore distant Earth, selenocentric planets, Sun & normal shading!
     if (sunSystem && sunSystem.restoreSpacePosition) sunSystem.restoreSpacePosition();
     if (spaceEnv) {
+      if (spaceEnv.setTelescopeSkyOptics) spaceEnv.setTelescopeSkyOptics(null);
+      if (spaceEnv.updateGroundHorizon) spaceEnv.updateGroundHorizon({ visible: false });
       if (spaceEnv.earthGroup) spaceEnv.earthGroup.visible = true;
       spaceEnv.update(currentEphemeris);
     }
@@ -1502,6 +1524,8 @@ function init() {
         } else if (state.mode === 'inactive') {
           if (sunSystem && sunSystem.restoreSpacePosition) sunSystem.restoreSpacePosition();
           if (spaceEnv) {
+            if (spaceEnv.setTelescopeSkyOptics) spaceEnv.setTelescopeSkyOptics(null);
+            if (spaceEnv.updateGroundHorizon) spaceEnv.updateGroundHorizon({ visible: false });
             if (spaceEnv.earthGroup) spaceEnv.earthGroup.visible = true;
             if (currentEphemeris) spaceEnv.update(currentEphemeris);
           }

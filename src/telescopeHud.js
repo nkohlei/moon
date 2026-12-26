@@ -52,6 +52,23 @@ function formatTransitDuration(sec, lang) {
   return lang === 'tr' ? `${hrs} sa ${remMin} dk` : `${hrs}h ${remMin}m`;
 }
 
+function formatMagLabel(mag) {
+  if (!Number.isFinite(mag)) return '50×';
+  if (mag < 9.95) return `${mag.toFixed(1)}×`;
+  return `${Math.round(mag)}×`;
+}
+
+function magToLogSlider(mag, maxMag) {
+  const m = Math.max(1, Math.min(maxMag, mag || 1));
+  return Math.round((Math.log(m) / Math.log(Math.max(2, maxMag))) * 1000);
+}
+
+function logSliderToMag(sliderVal, maxMag) {
+  const t = Math.max(0, Math.min(1, Number(sliderVal) / 1000));
+  const raw = Math.pow(Math.max(2, maxMag), t);
+  return raw < 10 ? Math.round(raw * 10) / 10 : Math.round(raw);
+}
+
 function formatTimeRateShort(rate) {
   const absR = Math.abs(rate);
   if (absR >= 86400) return `${Math.round(absR / 86400)}d/s`;
@@ -598,22 +615,25 @@ export function createTelescopeHUD({
     }
 
     if (magSliderEl) {
-      const nextMax = String(state.maxMag || (isSpace ? 4000 : 400));
-      if (magSliderEl.max !== nextMax) magSliderEl.max = nextMax;
+      const maxMag = state.maxMag || (isSpace ? 4000 : 400);
+      if (magSliderEl.min !== '0') magSliderEl.min = '0';
+      if (magSliderEl.max !== '1000') magSliderEl.max = '1000';
       if (document.activeElement !== magSliderEl) {
-        magSliderEl.value = String(Math.round(state.targetMagnification));
+        magSliderEl.value = String(magToLogSlider(state.targetMagnification, maxMag));
       }
     }
     if (magScaleEl) {
       magScaleEl.innerHTML = isSpace
-        ? '<span>20×</span><span>600×</span><span>2000×</span><span>4000×</span>'
-        : '<span>20×</span><span>100×</span><span>250×</span><span>400×</span>';
+        ? '<span>1×</span><span>25×</span><span>400×</span><span>4000×</span>'
+        : '<span>1×</span><span>7×</span><span>50×</span><span>400×</span>';
     }
-    if (magValEl) magValEl.textContent = `${Math.round(state.magnification)}×`;
+    if (magValEl) magValEl.textContent = formatMagLabel(state.magnification);
     if (fovValEl) {
       fovValEl.textContent = state.tfovDeg < 0.05
         ? `${(state.tfovDeg * 3600).toFixed(0)}″`
-        : `${state.tfovDeg.toFixed(2)}°`;
+        : state.tfovDeg >= 10
+          ? `${state.tfovDeg.toFixed(1)}°`
+          : `${state.tfovDeg.toFixed(2)}°`;
     }
 
     const activePresets = isSpace ? SPACE_OPTICS_PRESETS : EYEPIECE_PRESETS;
@@ -622,7 +642,8 @@ export function createTelescopeHUD({
       if (p) {
         btn.dataset.mag = String(p.mag);
         btn.textContent = lang === 'tr' ? p.labelTr : p.labelEn;
-        btn.classList.toggle('active', Math.abs(state.targetMagnification - p.mag) < (isSpace ? 45 : 6));
+        const tol = Math.max(0.35, p.mag * 0.12);
+        btn.classList.toggle('active', Math.abs(state.targetMagnification - p.mag) <= tol);
       }
     });
 
@@ -784,11 +805,18 @@ export function createTelescopeHUD({
 
     const fovLabel = frameState.tfovDeg < 0.05
       ? `${(frameState.tfovDeg * 3600).toFixed(0)}″`
-      : `${frameState.tfovDeg.toFixed(2)}°`;
-    if (magReadoutEl) magReadoutEl.textContent = `${Math.round(frameState.magnification)}×`;
+      : frameState.tfovDeg >= 10
+        ? `${frameState.tfovDeg.toFixed(1)}°`
+        : `${frameState.tfovDeg.toFixed(2)}°`;
+    const magLabel = formatMagLabel(frameState.magnification);
+    if (magReadoutEl) magReadoutEl.textContent = magLabel;
     if (fovReadoutEl) fovReadoutEl.textContent = fovLabel;
-    if (magValEl) magValEl.textContent = `${Math.round(frameState.magnification)}×`;
+    if (magValEl) magValEl.textContent = magLabel;
     if (fovValEl) fovValEl.textContent = fovLabel;
+    if (magSliderEl && document.activeElement !== magSliderEl) {
+      const maxMag = frameState.maxMag || (isSpace ? 4000 : 400);
+      magSliderEl.value = String(magToLogSlider(frameState.magnification, maxMag));
+    }
 
     if (raDecValEl) {
       raDecValEl.textContent = `${formatRaHms(topo.raHours)} · ${formatDecDms(topo.decDeg)}`;
@@ -820,9 +848,10 @@ export function createTelescopeHUD({
       );
     }
 
-    // Dynamic below-horizon banner (never blocks Space Telescope in orbit!)
+    // Dynamic below-horizon banner (hides cleanly in Space Mode OR when user pans up to freely explore the sky!)
     if (horizonBannerEl) {
-      const showBelow = !isSpace && frameState.mode === 'active' && !topo.isAboveHorizon;
+      const peeringAboveSky = Boolean(frameState.isPannedAway && Number.isFinite(frameState.viewAltDeg) && frameState.viewAltDeg > 1.5);
+      const showBelow = !isSpace && frameState.mode === 'active' && !topo.isAboveHorizon && !peeringAboveSky;
       horizonBannerEl.classList.toggle('visible', showBelow);
       if (showBelow && horizonAltTextEl && spec) {
         const tLabel = (lang === 'tr' ? spec.nameTr : spec.nameEn).toUpperCase();
@@ -833,10 +862,16 @@ export function createTelescopeHUD({
       }
     }
 
-    // Scale inner reticle ring accurately across both Ground (20x-400x) and Space (20x-4000x) FOVs!
+    // Fade circular eyepiece crosshair reticle cleanly out at 1x-6x panoramic wide sky!
+    if (reticleEl) {
+      const reticleOpacity = Math.max(0, Math.min(1, (frameState.magnification - 3.0) / 10.0));
+      reticleEl.style.opacity = frameState.reticleVisible ? reticleOpacity.toFixed(2) : '0';
+    }
+
+    // Scale inner reticle ring accurately across both Ground (1x-400x) and Space (1x-4000x) FOVs!
     if (reticleInnerRing && reticleOuterRing) {
       const targetFrac = Math.min(0.95, topo.angularDiameterDeg / Math.max(0.003, frameState.tfovDeg));
-      const rInner = Math.max(7.5, Math.min(44, targetFrac * 50));
+      const rInner = Math.max(4.5, Math.min(44, targetFrac * 50));
       reticleInnerRing.setAttribute('r', rInner.toFixed(2));
       reticleOuterRing.setAttribute('r', '48.8');
     }
@@ -935,7 +970,10 @@ export function createTelescopeHUD({
   lonInputEl?.addEventListener('keydown', (e) => { if (e.key === 'Enter') applyCustomCoords(); });
 
   magSliderEl?.addEventListener('input', (e) => {
-    telescopeController.setMagnification(Number(e.target.value), false);
+    const st = telescopeController.getStateSnapshot();
+    const maxMag = st.maxMag || (st.platformMode === 'space' ? 4000 : 400);
+    const nextMag = logSliderToMag(e.target.value, maxMag);
+    telescopeController.setMagnification(nextMag, false);
   });
 
   presetBtns.forEach((btn) => {

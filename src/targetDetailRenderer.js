@@ -17,6 +17,8 @@ import {
   computePlanet3DDetailsEqj,
 } from './starCatalog.js';
 import { createSolarSystemPlanetRigs } from './planetMeshes.js';
+import { createDeepSkyLayer } from './deepSkyLayer.js';
+import { createGroundHorizonDome } from './horizonDome.js';
 
 /**
  * Scientific Simultaneous Multi-Body Solar System, Companion Moon & Official NASA 3D ISS Renderer.
@@ -73,9 +75,9 @@ function buildRealCelestialSky(pixelRatio) {
 
   const realStars = createRealStarfieldPoints({
     radius: 135.0,
-    maxStars: 41411,
-    minSize: 1.15,
-    maxSize: 4.8,
+    maxStars: 118216,
+    minSize: 1.12,
+    maxSize: 4.9,
     magLimit: 7.4,
     exposureGain: 1.05,
     opacity: 0.92,
@@ -83,6 +85,16 @@ function buildRealCelestialSky(pixelRatio) {
     renderOrder: -10,
   });
   skyGroup.add(realStars.points);
+
+  const deepSky = createDeepSkyLayer({
+    radius: 132.0,
+    milkyWayIntensity: 0.24,
+    dsoIntensity: 0.34,
+    magLimit: 7.4,
+    fovDeg: 1.0,
+    renderOrderBase: -12,
+  });
+  skyGroup.add(deepSky.group);
 
   const realPlanets = createRealPlanetsSkyPoints({
     radius: 130.0,
@@ -94,7 +106,7 @@ function buildRealCelestialSky(pixelRatio) {
   });
   skyGroup.add(realPlanets.points);
 
-  return { skyGroup, realStars, realPlanets };
+  return { skyGroup, realStars, realPlanets, deepSky };
 }
 
 export function createTargetDetailRenderer(renderer = null) {
@@ -122,8 +134,17 @@ export function createTargetDetailRenderer(renderer = null) {
     ? renderer.getPixelRatio()
     : Math.min(window.devicePixelRatio || 1, 1.75);
 
-  const { skyGroup: starDome, realStars, realPlanets } = buildRealCelestialSky(pixelRatio);
+  const { skyGroup: starDome, realStars, realPlanets, deepSky } = buildRealCelestialSky(pixelRatio);
   targetScene.add(starDome);
+
+  // Physical 360° Ground Horizon & Directional Rayleigh/Mie Atmospheric Sky Dome (Ground Mode ONLY!)
+  // Ground (4.2) & Atmosphere (4.5) sit strictly IN FRONT of ISS (6.0), Moon (8.0), Planets (10..15.5),
+  // Sun (26.0), Milky Way (132.0), and 118,216 Stars (135.0) for authentic daytime sky & horizon occlusion!
+  const groundHorizon = createGroundHorizonDome({
+    groundRadius: 4.2,
+    skyRadius: 4.5,
+  });
+  targetScene.add(groundHorizon.group);
 
   // Calibrated Orbital Vacuum Sunlight (real-time self-shadowing for ISS) + Nadir Cool-Blue Earthshine
   const issSunLight = new THREE.DirectionalLight(0xffffff, 3.45);
@@ -610,30 +631,64 @@ export function createTargetDetailRenderer(renderer = null) {
       sunTargetGroup.visible = false;
     }
 
-    // 5. Photometric telescopic starfield exposure
+    // 5. Photometric telescopic starfield, Real Milky Way, 283 Real DSOs & Physical Ground Horizon!
     const pr = renderer ? renderer.getPixelRatio() : pixelRatio;
-    const magBoost = THREE.MathUtils.clamp(Math.log2(Math.max(20, magnification) / 50) * 0.25, 0, 1.0);
+    const sunAltDeg = Number.isFinite(targetTelemetry.sunAltitudeDeg) ? targetTelemetry.sunAltitudeDeg : -30;
+    const magGain = Math.log2(Math.max(1, magnification)) * 0.62;
+    const daySkyExt = spaceMode ? 0.0 : THREE.MathUtils.smoothstep(sunAltDeg, -10, 6);
+    const deepNight = spaceMode ? 1.0 : (1.0 - THREE.MathUtils.smoothstep(sunAltDeg, -14, -3));
+
     const skyMagLim = THREE.MathUtils.clamp(
-      6.8 + starExposureDeltaEV * 0.85 + magBoost + (spaceMode ? 0.55 : 0),
-      3.0,
-      8.65
+      6.75 + magGain + starExposureDeltaEV * 0.90 + (spaceMode ? 0.85 : 0.0) - daySkyExt * 6.4,
+      0.5,
+      13.6
     );
     const skyGain = THREE.MathUtils.clamp(
-      0.95 + starExposureDeltaEV * 0.28 + (spaceMode ? 0.15 : 0),
-      0.35,
-      2.2
+      (0.95 + starExposureDeltaEV * 0.30 + (spaceMode ? 0.18 : 0.0)) * (1.0 - daySkyExt * 0.72),
+      0.18,
+      2.35
     );
-    const skyOp = THREE.MathUtils.clamp(0.75 + starExposureDeltaEV * 0.14, 0.22, 1.0);
+    const skyOp = THREE.MathUtils.clamp(
+      (0.88 + starExposureDeltaEV * 0.12) * (1.0 - daySkyExt * 0.82),
+      0.04,
+      1.0
+    );
+    const wideBoost = 1.0 - THREE.MathUtils.smoothstep(magnification, 2.0, 20.0);
 
     realStars.uniforms.uPixelRatio.value = pr;
     realStars.uniforms.uMagLimit.value = skyMagLim;
     realStars.uniforms.uExposureGain.value = skyGain;
     realStars.uniforms.uOpacity.value = skyOp;
+    realStars.points.visible = skyOp > 0.02;
 
     realPlanets.uniforms.uPixelRatio.value = pr;
-    realPlanets.uniforms.uMagLimit.value = skyMagLim + 0.4;
-    realPlanets.uniforms.uExposureGain.value = skyGain;
-    realPlanets.uniforms.uOpacity.value = Math.min(1.0, skyOp * 1.08);
+    realPlanets.uniforms.uMagLimit.value = Math.max(skyMagLim + 0.5, 2.0 - daySkyExt * 4.2);
+    realPlanets.uniforms.uExposureGain.value = Math.max(0.45, skyGain);
+    realPlanets.uniforms.uOpacity.value = Math.min(1.0, Math.max(0.28, skyOp * 1.08));
+
+    const mwStrength = deepNight * (0.20 + wideBoost * 0.16 + (spaceMode ? 0.08 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starExposureDeltaEV * 0.35), 0.4, 2.2);
+    const dsoStrength = deepNight * (0.28 + (1.0 - wideBoost) * 0.24 + (spaceMode ? 0.12 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starExposureDeltaEV * 0.35), 0.4, 2.2);
+    deepSky.update({
+      visible: deepNight > 0.02,
+      milkyWayStrength: mwStrength,
+      dsoStrength,
+      magLimit: skyMagLim,
+      fovDeg: verticalFovDeg,
+    });
+
+    if (!spaceMode) {
+      const moonAltSin = Math.max(0, _moonDirHoriz.y);
+      groundHorizon.update({
+        visible: true,
+        sunDirHoriz: _sunDirHoriz,
+        sunAltDeg,
+        moonLit: THREE.MathUtils.clamp(moonAltSin * 0.55, 0, 1),
+        skyOpacity: 1.0,
+        groundOpacity: 1.0,
+      });
+    } else {
+      groundHorizon.update({ visible: false });
+    }
 
     // 6. OFFICIAL NASA 3D GLB ISS RENDERING (placed at D_ISS = 6.0 -> cleanly in front of Moon & planets!)
     if (activeId === 'iss') {

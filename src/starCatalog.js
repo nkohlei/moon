@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import * as Astronomy from 'astronomy-engine';
 
 /**
- * High-Precision Real Astronomical Star Catalog (ESA Hipparcos I/239, 41,411 stars to Vmag 8.0)
+ * High-Precision Real Astronomical Star Catalog (ESA Hipparcos + Tycho-2, 118,216 stars to Vmag 13.9)
  * & Real-Time Solar System Planet Position Engine (VSOP87 via astronomy-engine).
  *
  * Coordinate Conventions (100% right-handed, det = +1, verified < 0.001" against Astronomy.Horizon):
@@ -18,7 +18,7 @@ import * as Astronomy from 'astronomy-engine';
  *       (EQJ -> Right-Handed Observer Horizontal: +X = East, +Y = Up/Zenith, -Z = North, +Z = South).
  */
 
-const CATALOG_URL = '/stars_hip8.bin';
+const CATALOG_URL = '/stars_hip14.bin';
 const AU_KM = 149597870.7;
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
@@ -167,8 +167,8 @@ let catalogPromise = null;
 let cachedCatalog = null;
 
 /**
- * Loads and caches the real 41,411-star ESA Hipparcos J2000 binary catalog (`/stars_hip8.bin`),
- * sorted brightest-first (Sirius = index 0, Canopus = 1, Arcturus = 2, ... down to Vmag 8.0).
+ * Loads and caches the real 118,216-star ESA Hipparcos/Tycho-2 J2000 binary catalog (`/stars_hip14.bin`),
+ * sorted brightest-first (Sirius = index 0, Canopus = 1, Arcturus = 2, ... down to Vmag 13.9).
  */
 export function loadHipparcosCatalog() {
   if (cachedCatalog) return Promise.resolve(cachedCatalog);
@@ -182,7 +182,7 @@ export function loadHipparcosCatalog() {
     .then((buffer) => {
       const view = new DataView(buffer);
       const m0 = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
-      if (m0 !== 'HIP8') throw new Error(`Invalid star catalog magic: ${m0}`);
+      if (m0 !== 'HP14' && m0 !== 'HIP8') throw new Error(`Invalid star catalog magic: ${m0}`);
 
       const count = view.getUint32(4, true);
       const unitDirs = new Float32Array(count * 3);
@@ -505,18 +505,22 @@ void main() {
   }
 
   // Logarithmic perceptual brightness + physical HDR core lift for 0th/1st-magnitude stars (Sirius, Vega, Rigel...)
-  float brightNorm = clamp((magDiff + 0.6) / 8.5, 0.0, 1.35);
-  float flux = pow(max(brightNorm, 0.0), 1.55) * uExposureGain;
-  float superBright = smoothstep(2.2, -1.5, aMag);
+  // Uses clamped dynamic range so faint mag 9-13 telescopic stars remain razor-sharp pinpoints while Sirius stays crisp!
+  float effSpan = max(8.5, uMagLimit + 1.5);
+  float brightNorm = clamp((magDiff + 0.55) / effSpan, 0.0, 1.25);
+  float absBright = clamp((7.2 - aMag) / 8.8, 0.0, 1.35);
+  float sizeNorm = mix(brightNorm, max(brightNorm, absBright), 0.35);
+  float flux = pow(max(brightNorm, 0.0), 1.48) * uExposureGain;
+  float superBright = smoothstep(2.0, -1.5, aMag);
 
-  // Calibrated point diameter: crisp 1.2px faint Milky Way pinpoints -> 5.8px Sirius/Canopus/Arcturus
-  float basePx = mix(uMinSize, uMaxSize, pow(clamp(brightNorm, 0.0, 1.0), 1.45)) + superBright * 1.85;
+  // Calibrated point diameter: crisp 1.05px faint Milky Way pinpoints -> 5.6px Sirius/Canopus/Arcturus
+  float basePx = mix(uMinSize, uMaxSize, pow(clamp(sizeNorm, 0.0, 1.0), 1.55)) + superBright * 1.75;
   gl_PointSize = vis > 0.004 ? clamp(basePx * uPointScale * uPixelRatio, 1.0, 42.0) : 0.0;
 
   // Lift bright star cores subtly toward pure incandescent white while keeping authentic B-V outer color
-  vColor = mix(aColor, vec3(1.0), superBright * 0.35) * (0.28 + flux * 1.15);
-  vAlpha = vis * clamp(0.18 + brightNorm * 0.92, 0.0, 1.0);
-  vCoreSharpness = mix(0.45, 0.28, superBright);
+  vColor = mix(aColor, vec3(1.0), superBright * 0.36) * (0.24 + flux * 1.18);
+  vAlpha = vis * clamp(0.15 + pow(clamp(brightNorm, 0.0, 1.0), 0.78) * 0.94, 0.0, 1.0);
+  vCoreSharpness = mix(0.42, 0.27, superBright);
 
   gl_Position = projectionMatrix * viewMatrix * wp;
   #include <logdepthbuf_vertex>
@@ -557,9 +561,9 @@ void main() {
  */
 export function createRealStarfieldPoints({
   radius = 25000,
-  maxStars = 41411,
-  minSize = 1.25,
-  maxSize = 5.2,
+  maxStars = 118216,
+  minSize = 1.15,
+  maxSize = 5.1,
   magLimit = 6.2,
   exposureGain = 1.0,
   opacity = 1.0,

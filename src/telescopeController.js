@@ -10,24 +10,25 @@ import {
 } from './ephemerisService.js';
 
 export const EYEPIECE_PRESETS = [
-  { id: 'wide', mag: 25, labelTr: '25× Geniş', labelEn: '25× Wide' },
-  { id: 'mid', mag: 100, labelTr: '100× Orta', labelEn: '100× Mid' },
+  { id: 'sky', mag: 1, labelTr: '1× Gökyüzü', labelEn: '1× Sky' },
+  { id: 'bino', mag: 7, labelTr: '7× Dürbün', labelEn: '7× Bino' },
+  { id: 'wide', mag: 50, labelTr: '50× Geniş', labelEn: '50× Wide' },
   { id: 'planet', mag: 200, labelTr: '200× Gezegen', labelEn: '200× Planet' },
-  { id: 'ultra', mag: 400, labelTr: '400× Detay', labelEn: '400× Ultra' },
 ];
 
 export const SPACE_OPTICS_PRESETS = [
-  { id: 'wide', mag: 100, labelTr: '100× Geniş', labelEn: '100× Wide' },
-  { id: 'mid', mag: 600, labelTr: '600× Orta', labelEn: '600× Mid' },
-  { id: 'planet', mag: 1600, labelTr: '1600× Gezegen', labelEn: '1600× Planet' },
-  { id: 'ultra', mag: 4000, labelTr: '4000× Derin', labelEn: '4000× Deep' },
+  { id: 'sky', mag: 1, labelTr: '1× Gökyüzü', labelEn: '1× Sky' },
+  { id: 'wide', mag: 25, labelTr: '25× Geniş', labelEn: '25× Wide' },
+  { id: 'planet', mag: 400, labelTr: '400× Gezegen', labelEn: '400× Planet' },
+  { id: 'ultra', mag: 2000, labelTr: '2000× Derin', labelEn: '2000× Deep' },
 ];
 
 const AFOV_DEG = 52.0;        // Authentic Plössl / Nagler-class eyepiece apparent field of view
 const FIELD_STOP_FRAC = 0.915;// Circular eyepiece diameter as fraction of min viewport dimension
-const MIN_MAG = 20;
+const MIN_MAG = 1;
 const GROUND_MAX_MAG = 400;
 const SPACE_MAX_MAG = 4000;
+const MIN_GROUND_ALT_RAD = THREE.MathUtils.degToRad(-2.5); // Ground Telescope lowers cleanly to physical Earth horizon!
 const RAD2DEG = 180 / Math.PI;
 const DEG2RAD = Math.PI / 180;
 
@@ -178,13 +179,16 @@ export function createTelescopeController({
   function computeCameraVerticalFovDeg(mag = magnification) {
     const tfovDeg = getTrueFovDeg(mag);
     const aspect = Math.max(0.2, window.innerWidth / Math.max(1, window.innerHeight));
-    const stopFrac = platformMode === 'space' ? 0.98 : FIELD_STOP_FRAC;
+    const wideOpen = 1.0 - THREE.MathUtils.smoothstep(mag, 3.0, 14.0);
+    const stopFrac = platformMode === 'space'
+      ? 0.98
+      : THREE.MathUtils.lerp(FIELD_STOP_FRAC, 1.0, wideOpen);
     const halfRad = THREE.MathUtils.degToRad(tfovDeg * 0.5);
     if (aspect >= 1.0) {
-      return 2 * Math.atan(Math.tan(halfRad) / stopFrac) * RAD2DEG;
+      return Math.min(72.0, 2 * Math.atan(Math.tan(halfRad) / stopFrac) * RAD2DEG);
     }
     const tanV = Math.tan(halfRad) / (stopFrac * aspect);
-    return 2 * Math.atan(tanV) * RAD2DEG;
+    return Math.min(74.0, 2 * Math.atan(tanV) * RAD2DEG);
   }
 
   /**
@@ -261,9 +265,13 @@ export function createTelescopeController({
 
   const MAX_POLE_ALT_RAD = THREE.MathUtils.degToRad(89.2);
 
+  let currentViewAzDeg = 0;
+  let currentViewAltDeg = 0;
+
   /**
    * Computes camera basis in Lunar Scene Frame (when targetId === 'moon').
-   * Supports completely unrestricted 360° × 178° spherical panning in BOTH Tracking ON and OFF!
+   * Unrestricted 360° azimuth; Ground Mode lowers cleanly right down to the Earth horizon (-2.5°),
+   * while Space Mode keeps full ±89.2° orbital vacuum freedom!
    */
   function buildMoonPointingBasis(topo) {
     const moonDir = topo.moonDirFromObserver;
@@ -276,7 +284,11 @@ export function createTelescopeController({
     if (trackingLocked) {
       const cosBase = Math.max(0.12, Math.cos(moonAlt));
       viewAz = moonAz + panAzRad + slewOffsetRightRad / cosBase;
-      viewAlt = THREE.MathUtils.clamp(moonAlt + panAltRad + slewOffsetUpRad, -MAX_POLE_ALT_RAD, MAX_POLE_ALT_RAD);
+      const rawAlt = moonAlt + panAltRad + slewOffsetUpRad;
+      const minAlt = platformMode === 'ground' && Math.abs(panAltRad) > 1e-4
+        ? Math.min(moonAlt, MIN_GROUND_ALT_RAD)
+        : -MAX_POLE_ALT_RAD;
+      viewAlt = THREE.MathUtils.clamp(rawAlt, minAlt, MAX_POLE_ALT_RAD);
     } else {
       if (!hasFixedAltAz) {
         fixedAzRad = moonAz;
@@ -286,6 +298,9 @@ export function createTelescopeController({
       viewAz = fixedAzRad;
       viewAlt = fixedAltRad;
     }
+
+    currentViewAzDeg = (((viewAz * RAD2DEG) % 360) + 360) % 360;
+    currentViewAltDeg = viewAlt * RAD2DEG;
 
     const cosA = Math.cos(viewAlt);
     _lookDir
@@ -305,7 +320,8 @@ export function createTelescopeController({
   /**
    * Computes camera basis in Right-Handed Horizontal Frame (+X=East, +Y=Up, -Z=North)
    * for Solar System Planets & ISS.
-   * Supports completely unrestricted 360° × 178° spherical panning across the entire sky!
+   * Unrestricted 360° azimuth; Ground Mode lowers cleanly right down to the Earth horizon (-2.5°),
+   * while Space Mode keeps full ±89.2° orbital vacuum freedom!
    */
   function buildHorizPointingBasis(topo) {
     const baseAz = topo.azimuthDeg * DEG2RAD;
@@ -322,7 +338,11 @@ export function createTelescopeController({
     if (trackingLocked) {
       const cosBase = Math.max(0.12, Math.cos(baseAlt));
       viewAz = baseAz + panAzRad + slewOffsetRightRad / cosBase;
-      viewAlt = THREE.MathUtils.clamp(baseAlt + panAltRad + slewOffsetUpRad, -MAX_POLE_ALT_RAD, MAX_POLE_ALT_RAD);
+      const rawAlt = baseAlt + panAltRad + slewOffsetUpRad;
+      const minAlt = platformMode === 'ground' && Math.abs(panAltRad) > 1e-4
+        ? Math.min(baseAlt, MIN_GROUND_ALT_RAD)
+        : -MAX_POLE_ALT_RAD;
+      viewAlt = THREE.MathUtils.clamp(rawAlt, minAlt, MAX_POLE_ALT_RAD);
     } else {
       if (!hasFixedAltAz) {
         fixedAzRad = baseAz;
@@ -332,6 +352,9 @@ export function createTelescopeController({
       viewAz = fixedAzRad;
       viewAlt = fixedAltRad;
     }
+
+    currentViewAzDeg = (((viewAz * RAD2DEG) % 360) + 360) % 360;
+    currentViewAltDeg = viewAlt * RAD2DEG;
 
     _lookDirHoriz.copy(azAltToEnu(viewAz * RAD2DEG, viewAlt * RAD2DEG));
     _upDirHoriz.copy(_zenithY).addScaledVector(_lookDirHoriz, -_zenithY.dot(_lookDirHoriz));
@@ -709,9 +732,12 @@ export function createTelescopeController({
     return (useAltDeg || 0) * DEG2RAD;
   }
 
-  // --- INTERACTIVE EYEPIECE SLEW & OPTICAL ZOOM INPUTS (100% UNRESTRICTED 360° FREE PANNING!) ---
+  // --- INTERACTIVE EYEPIECE SLEW & OPTICAL ZOOM INPUTS (360° FREE PAN + REAL GROUND HORIZON FLOOR!) ---
   function applySlewDelta(dxPx, dyPx) {
-    const stopFrac = platformMode === 'space' ? 0.98 : FIELD_STOP_FRAC;
+    const wideOpen = 1.0 - THREE.MathUtils.smoothstep(magnification, 3.0, 14.0);
+    const stopFrac = platformMode === 'space'
+      ? 0.98
+      : THREE.MathUtils.lerp(FIELD_STOP_FRAC, 1.0, wideOpen);
     const minDim = Math.max(1, Math.min(window.innerWidth, window.innerHeight) * stopFrac);
     const tfovRad = THREE.MathUtils.degToRad(getTrueFovDeg(magnification));
     const radPerPx = tfovRad / minDim;
@@ -725,14 +751,22 @@ export function createTelescopeController({
       const cosAlt = Math.max(0.12, Math.cos(curAlt));
       // Completely unbounded 360° azimuth slewing across the entire sky!
       targetPanAzRad += dRight / cosAlt;
-      const nextAlt = THREE.MathUtils.clamp(curAlt + dUp, -MAX_POLE_ALT_RAD, MAX_POLE_ALT_RAD);
+      // In Ground Mode: lowers smoothly right down to the physical Earth horizon (-2.5°) and stops cleanly!
+      // If starting below horizon, always allows panning UP into the visible sky!
+      const minAltRad = platformMode === 'ground'
+        ? Math.min(curAlt, MIN_GROUND_ALT_RAD)
+        : -MAX_POLE_ALT_RAD;
+      const nextAlt = THREE.MathUtils.clamp(curAlt + dUp, minAltRad, MAX_POLE_ALT_RAD);
       targetPanAltRad = nextAlt - baseAlt;
       panAzRad = targetPanAzRad;
       panAltRad = targetPanAltRad;
     } else if (hasFixedAltAz) {
       const cosAlt = Math.max(0.12, Math.cos(fixedAltRad));
       fixedAzRad += dRight / cosAlt;
-      fixedAltRad = THREE.MathUtils.clamp(fixedAltRad + dUp, -MAX_POLE_ALT_RAD, MAX_POLE_ALT_RAD);
+      const minAltRad = platformMode === 'ground'
+        ? Math.min(fixedAltRad, MIN_GROUND_ALT_RAD)
+        : -MAX_POLE_ALT_RAD;
+      fixedAltRad = THREE.MathUtils.clamp(fixedAltRad + dUp, minAltRad, MAX_POLE_ALT_RAD);
     }
   }
 
@@ -957,14 +991,20 @@ export function createTelescopeController({
           const curAlt = THREE.MathUtils.clamp(baseAlt + targetPanAltRad, -MAX_POLE_ALT_RAD, MAX_POLE_ALT_RAD);
           const cosAlt = Math.max(0.12, Math.cos(curAlt));
           targetPanAzRad += (ix * slewStep) / cosAlt;
-          const nextAlt = THREE.MathUtils.clamp(curAlt + iy * slewStep, -MAX_POLE_ALT_RAD, MAX_POLE_ALT_RAD);
+          const minAltRad = platformMode === 'ground'
+            ? Math.min(curAlt, MIN_GROUND_ALT_RAD)
+            : -MAX_POLE_ALT_RAD;
+          const nextAlt = THREE.MathUtils.clamp(curAlt + iy * slewStep, minAltRad, MAX_POLE_ALT_RAD);
           targetPanAltRad = nextAlt - baseAlt;
           panAzRad = targetPanAzRad;
           panAltRad = targetPanAltRad;
         } else if (hasFixedAltAz) {
           const cosAlt = Math.max(0.12, Math.cos(fixedAltRad));
           fixedAzRad += (ix * slewStep) / cosAlt;
-          fixedAltRad = THREE.MathUtils.clamp(fixedAltRad + iy * slewStep, -MAX_POLE_ALT_RAD, MAX_POLE_ALT_RAD);
+          const minAltRad = platformMode === 'ground'
+            ? Math.min(fixedAltRad, MIN_GROUND_ALT_RAD)
+            : -MAX_POLE_ALT_RAD;
+          fixedAltRad = THREE.MathUtils.clamp(fixedAltRad + iy * slewStep, minAltRad, MAX_POLE_ALT_RAD);
         }
       }
     }
@@ -1045,6 +1085,7 @@ export function createTelescopeController({
     }
 
     const tfovDeg = getTrueFovDeg(magnification);
+    const isPannedAway = Math.hypot(panAzRad, panAltRad) > THREE.MathUtils.degToRad(1.5) || !trackingLocked;
     return {
       mode,
       blend,
@@ -1055,6 +1096,9 @@ export function createTelescopeController({
       magnification,
       tfovDeg,
       verticalFovDeg: targetFovDeg,
+      viewAzDeg: currentViewAzDeg,
+      viewAltDeg: currentViewAltDeg,
+      isPannedAway,
       lookDirHoriz: _lookDirHoriz,
       upDirHoriz: _upDirHoriz,
       siteId,
