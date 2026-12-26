@@ -1287,6 +1287,8 @@ function animate() {
             spaceMode: scopeFrame.platformMode === 'space',
             starEv,
             zenithScene: scopeFrame.telemetry.zenithScene,
+            seeingEnabled: scopeFrame.seeingEnabled,
+            seeingScale: scopeFrame.seeingScale,
             timeSec: now * 0.001,
           });
           spaceEnv.update(currentEphemeris, {
@@ -1327,6 +1329,8 @@ function animate() {
           starExposureDeltaEV: starEv,
           spaceMode: scopeFrame.platformMode === 'space',
           magnification: scopeFrame.magnification,
+          seeingEnabled: scopeFrame.seeingEnabled,
+          seeingScale: scopeFrame.seeingScale,
           timeSec: now * 0.001,
         });
         activeScene = targetDetailRenderer.scene;

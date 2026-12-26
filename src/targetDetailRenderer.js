@@ -353,6 +353,8 @@ export function createTargetDetailRenderer(renderer = null) {
     starExposureDeltaEV = 0.35,
     spaceMode = false,
     magnification = 100,
+    seeingEnabled = true,
+    seeingScale = 1.0,
     timeSec = 0,
   }) {
     if (!targetTelemetry || targetTelemetry.targetId === 'moon') return;
@@ -670,7 +672,9 @@ export function createTargetDetailRenderer(renderer = null) {
     realStars.uniforms.uOpacity.value = skyOp;
     realStars.uniforms.uZenithWorld.value.set(0, 1, 0);
     realStars.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
-    realStars.uniforms.uScintillation.value = spaceMode ? 0.0 : (0.75 + wideBoost * 0.25);
+    realStars.uniforms.uScintillation.value = !spaceMode && seeingEnabled
+      ? (0.75 + wideBoost * 0.25) * THREE.MathUtils.clamp(seeingScale, 0.2, 1.8)
+      : 0.0;
     realStars.uniforms.uTime.value = timeSec;
     realStars.points.visible = skyOp > 0.02;
 

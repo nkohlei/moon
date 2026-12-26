@@ -144,6 +144,8 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
         spaceMode = false,
         starEv = 0.35,
         zenithScene = null,
+        seeingEnabled = true,
+        seeingScale = 1.0,
         timeSec = 0,
       } = telescopeOpticsOverride;
 
@@ -171,7 +173,9 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       realStars.uniforms.uPointScale.value = capturePointScale;
       if (zenithScene) realStars.uniforms.uZenithWorld.value.copy(zenithScene).normalize();
       realStars.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
-      realStars.uniforms.uScintillation.value = spaceMode ? 0.0 : (0.75 + wideBoost * 0.25);
+      realStars.uniforms.uScintillation.value = !spaceMode && seeingEnabled
+        ? (0.75 + wideBoost * 0.25) * THREE.MathUtils.clamp(seeingScale, 0.2, 1.8)
+        : 0.0;
       realStars.uniforms.uTime.value = timeSec;
       realStars.points.visible = overallOp > 0.02;
 
