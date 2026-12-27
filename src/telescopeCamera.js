@@ -602,13 +602,21 @@ export function createTelescopeCameraController({
     const filt = getActiveFilter();
     const state = telescopeController.getStateSnapshot();
 
-    // Compute optional native 4K Auto-Frame / Planetary Crop (ROI) FOV
+    // Compute optional native 4K Auto-Frame / Planetary Crop (ROI) FOV:
+    // NEVER silently crop away the sky when user is viewing wide sky (< 12x), panned to stars, or unbound!
     let roiFovDeg = null;
-    if (roiCropEnabled && state && state.telemetry && state.targetSpec) {
+    const allowRoi =
+      roiCropEnabled &&
+      state &&
+      state.targetSelected !== false &&
+      !state.isPannedAway &&
+      state.magnification >= 12 &&
+      state.telemetry &&
+      state.targetSpec;
+    if (allowRoi) {
       const spanMult = state.targetSpec.roiSpanMult || 1.55;
       const targetSpanDeg = Math.max(0.001, state.telemetry.angularDiameterDeg * spanMult);
       const idealRoiFov = targetSpanDeg / 0.56;
-      // If user is already zoomed in closer than idealRoiFov (e.g. crater close-up or 3500x detail), keep their closer zoom!
       if (state.targetId === 'moon' && state.tfovDeg < idealRoiFov) {
         roiFovDeg = null;
       } else {
@@ -616,8 +624,9 @@ export function createTelescopeCameraController({
       }
     }
 
-    const outW = roiFovDeg && cam.sensorMode === 0 ? 3840 : cam.outW;
-    const outH = roiFovDeg && cam.sensorMode === 0 ? 2160 : cam.outH;
+    const isWideOpenSky = Boolean(state && state.magnification < 10 && cam.sensorMode === 0);
+    const outW = (roiFovDeg || isWideOpenSky) && cam.sensorMode === 0 ? 3840 : cam.outW;
+    const outH = (roiFovDeg || isWideOpenSky) && cam.sensorMode === 0 ? 2160 : cam.outH;
 
     showToast(
       lang === 'tr'
@@ -626,8 +635,10 @@ export function createTelescopeCameraController({
     );
 
     let cleanupTiles = null;
+    let activePair = null;
     try {
       const pair = getActiveRenderPair ? getActiveRenderPair() : { scene, camera, isMoon: true };
+      activePair = pair;
 
       // 1. For Moon: enable full 116-step C2 shadows & preload high-res zero-shadow LROC tiles
       if (pair.isMoon) {
@@ -640,9 +651,28 @@ export function createTelescopeCameraController({
         }
       }
 
-      // 2. Render native 4K UHD offscreen sensor frame through full telescope+optics+diffraction GLSL pipeline
+      // 2. Scale star & planet pinpoint sprites proportionally for native 4K resolution before rendering!
+      const liveDpr = renderer ? renderer.getPixelRatio() : 1;
+      const starScale4k = THREE.MathUtils.clamp(
+        (Math.hypot(outW, outH) / Math.max(1, Math.hypot(window.innerWidth * liveDpr, window.innerHeight * liveDpr))) * 1.25,
+        1.4,
+        4.2
+      );
+      if (pair.isMoon && spaceEnv && spaceEnv.setCapturePointScale) {
+        spaceEnv.setCapturePointScale(starScale4k);
+      } else if (!pair.isMoon && pair.setCapturePointScale) {
+        pair.setCapturePointScale(starScale4k);
+      }
+
+      // Render native 4K UHD offscreen sensor frame through full telescope+optics+diffraction GLSL pipeline
       const freezeSeeing = stackFrames >= 16;
       const outCanvas = telescopePost.renderCapture4K(pair.scene, pair.camera, outW, outH, freezeSeeing, roiFovDeg);
+
+      if (pair.isMoon && spaceEnv && spaceEnv.setCapturePointScale) {
+        spaceEnv.setCapturePointScale(1.0);
+      } else if (!pair.isMoon && pair.setCapturePointScale) {
+        pair.setCapturePointScale(1.0);
+      }
 
       // 3. Optional Observatory Scientific Telemetry Strip at bottom edge
       if (stampEnabled) {
@@ -684,6 +714,8 @@ export function createTelescopeCameraController({
       console.error('Telescope 4K Capture Error:', err);
       showToast(lang === 'tr' ? '4K çekim sırasında hata oluştu' : '4K capture failed');
     } finally {
+      if (spaceEnv && spaceEnv.setCapturePointScale) spaceEnv.setCapturePointScale(1.0);
+      if (activePair && activePair.setCapturePointScale) activePair.setCapturePointScale(1.0);
       if (cleanupTiles) cleanupTiles();
       if (lunarSurface && lunarSurface.setCaptureQuality) {
         lunarSurface.setCaptureQuality(false);

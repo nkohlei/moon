@@ -552,8 +552,8 @@ void main() {
   float scaledDesired = desiredPx * uPointScale * uPixelRatio;
   float desiredSigma = scaledDesired * 0.34;
   float safeSigma = max(0.72, desiredSigma);
-  float energyNorm = clamp((desiredSigma * desiredSigma) / (safeSigma * safeSigma), 0.28, 1.0);
-  float spritePx = clamp(max(safeSigma * 5.8, scaledDesired * 1.65), 4.2, 18.0);
+  float energyNorm = clamp((desiredSigma * desiredSigma) / (safeSigma * safeSigma), 0.34, 1.0);
+  float spritePx = clamp(max(safeSigma * 5.8, scaledDesired * 1.65), 4.2, 42.0);
 
   gl_PointSize = vis > 0.004 ? spritePx : 0.0;
   vPointPx = spritePx;
@@ -759,8 +759,8 @@ void main() {
   float scaledDesired = desiredPx * uPointScale * uPixelRatio;
   float desiredSigma = scaledDesired * 0.34;
   float safeSigma = max(0.72, desiredSigma);
-  float energyNorm = clamp((desiredSigma * desiredSigma) / (safeSigma * safeSigma), 0.28, 1.0);
-  float spritePx = clamp(max(safeSigma * 5.8, scaledDesired * 1.65), 4.2, 18.0);
+  float energyNorm = clamp((desiredSigma * desiredSigma) / (safeSigma * safeSigma), 0.34, 1.0);
+  float spritePx = clamp(max(safeSigma * 5.8, scaledDesired * 1.65), 4.2, 42.0);
 
   gl_PointSize = vis > 0.004 ? spritePx : 0.0;
   vPointPx = spritePx;

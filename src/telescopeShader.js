@@ -759,9 +759,11 @@ export function createTelescopePostProcessor(renderer) {
           }
           cropHFrac = boxH;
         } else if (!spaceMode) {
-          // Circular eyepiece export: fit exact circular field stop cleanly inside square 4K frame
+          // Circular eyepiece export: fit exact circular field stop cleanly inside square 4K frame;
+          // when wide-field panoramic sky is open (1x-8x), keep full unobstructed vertical FOV!
           const minHalf = Math.min(0.5, 0.5 * liveAspect);
-          cropHFrac = (minHalf * 0.915 * 2.0) / 0.96;
+          const circleCropH = (minHalf * 0.915 * 2.0) / 0.96;
+          cropHFrac = THREE.MathUtils.lerp(circleCropH, 1.0, uniforms.uWideFieldBlend.value);
         }
 
         const halfTan = Math.tan(THREE.MathUtils.degToRad(prevFov * 0.5)) * cropHFrac;

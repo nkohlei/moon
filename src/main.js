@@ -1588,7 +1588,12 @@ function init() {
       getActiveRenderPair: () => {
         const st = telescopeController ? telescopeController.getStateSnapshot() : null;
         if (st && st.targetId !== 'moon' && targetDetailRenderer) {
-          return { scene: targetDetailRenderer.scene, camera: targetDetailRenderer.camera, isMoon: false };
+          return {
+            scene: targetDetailRenderer.scene,
+            camera: targetDetailRenderer.camera,
+            isMoon: false,
+            setCapturePointScale: targetDetailRenderer.setCapturePointScale,
+          };
         }
         return { scene, camera, isMoon: true };
       },

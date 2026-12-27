@@ -311,13 +311,12 @@ export function createPhotoExposureController({
       camera.setViewOffset(winW, winH, sensorRx, sensorRy, sensorRw, sensorRh);
       camera.updateProjectionMatrix();
 
-      // Scale fixed-pixel star sprites strictly by output-vs-viewport pixel density (NOT crop zoom!),
-      // so tight small crops keep razor-sharp pinpoint stars instead of 8.5x bloated fuzzy blobs!
-      const starScale4k = THREE.MathUtils.clamp(
-        Math.hypot(outW, outH) / Math.max(1, Math.hypot(winW, winH)),
-        1.0,
-        2.35
-      );
+      // Match live viewport star visual weight 1:1 on the native 4K output canvas:
+      // account for BOTH output-to-viewport scale AND live DPR (since capture runs at DPR=1)
+      // so stars remain crisp, bright, and unmistakably visible in 4K PNGs even when viewed fit-to-screen!
+      const resRatio = Math.hypot(outW, outH) / Math.max(1, Math.hypot(winW, winH));
+      const starScale4k = THREE.MathUtils.clamp(resRatio * Math.max(1.0, prevDpr * 0.92) * 1.15, 1.5, 4.8);
+      if (spaceEnv.setTelescopeSkyOptics) spaceEnv.setTelescopeSkyOptics(null);
       spaceEnv.setStarsVisible(photoMode ? starsVisible : true);
       spaceEnv.setStarExposure(photoMode ? evDelta : 0, lensFlare.getSunGlare(), photoMode, true);
       spaceEnv.setCapturePointScale(starScale4k);
@@ -329,6 +328,14 @@ export function createPhotoExposureController({
       } else if (spaceEnv.syncCameraPosition) {
         spaceEnv.syncCameraPosition(camera, outH, true);
       }
+
+      // Re-apply star visibility, exposure & 4K scale synchronously right before rendering
+      // (prevents any async texture-load tick or resize from clobbering star uniforms!)
+      renderer.setPixelRatio(1);
+      renderer.setSize(outW, outH, false);
+      spaceEnv.setStarsVisible(photoMode ? starsVisible : true);
+      spaceEnv.setStarExposure(photoMode ? evDelta : 0, lensFlare.getSunGlare(), photoMode, true);
+      spaceEnv.setCapturePointScale(starScale4k);
 
       // 3. Render selected frustum natively at true 4K Ultra HD resolution (hardware 4x MSAA backbuffer)
       renderer.render(scene, camera);

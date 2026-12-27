@@ -342,6 +342,13 @@ export function createTargetDetailRenderer(renderer = null) {
   let cachedMoonIllum = 0.5;
   let lastSunCoarseSimMs = NaN;
   let cachedSunAngHalfRad = THREE.MathUtils.degToRad(0.266);
+  let capturePointScale = 1.0;
+
+  function setCapturePointScale(scale) {
+    capturePointScale = THREE.MathUtils.clamp(Number(scale) || 1.0, 1.0, 6.0);
+    realStars.uniforms.uPointScale.value = capturePointScale;
+    realPlanets.uniforms.uPointScale.value = capturePointScale;
+  }
 
   function updateTargetScene({
     targetTelemetry,
@@ -667,8 +674,9 @@ export function createTargetDetailRenderer(renderer = null) {
     const wideBoost = 1.0 - THREE.MathUtils.smoothstep(magnification, 2.0, 20.0);
 
     realStars.uniforms.uPixelRatio.value = pr;
+    realStars.uniforms.uPointScale.value = capturePointScale;
     realStars.uniforms.uMagLimit.value = skyMagLim;
-    realStars.uniforms.uExposureGain.value = skyGain;
+    realStars.uniforms.uExposureGain.value = skyGain * (capturePointScale > 1.05 ? 1.22 : 1.0);
     realStars.uniforms.uOpacity.value = skyOp;
     realStars.uniforms.uZenithWorld.value.set(0, 1, 0);
     realStars.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
@@ -680,8 +688,9 @@ export function createTargetDetailRenderer(renderer = null) {
 
     // Planets share the EXACT SAME uMagLimit & atmospheric extinction (NO twinkling -> steady planetary glow!)
     realPlanets.uniforms.uPixelRatio.value = pr;
+    realPlanets.uniforms.uPointScale.value = capturePointScale;
     realPlanets.uniforms.uMagLimit.value = skyMagLim;
-    realPlanets.uniforms.uExposureGain.value = skyGain;
+    realPlanets.uniforms.uExposureGain.value = skyGain * (capturePointScale > 1.05 ? 1.22 : 1.0);
     realPlanets.uniforms.uOpacity.value = Math.min(1.0, Math.max(0.45, skyOp));
     realPlanets.uniforms.uZenithWorld.value.set(0, 1, 0);
     realPlanets.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
@@ -796,6 +805,7 @@ export function createTargetDetailRenderer(renderer = null) {
     scene: targetScene,
     camera: targetCamera,
     updateTargetScene,
+    setCapturePointScale,
     getISSModelStatus: () => issModelStatus,
   };
 }

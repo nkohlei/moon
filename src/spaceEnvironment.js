@@ -158,10 +158,11 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
 
       const rawLim = 6.35 + magGain + starEv * 0.90 + (spaceMode ? 1.1 : 0.0) - daySkyExt * 8.2;
       const magLimit = THREE.MathUtils.clamp(rawLim, -2.8, 13.6);
+      const captureLumaBoost = capturePointScale > 1.05 ? 1.22 : 1.0;
       const expGain = THREE.MathUtils.clamp(
-        (1.05 + starEv * 0.30 + (spaceMode ? 0.15 : 0.0)) * (1.0 - daySkyExt * 0.55),
+        (1.05 + starEv * 0.30 + (spaceMode ? 0.15 : 0.0)) * (1.0 - daySkyExt * 0.55) * captureLumaBoost,
         0.28,
-        2.35
+        3.1
       );
       const overallOp = THREE.MathUtils.clamp((0.92 + starEv * 0.10) * (1.0 - daySkyExt * 0.65), 0.10, 1.0);
       const wideBoost = 1.0 - THREE.MathUtils.smoothstep(magnification, 2.0, 20.0);
@@ -203,7 +204,9 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
 
     // Main Space View physical limiting magnitude curve (zero atmosphere, zero scintillation!)
     const magLimit = THREE.MathUtils.clamp(5.65 + effEV * 1.15, 0.2, 11.2);
-    const expGain = THREE.MathUtils.clamp(Math.pow(2, effEV * 0.34), 0.28, 2.35);
+    // Gentle luminance lift during 4K capture so fine pinpoint stars survive 2x-3x viewer downsampling cleanly
+    const captureLumaBoost = capturePointScale > 1.05 ? 1.22 : 1.0;
+    const expGain = THREE.MathUtils.clamp(Math.pow(2, effEV * 0.34) * captureLumaBoost, 0.28, 3.1);
     const overallOp = THREE.MathUtils.clamp(0.88 + effEV * 0.08, 0.12, 1.0);
     const longExpSize = 1.0 + THREE.MathUtils.clamp((effEV - 1.0) / 5.5, 0, 0.32);
 
