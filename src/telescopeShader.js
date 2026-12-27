@@ -630,8 +630,10 @@ export function createTelescopePostProcessor(renderer) {
     // Only dim if sightline is actually peering below ground (-3°), never when freely exploring open sky!
     uniforms.uBelowHorizon.value = !spaceMode && effAltDeg < -3.0 ? 1.0 : 0.0;
 
-    // Subtle Ground CMOS thermal/read floor vs Space Telescope zero-noise deep space
-    uniforms.uGroundReadNoise.value = spaceMode ? 0.0 : ((0.0072 * (0.35 + 0.65 * lowMagSeeingTaper)) / Math.sqrt(stackFrames));
+    // Subtle Ground CMOS thermal/read floor ONLY when Atmospheric Turbulence is active (strictly 0.0 when OFF or Space!)
+    uniforms.uGroundReadNoise.value = (!spaceMode && seeingEnabled)
+      ? ((0.0072 * (0.35 + 0.65 * lowMagSeeingTaper)) / Math.sqrt(stackFrames))
+      : 0.0;
 
     // Space Telescope 4-spoke secondary-mirror Diffraction Spikes:
     //   - Unresolved point sources (Galilean moons, bright stars): clean Hubble spider spikes

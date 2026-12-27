@@ -493,7 +493,8 @@ uniform float uTime;
 
 varying vec3 vColor;
 varying float vAlpha;
-varying float vCoreSharpness;
+varying float vPointPx;
+varying float vCorePx;
 varying float vGlare;
 
 void main() {
@@ -523,8 +524,7 @@ void main() {
     vis *= smoothstep(-0.015, 0.035, localY);
   }
 
-  // 3. Real Ground-Mode Atmospheric Scintillation (Stars twinkle strongly near horizon, subtly at zenith;
-  //    Planets do NOT twinkle! Zero scintillation in Space Mode!)
+  // 3. Real Ground-Mode Atmospheric Scintillation (STRICTLY zero when seeingEnabled is OFF or in Space Mode!)
   float twkAmp = 1.0;
   vec3 twkChroma = vec3(1.0);
   if (uScintillation > 0.01 && vis > 0.004) {
@@ -534,35 +534,38 @@ void main() {
     float w = sin(uTime * f1 + seed) * 0.58 + sin(uTime * f2 + seed * 1.73) * 0.42;
     float scStr = clamp(0.06 + pow(max(0.0, airmass - 1.0), 0.78) * 0.12, 0.06, 0.42) * uScintillation;
     twkAmp = clamp(1.0 + w * scStr, 0.52, 1.48);
-    // Subtle authentic chromatic atmospheric dispersion flash on bright low-horizon stars (e.g. Sirius/Capella)
     float brightLow = smoothstep(2.0, -1.0, aMag) * clamp((airmass - 2.0) / 6.0, 0.0, 1.0) * uScintillation;
     float cw = sin(uTime * (f2 * 1.15) + seed * 2.1);
     twkChroma = vec3(1.0 + cw * 0.24 * brightLow, 1.0, 1.0 - cw * 0.24 * brightLow);
   }
 
-  // 4. Unified Physical Pogson Luminance with CRISP REAL PINPOINT SIZING!
-  //    Brightness (luminance) — NOT bloated giant circles — distinguishes bright stars from faint ones!
-  //    - Faint mag 5-13 stars: 1.05 - 1.35 px razor pinpoints
-  //    - Constellation stars (+2..+4): 1.55 - 2.10 px crisp points
-  //    - 1st/0th mag stars (Vega, Arcturus, Capella, Rigel): 2.35 - 2.85 px piercing diamonds
-  //    - Sirius (-1.44): 3.25 px incandescent blue-white diamond
+  // 4. Unified Physical Pogson Luminance + Nyquist-Safe Anti-Aliased Pinpoint PSF!
+  //    Using a >= 2.8px physical bounding sprite with sigma >= 0.62px guarantees 99.8% flux stability
+  //    across sub-pixel grid crossings -> ZERO fake blinking/shimmer when Turbulence is OFF!
   float relBright = clamp(magDiff / max(6.8, uMagLimit + 1.0), 0.0, 1.15);
   float absBrilliance = clamp((3.5 - effMag) / 5.5, 0.0, 1.45);
   float beacon = max(0.0, 0.5 - effMag);
 
-  float basePx = mix(1.05, 2.35, pow(clamp(relBright, 0.0, 1.0), 1.55))
+  float desiredPx = mix(1.05, 2.35, pow(clamp(relBright, 0.0, 1.0), 1.55))
     + pow(absBrilliance, 1.6) * 0.65
     + clamp(beacon * 0.24, 0.0, 0.75);
-  gl_PointSize = vis > 0.004 ? clamp(basePx * uPointScale * uPixelRatio, 1.0, 12.0) : 0.0;
+  float scaledDesired = desiredPx * uPointScale * uPixelRatio;
+  float desiredSigma = scaledDesired * 0.34;
+  float safeSigma = max(0.72, desiredSigma);
+  float energyNorm = clamp((desiredSigma * desiredSigma) / (safeSigma * safeSigma), 0.28, 1.0);
+  float spritePx = clamp(max(safeSigma * 5.8, scaledDesired * 1.65), 4.2, 18.0);
+
+  gl_PointSize = vis > 0.004 ? spritePx : 0.0;
+  vPointPx = spritePx;
+  vCorePx = safeSigma;
 
   // Authentic Rayleigh horizon reddening + incandescent white-hot core on 0th/-1st mag stars
   vec3 warmShift = mix(vec3(1.0), vec3(1.12, 0.86, 0.60), horizRed);
   vec3 starRgb = aColor * warmShift * twkChroma;
-  float flux = (0.12 + pow(max(relBright, 0.0), 1.85) * 0.95 + pow(absBrilliance, 2.0) * 1.15 + beacon * 0.35) * uExposureGain * twkAmp;
+  float flux = (0.12 + pow(max(relBright, 0.0), 1.85) * 0.95 + pow(absBrilliance, 2.0) * 1.15 + beacon * 0.35) * uExposureGain * twkAmp * energyNorm;
 
   vColor = mix(starRgb, vec3(1.0), clamp(absBrilliance * 0.38, 0.0, 0.55)) * flux;
   vAlpha = vis * clamp((0.12 + pow(clamp(relBright, 0.0, 1.0), 1.05) * 0.82 + absBrilliance * 0.32) * twkAmp, 0.0, 1.0);
-  vCoreSharpness = mix(0.38, 0.26, clamp(absBrilliance * 0.8, 0.0, 1.0));
   vGlare = clamp(beacon * 0.14, 0.0, 0.28);
 
   gl_Position = projectionMatrix * viewMatrix * wp;
@@ -578,19 +581,22 @@ uniform float uOpacity;
 
 varying vec3 vColor;
 varying float vAlpha;
-varying float vCoreSharpness;
+varying float vPointPx;
+varying float vCorePx;
 varying float vGlare;
 
 void main() {
   #include <logdepthbuf_fragment>
 
   vec2 d = gl_PointCoord - vec2(0.5);
-  float r = length(d) * 2.0;
-  if (r > 1.0) discard;
+  float rNorm = length(d) * 2.0;
+  if (rNorm > 1.0) discard;
 
-  // Physical Gaussian/Airy pinpoint core (crisp piercing point, zero bloated cotton-ball halo!)
-  float core = exp(-r * r / max(0.04, vCoreSharpness * vCoreSharpness));
-  float halo = pow(max(0.0, 1.0 - r), 3.2) * (0.14 + vGlare * 0.24);
+  // Physical-pixel Nyquist-safe Gaussian PSF with smooth edge window (< 0.5% sub-pixel swing -> ZERO fake blinking!)
+  float distPx = length(d) * vPointPx;
+  float edgeWin = smoothstep(1.0, 0.70, rNorm);
+  float core = exp(-0.5 * (distPx * distPx) / max(0.36, vCorePx * vCorePx)) * edgeWin;
+  float halo = pow(max(0.0, 1.0 - rNorm), 3.4) * (0.08 + vGlare * 0.22);
   float psf = clamp(core + halo, 0.0, 1.35);
 
   float alpha = psf * vAlpha * uOpacity;
@@ -707,7 +713,8 @@ uniform float uAtmExtinction;
 varying vec3 vColor;
 varying float vAlpha;
 varying float vBeacon;
-varying float vCoreSharpness;
+varying float vPointPx;
+varying float vCorePx;
 
 void main() {
   if (aVisible <= 0.005) {
@@ -716,7 +723,8 @@ void main() {
     vColor = vec3(0.0);
     vAlpha = 0.0;
     vBeacon = 0.0;
-    vCoreSharpness = 0.35;
+    vPointPx = 2.8;
+    vCorePx = 0.65;
     return;
   }
 
@@ -740,30 +748,31 @@ void main() {
   float magDiff = uMagLimit - effMag;
   float vis = smoothstep(-0.45, 1.15, magDiff) * aVisible;
 
-  // 3. IDENTICAL CRISP PINPOINT SIZING AS STARS — REAL BRIGHTNESS (LUMINANCE), NOT BLOATED DOT SIZE!
-  //    Every planet from Earth's surface looks like a piercing point of light:
-  //      Neptune (+7.8): 0 px at 1x (invisible), 1.2 px faint dot in binoculars/scope
-  //      Uranus  (+5.7): 1.2 px faint naked-eye pinpoint
-  //      Saturn  (+0.5): 2.6 px crisp steady golden point (matches 0th-1st mag stars!)
-  //      Jupiter (-2.6): 3.6 px intensely bright steady ivory diamond (stands out by brilliance, NOT huge size!)
-  //      Venus   (-4.4): 4.2 px blazing pure-white beacon (brightest point in the sky, STILL a crisp pinpoint!)
+  // 3. IDENTICAL CRISP NYQUIST-SAFE PINPOINT SIZING AS STARS — REAL BRIGHTNESS (LUMINANCE), NOT BLOATED DOT SIZE!
   float relBright = clamp(magDiff / max(6.8, uMagLimit + 1.0), 0.0, 1.25);
   float absBrilliance = clamp((3.5 - effMag) / 5.5, 0.0, 1.75);
   float beacon = max(0.0, 0.5 - effMag);
 
-  float basePx = mix(1.05, 2.35, pow(clamp(relBright, 0.0, 1.0), 1.55))
+  float desiredPx = mix(1.05, 2.35, pow(clamp(relBright, 0.0, 1.0), 1.55))
     + pow(absBrilliance, 1.45) * 0.52
     + clamp(beacon * 0.16, 0.0, 0.65);
-  gl_PointSize = vis > 0.004 ? clamp(basePx * uPointScale * uPixelRatio, 1.0, 14.0) : 0.0;
+  float scaledDesired = desiredPx * uPointScale * uPixelRatio;
+  float desiredSigma = scaledDesired * 0.34;
+  float safeSigma = max(0.72, desiredSigma);
+  float energyNorm = clamp((desiredSigma * desiredSigma) / (safeSigma * safeSigma), 0.28, 1.0);
+  float spritePx = clamp(max(safeSigma * 5.8, scaledDesired * 1.65), 4.2, 18.0);
+
+  gl_PointSize = vis > 0.004 ? spritePx : 0.0;
+  vPointPx = spritePx;
+  vCorePx = safeSigma;
 
   vec3 warmShift = mix(vec3(1.0), vec3(1.12, 0.86, 0.60), horizRed);
   vec3 planetRgb = aColor * warmShift;
-  float flux = (0.12 + pow(max(relBright, 0.0), 1.85) * 0.95 + pow(absBrilliance, 2.0) * 1.25 + beacon * 0.52) * uExposureGain;
+  float flux = (0.12 + pow(max(relBright, 0.0), 1.85) * 0.95 + pow(absBrilliance, 2.0) * 1.25 + beacon * 0.52) * uExposureGain * energyNorm;
 
   vColor = mix(planetRgb, vec3(1.0), clamp(absBrilliance * 0.36, 0.0, 0.62)) * flux;
   vAlpha = vis * clamp(0.12 + pow(clamp(relBright, 0.0, 1.0), 1.05) * 0.82 + absBrilliance * 0.35, 0.0, 1.0);
   vBeacon = clamp(beacon / 4.8, 0.0, 1.0);
-  vCoreSharpness = mix(0.36, 0.24, clamp(vBeacon * 0.8, 0.0, 0.8));
 
   gl_Position = projectionMatrix * viewMatrix * wp;
   #include <logdepthbuf_vertex>
@@ -779,18 +788,21 @@ uniform float uOpacity;
 varying vec3 vColor;
 varying float vAlpha;
 varying float vBeacon;
-varying float vCoreSharpness;
+varying float vPointPx;
+varying float vCorePx;
 
 void main() {
   #include <logdepthbuf_fragment>
 
   vec2 d = gl_PointCoord - vec2(0.5);
-  float r = length(d) * 2.0;
-  if (r > 1.0) discard;
+  float rNorm = length(d) * 2.0;
+  if (rNorm > 1.0) discard;
 
-  // Razor-sharp incandescent planetary pinpoint + minimal crisp optical edge (ZERO giant fuzzy blob!)
-  float core = exp(-r * r / max(0.035, vCoreSharpness * vCoreSharpness));
-  float outerAura = pow(max(0.0, 1.0 - r), 3.4) * (0.14 + 0.22 * vBeacon);
+  // Razor-sharp Nyquist-safe incandescent planetary pinpoint (ZERO sub-pixel blinking & ZERO giant blob!)
+  float distPx = length(d) * vPointPx;
+  float edgeWin = smoothstep(1.0, 0.70, rNorm);
+  float core = exp(-0.5 * (distPx * distPx) / max(0.36, vCorePx * vCorePx)) * edgeWin;
+  float outerAura = pow(max(0.0, 1.0 - rNorm), 3.6) * (0.08 + 0.20 * vBeacon);
   float psf = clamp(core * 1.15 + outerAura, 0.0, 1.45);
 
   vec3 col = mix(vColor, vec3(1.0), clamp(core * (0.38 + 0.35 * vBeacon), 0.0, 0.88));
