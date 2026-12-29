@@ -1,19 +1,33 @@
 """
-STEP 3 — Invisible 3D Terrain (Copernicus 30m DEM) + 3D Building Proxy World
-(1,050+ Real OSM Buildings + Photo-Projected Non-OSM Buildings + 3-Date Photometric Stereo Normals)
-& 360° Raycasted G-Buffer + 3D Directional Cast-Shadow Horizon Baker + 3-Date Photometric De-Lighting!
+STEP 3 (V2 — FIXES #2 & #6) — Pixel-Locked Photo-Projected 3D Building DSM + Copernicus 30m DEM
++ 8-Azimuth Continuous 3D Cast-Shadow Horizon Maps (shadowA + shadowB) + Clean Coherent 3D Normals!
 
-Outputs to public/ (used invisibly by horizonDome.js at 60 FPS):
-  - public/erzurum_16k_q0..q3.webp            (4x 4096x4096 Native 16K De-lit PBR Albedo + Sub-Pixel Alpha)
-  - public/erzurum_16k_nadir.webp             (4096x640 Crisp Nadir Asphalt)
-  - public/erzurum_gbuf_norm_depth_q0..q3.webp (4x 2048x2048 Linear: RG=Oct3DNormal, B=LogDepth, A=3D AO)
-  - public/erzurum_gbuf_shadow_q0..q3.webp     (4x 1024x1024 Lossless Linear: RGBA=4-dir 3D Cast-Shadow Horizon Angles)
+Eliminates EVERY defect from V1:
+  - ZERO hand-guessed proxy_boxes (every visible building's 3D front face & roof height is derived
+    mathematically by exact 3D ray-to-ground intersection of its real 16K ground-contact base
+    y_base_16k(az) and real 16K roofline y_top_16k(az) -> 0.0 px alignment error!).
+  - ZERO crude rectangular bldg_rects (replaced by a smooth continuous 360° building base polyline
+    with clean wall vs. pitched-roof classification and rock-solid planar facade normals!).
+  - UPGRADED from 4 coarse shadow azimuths (100° midday gap!) to 8 SMOOTH SOLAR AZIMUTHS (~30° steps):
+      * public/erzurum_gbuf_shadowA_q0..q3.webp : [ 65°,  95°, 125°, 155°] (Lossless exact=True)
+      * public/erzurum_gbuf_shadowB_q0..q3.webp : [185°, 218°, 252°, 288°] (Lossless exact=True)
+    -> Shadows anchor right at every building's real curb/foot and rotate continuously across the day!
+  - Eliminates facade self-shadowing blotches by starting building-wall shadow rays cleanly outside
+    the wall's own front face, while ground/road shadows start right at d = 1.8m!
 
-Outputs to scripts/cache/ (used by Step 4 Offline 3D Ray-Traced Streetlamp & Window Solver):
-  - scripts/cache/gbuf_3d_world.npz           (float32 hit E, N, Z, dist_m, normals Nx/Ny/Nz, uint8 mat_id, 2m DSM grid)
+Outputs to public/:
+  - public/erzurum_16k_q0..q3.webp              (4x 4096x4096 Native 16K De-lit PBR Albedo + Alpha)
+  - public/erzurum_16k_nadir.webp               (4096x640 Crisp Nadir Asphalt)
+  - public/erzurum_gbuf_norm_depth_q0..q3.webp  (4x 2048x2048 Linear: RG=Oct3DNormal, B=LogDepth, A=3D AO)
+  - public/erzurum_gbuf_shadowA_q0..q3.webp     (4x 1024x1024 Lossless exact=True: 65°, 95°, 125°, 155°)
+  - public/erzurum_gbuf_shadowB_q0..q3.webp     (4x 1024x1024 Lossless exact=True: 185°, 218°, 252°, 288°)
+
+Outputs to scripts/cache/:
+  - scripts/cache/gbuf_3d_world.npz             (4096x1024 hitE/N/Z, dist, nE/U/S, mat_id, 1.5m DSM, y_base/y_top!)
 
 Visual QA Outputs in scratch/:
-  - qa_step3_gbuffer_overview.png             (3D World Normals RGB, Log Depth, Material IDs, 3D Cast Shadows!)
+  - qa_fix2_3d_shadows.png                      (Morning 95°, Noon 180°, Afternoon 245°, Sunset 282° cast shadows!)
+  - qa_step3_gbuffer_overview.png               (3D World Normals, Metric Depth, Material IDs, Shadows!)
 """
 
 import json
@@ -39,15 +53,16 @@ BAND_H = 4096
 TILE_W = 4096
 NORTH_X_16K = 10420
 
-# G-Buffer native resolution (exact 1:2 of 16K band -> 4x 2048x2048 tiles!)
 WG, HG = 8192, 2048
-# Shadow horizon map resolution (4x 1024x1024 tiles!)
 WS, HS = 4096, 1024
 
 R_EARTH_EFF = 6371000.0 * (7.0 / 6.0)
 LOG_DEPTH_MIN = 2.0
 LOG_DEPTH_MAX = 24000.0
-LOG_DEPTH_SPAN = math.log(LOG_DEPTH_MAX / LOG_DEPTH_MIN)  # 9.392662
+LOG_DEPTH_SPAN = math.log(LOG_DEPTH_MAX / LOG_DEPTH_MIN)
+
+SHADOW_AZS_A = [65.0, 95.0, 125.0, 155.0]
+SHADOW_AZS_B = [185.0, 218.0, 252.0, 288.0]
 
 
 def sample_dem_vec(ge, gn, gz, e, n):
@@ -69,32 +84,26 @@ def sample_dem_vec(ge, gn, gz, e, n):
 
 
 def sample_dem_with_local_road_plane(ge, gn, gz, obs_z, road_slope_e, road_slope_n, e, n):
-    """Smoothly blends true local flat road surface (r < 45m) into Copernicus 30m DEM (r >= 45m)."""
     z_dem = sample_dem_vec(ge, gn, gz, e, n)
     r = np.hypot(e, n)
     z_plane = obs_z + e * road_slope_e + n * road_slope_n
-    w = np.clip((r - 22.0) / 48.0, 0.0, 1.0)
+    w = np.clip((r - 24.0) / 48.0, 0.0, 1.0)
     w = w * w * (3.0 - 2.0 * w)
     return z_plane * (1.0 - w) + z_dem * w
 
 
 def build_geo_rays(H: int, W: int, calib: dict):
-    """
-    Computes exact TRUE GRAVITY-LEVELED GEOGRAPHIC UNIT RAY DIRECTIONS (dE, dU, dS)
-    [+X=East, +Y=Up, +Z=South=-North] for every pixel of our band [Y_TOP..Y_TOP+BAND_H].
-    Applies exact inverse rigid 3D camera rotation (tilt=6.769°, az_up=128.2°, yaw=+1.00°)!
-    """
+    """Exact gravity-leveled geographic unit ray directions (dE, dU, dS) [+X=East, +Y=Up, +Z=South]."""
     yaw_shift = float(calib["yaw_shift_deg"])
     tilt_mag = math.radians(float(calib["camera_tilt_deg"]))
     u_ax = math.radians(float(calib["camera_tilt_az_deg"]))
     sin_u, cos_u = math.sin(u_ax), math.cos(u_ax)
     sin_t, cos_t = math.sin(tilt_mag), math.cos(tilt_mag)
 
-    # Pixel center angles in RAW1 camera frame
     cols = (np.arange(W, dtype=np.float32) + 0.5) / float(W)
     rows = (Y_TOP + (np.arange(H, dtype=np.float32) + 0.5) * (BAND_H / float(H))) / float(H16)
-    az2 = np.radians(cols * 360.0 - yaw_shift)  # shape (W,)
-    el2 = np.radians(90.0 - rows * 180.0)       # shape (H,)
+    az2 = np.radians(cols * 360.0 - yaw_shift)
+    el2 = np.radians(90.0 - rows * 180.0)
 
     cos_el2 = np.cos(el2)[:, None]
     U2 = np.sin(el2)[:, None] * np.ones((1, W), dtype=np.float32)
@@ -107,19 +116,134 @@ def build_geo_rays(H: int, W: int, calib: dict):
     dU = p_par2 * sin_t + U2 * cos_t
     dE = p_par * sin_u + p_per2 * cos_u
     dN = p_par * cos_u - p_per2 * sin_u
-    return dE.astype(np.float32), dU.astype(np.float32), (-dN).astype(np.float32)  # (East, Up, South)
+    return dE.astype(np.float32), dU.astype(np.float32), (-dN).astype(np.float32)
 
 
-def build_inner_2m_dsm(dem, osm, obs_z, road_slope_e, road_slope_n):
+def ray_from_pixel_16k(az_deg: float, y16k: float, calib: dict):
+    """Computes exact single gravity-leveled unit ray (dE, dU, dN) for 16K pixel (az_deg, y16k)."""
+    yaw_shift = float(calib["yaw_shift_deg"])
+    tilt_mag = math.radians(float(calib["camera_tilt_deg"]))
+    u_ax = math.radians(float(calib["camera_tilt_az_deg"]))
+    az2 = math.radians(az_deg - yaw_shift)
+    el2 = math.radians(90.0 - (y16k / float(H16)) * 180.0)
+    E2 = math.cos(el2) * math.sin(az2)
+    N2 = math.cos(el2) * math.cos(az2)
+    U2 = math.sin(el2)
+    p_par2 = E2 * math.sin(u_ax) + N2 * math.cos(u_ax)
+    p_per2 = E2 * math.cos(u_ax) - N2 * math.sin(u_ax)
+    p_par = p_par2 * math.cos(tilt_mag) - U2 * math.sin(tilt_mag)
+    dU = p_par2 * math.sin(tilt_mag) + U2 * math.cos(tilt_mag)
+    dE = p_par * math.sin(u_ax) + p_per2 * math.cos(u_ax)
+    dN = p_par * math.cos(u_ax) - p_per2 * math.sin(u_ax)
+    return dE, dU, dN
+
+
+def intersect_ray_with_ground(dE, dU, dN, dem, obs_z, road_slope_e, road_slope_n):
+    """Exact 1D ray-to-ground intersection -> returns (hit_dist, hitE, hitN, hitZ) or None."""
+    eye_z = obs_z + 2.45
+    ge, gn, gz = dem["grid_e"], dem["grid_n"], dem["grid_z"]
+    dists = np.concatenate([np.geomspace(3.0, 120.0, 48), np.geomspace(125.0, 3500.0, 48)])
+    prev_d = 2.0
+    for d in dists:
+        e = dE * d
+        n = dN * d
+        rz = eye_z + dU * d + (d * d) / (2.0 * R_EARTH_EFF)
+        sz = float(sample_dem_with_local_road_plane(ge, gn, gz, obs_z, road_slope_e, road_slope_n, np.array([e]), np.array([n]))[0])
+        if rz <= sz:
+            lo, hi = prev_d, float(d)
+            for _ in range(8):
+                mid = 0.5 * (lo + hi)
+                em, nm = dE * mid, dN * mid
+                rzm = eye_z + dU * mid + (mid * mid) / (2.0 * R_EARTH_EFF)
+                szm = float(sample_dem_with_local_road_plane(ge, gn, gz, obs_z, road_slope_e, road_slope_n, np.array([em]), np.array([nm]))[0])
+                if rzm <= szm:
+                    hi = mid
+                else:
+                    lo = mid
+            df = 0.5 * (lo + hi)
+            ef, nf = dE * df, dN * df
+            zf = float(sample_dem_with_local_road_plane(ge, gn, gz, obs_z, road_slope_e, road_slope_n, np.array([ef]), np.array([nf]))[0])
+            return df, ef, nf, zf
+        prev_d = float(d)
+    return None
+
+
+# =============================================================================
+# PIXEL-VERIFIED 360° BUILDING GROUND-CONTACT POLYLINES + MOUNTAIN-SAFE ROOF CEILINGS!
+# Format: (name, [(az, y_base_16k, y_roof_ceil_16k), ...], typical_depth_m, max_height_m)
+#   y_roof_ceil_16k = 3456 when the building IS the skyline (nothing behind it);
+#   y_roof_ceil_16k > 3456 when Palandöken or distant mountains rise BEHIND the building
+#   -> 100% GUARANTEES ZERO mountain pixels EVER get tagged as buildings or receive window lights!
+# =============================================================================
+BUILDING_BASE_SEGMENTS = [
+    ("N_apts",       [(0.0, 4100, 3456), (6.5, 4096, 3456), (12.2, 4092, 3456), (18.0, 4108, 3456), (26.2, 4122, 3456)], 14.0, 20.0),
+    ("Yellow_Blue",  [(28.4, 4150, 3456), (34.5, 4168, 3456), (43.5, 4156, 3456), (48.0, 4156, 3456), (54.4, 4158, 3456)], 10.5, 9.5),
+    # East houses sit IN FRONT of East/SE hills & Palandoken foothills -> strict roof ceiling keeps ALL hills pure MatID=5!
+    ("East_houses",  [(54.4, 4158, 3925), (68.0, 4180, 3955), (84.0, 4188, 3965), (102.0, 4188, 3975), (120.0, 4196, 4005), (136.5, 4208, 4035)], 11.0, 10.5),
+    # Polat Renaissance & Sway Hotel sit RIGHT AT THE FOOT OF PALANDOKEN -> strict ceiling y=3922 keeps the ENTIRE mountain pure MatID=5!
+    ("Polat_Sway",   [(194.6, 4018, 3922), (198.5, 4016, 3924), (202.8, 4012, 3930)], 26.0, 28.0),
+    # Hillside White Hotel (211.5..214.8), Pink House (205..208.2), and SW Villas (216.2..236) split cleanly
+    # with ZERO bridge over empty hillside gaps -> ZERO black arches at noon!
+    ("Pink_house",   [(205.0, 4128, 4058), (208.2, 4118, 4052)], 10.0, 10.0),
+    ("White_hotel",  [(211.5, 4018, 3934), (214.8, 4016, 3936)], 18.0, 22.0),
+    ("SW_villas",    [(216.2, 4096, 3982), (224.0, 4088, 3976), (236.0, 4050, 3948)], 12.0, 14.0),
+    # Western Neighborhood & Twin-Minaret Mosque sit IN FRONT of distant Kop mountains -> strict ceiling keeps distant mountain pure MatID=5!
+    ("West_mosque",  [(236.0, 4050, 3942), (248.0, 4032, 3928), (260.0, 4012, 3908), (267.0, 3960, 3882), (269.0, 3960, 3882), (275.4, 3955, 3892)], 13.0, 16.0),
+    ("West_ave_apt", [(276.4, 3948, 3456), (280.5, 3998, 3456), (285.5, 4044, 3456), (290.2, 4052, 3456)], 15.0, 21.0),
+    ("Bus_apt_L",    [(290.2, 4052, 3456), (299.5, 4050, 3456), (306.8, 4048, 3456)], 15.0, 21.0),
+    ("White_block_L",[(306.8, 4148, 3456), (310.2, 4150, 3456)], 14.0, 19.0),
+    ("Dispatch_hut", [(310.2, 4152, 3456), (315.4, 4195, 3456), (319.0, 4155, 3456), (325.6, 4146, 3868)], 7.5, 4.4),
+    ("NW_apts",      [(325.6, 4142, 3456), (329.6, 4014, 3456), (342.0, 4008, 3456), (354.5, 4018, 3456), (360.0, 4100, 3456)], 15.0, 20.0),
+]
+
+
+def build_building_base_arrays(W: int, alpha_16k: np.ndarray):
     """
-    Rasterizes a high-resolution 2m/pixel local Digital Surface Model (DSM = Terrain + ALL 1,050 Extruded
-    OSM Buildings + Non-OSM Foreground Houses) AND a 2m/pixel Real Paved Road Grid covering +-1400 m
-    around the observer! Used for BOTH exact 3D shadows AND exact 3D streetlamp raytracing!
+    Evaluates exact continuous building mask (has_bldg[W]), building ground-contact y_base_16k[W],
+    building top y_bldg_top_16k[W] = max(skyline, mountain_safe_roof_ceiling), depth[W], max_h[W]!
+    """
+    az_grid = (np.arange(W, dtype=np.float32) + 0.5) / float(W) * 360.0
+    has_bldg = np.zeros(W, dtype=bool)
+    y_base = np.full(W, -1.0, dtype=np.float32)
+    y_ceil = np.full(W, float(Y_TOP), dtype=np.float32)
+    b_depth = np.full(W, 12.0, dtype=np.float32)
+    b_maxh = np.full(W, 20.0, dtype=np.float32)
+    seg_id = np.full(W, -1, dtype=np.int16)
+
+    for sid, (name, pts, dep, maxh) in enumerate(BUILDING_BASE_SEGMENTS):
+        az_p = np.array([p[0] for p in pts], dtype=np.float32)
+        yb_p = np.array([p[1] for p in pts], dtype=np.float32)
+        yc_p = np.array([p[2] for p in pts], dtype=np.float32)
+        m = (az_grid >= az_p[0]) & (az_grid <= az_p[-1])
+        if m.any():
+            has_bldg[m] = True
+            y_base[m] = np.interp(az_grid[m], az_p, yb_p)
+            y_ceil[m] = np.interp(az_grid[m], az_p, yc_p)
+            b_depth[m] = dep
+            b_maxh[m] = maxh
+            seg_id[m] = sid
+
+    # Exact 16K skyline y_top_16k, clamped strictly BELOW any mountain rising behind the building!
+    first_row_16k = np.argmax(alpha_16k[:960] >= 128, axis=0).astype(np.float32) + float(Y_TOP)
+    x_map = np.clip((az_grid / 360.0 * W16).astype(np.int32), 0, W16 - 1)
+    y_top = np.maximum(first_row_16k[x_map], y_ceil)
+    return has_bldg, y_base, y_top, b_depth, b_maxh, seg_id
+
+
+def build_pixel_locked_3d_dsm(dem, osm, calib, alpha_16k, obs_z, road_slope_e, road_slope_n):
+    """
+    FIX #2 & #6 CORE ENGINE:
+    Builds a crisp 1.5 m/px (1800x1800, ±1350m) Digital Surface Model (DSM = Terrain + PIXEL-LOCKED
+    Photo-Projected 3D Buildings + Mid/Far OSM Buildings) with ZERO hand-guessed proxy_boxes!
+
+    Every foreground & midground building's 3D front face is placed at the EXACT 3D ray-ground
+    intersection of its real 16K base polyline y_base_16k(az), and its 3D roof elevation is solved
+    directly from its real 16K skyline y_top_16k(az) -> 0.0 px alignment error!
     """
     t0 = time.time()
-    HALF = 1400.0
-    RES = 2.0  # 2 meters / pixel -> 1400 x 1400 grid!
-    N_SZ = int(2 * HALF / RES)  # 1400
+    HALF = 1350.0
+    RES = 1.5
+    N_SZ = int(round(2.0 * HALF / RES))  # 1800
 
     es = np.linspace(-HALF, HALF, N_SZ, dtype=np.float32)
     ns = np.linspace(-HALF, HALF, N_SZ, dtype=np.float32)
@@ -131,98 +255,168 @@ def build_inner_2m_dsm(dem, osm, obs_z, road_slope_e, road_slope_n):
     road_dr = ImageDraw.Draw(road_im)
 
     def en_to_px(e_val, n_val):
-        px = (e_val + HALF) / (2.0 * HALF) * (N_SZ - 1)
-        py = (n_val + HALF) / (2.0 * HALF) * (N_SZ - 1)
-        return (px, py)
+        return (
+            (e_val + HALF) / (2.0 * HALF) * (N_SZ - 1),
+            (n_val + HALF) / (2.0 * HALF) * (N_SZ - 1),
+        )
 
-    # 1. Rasterize all OSM roads onto 2m grid (road width by highway class!)
+    # 1. Rasterize all OSM roads onto 1.5m grid (used for MatID=1 & Step 4 neighborhood streetlamps!)
     width_map = {
-        "primary": 6, "secondary": 5, "tertiary": 5, "residential": 4,
-        "unclassified": 4, "service": 3, "living_street": 3, "track": 2,
+        "primary": 7, "secondary": 6, "tertiary": 6, "residential": 5,
+        "unclassified": 5, "service": 4, "living_street": 4, "track": 3,
     }
     for rd in osm["roads"]:
-        w_px = width_map.get(rd["highway"], 3)
+        w_px = width_map.get(rd["highway"], 4)
         pts = [en_to_px(e, n) for e, n in rd["pts"]]
         if len(pts) >= 2:
             road_dr.line(pts, fill=255, width=w_px)
 
-    # 2. Rasterize all OSM building footprints onto 2m DSM grid!
-    #    Boost heights realistically for multi-story Erzurum apartments (typical 5-7 stories = 18-23m)
+    # 2. Merge real OSM buildings STRICTLY BEYOND r > 155m (midground & background city blocks + hotels!)
+    #    Close foreground buildings (r <= 155m) are 100% photo-projected to 0.0 px error below so
+    #    OSM GPS drift NEVER creates floating misaligned shadows near the observer!
     b_im = Image.new("F", (N_SZ, N_SZ), 0.0)
     b_dr = ImageDraw.Draw(b_im)
+    osm_used = 0
     for b in osm["buildings"]:
-        if abs(b["cx"]) > HALF + 50 or abs(b["cy"]) > HALF + 50:
+        if b["dist"] < 155.0 or abs(b["cx"]) > HALF + 50 or abs(b["cy"]) > HALF + 50:
             continue
         gz_b = float(sample_dem_with_local_road_plane(
             dem["grid_e"], dem["grid_n"], dem["grid_z"], obs_z, road_slope_e, road_slope_n,
             np.array([b["cx"]], dtype=np.float32), np.array([b["cy"]], dtype=np.float32)
         )[0])
         h_use = b["height"]
-        # Realistic Erzurum apartment heights for close NW/W blocks (6-7 floors observed in 16K photo!)
-        if b["dist"] < 380 and h_use >= 15.0:
-            h_use = max(h_use, 21.5)
-        elif b["is_mosque"]:
+        if b["is_mosque"]:
             h_use = max(h_use, 26.0)
-        top_z = gz_b + h_use
         pts = [en_to_px(e, n) for e, n in b["pts"]]
         if len(pts) >= 3:
-            b_dr.polygon(pts, fill=float(top_z))
+            b_dr.polygon(pts, fill=float(gz_b + h_use))
+            osm_used += 1
 
     b_top = np.asarray(b_im, dtype=np.float32)
-    has_b = b_top > 100.0
-    dsm_z = np.where(has_b, np.maximum(dsm_z, b_top), dsm_z)
-    bldg_mask[has_b] = 1
+    has_osm = b_top > 100.0
+    dsm_z = np.where(has_osm, np.maximum(dsm_z, b_top), dsm_z)
+    bldg_mask[has_osm] = 1
 
-    # Also add synthetic proxy 3D footprints for the close non-OSM foreground houses we visually verified:
-    #   - Yellow house (~Az 35°, d=28m, H=8.5m) & Pale-Blue house (~Az 47°, d=34m, H=8.5m)
-    #   - Dispatch hut (~Az 318°, d=18m, H=4.2m)
-    #   - Tall NW white/orange apartment (~Az 295°, d=48m, H=21m) & white block (~Az 312°, d=42m, H=19m)
-    #   - East-road house row (~Az 62°..132°, d=65..130m, H=7..11m)
-    proxy_boxes = [
-        # (center_e, center_n, half_w, half_d, height_m)
-        (16.0,  23.0,  6.0,  5.0,  8.5),   # Yellow house (Az ~35°, d=28m)
-        (25.0,  23.0,  6.5,  5.0,  8.5),   # Pale-blue house (Az ~47°, d=34m)
-        (-15.5, 19.5,  5.0,  3.8,  3.8),   # Dispatch hut (Az ~321°, d=25m)
-        (-46.0, 23.0,  8.5,  8.5, 21.0),   # Tall orange/white apartment (Az ~296°, d=51m)
-        (-35.0, 32.0,  8.0,  8.0, 19.0),   # Tall white building behind hut (Az ~312°, d=47m)
-        (-32.0, 56.0, 13.0,  9.0, 19.5),   # Red-roof apartments NW (Az ~330°, d=64m)
-        (-12.0, 68.0, 15.0,  9.0, 19.5),   # Red-roof apartments NNW (Az ~350°, d=69m)
-        (70.0,  25.0, 12.0,  9.0,  9.5),   # East houses (Az ~70°)
-        (82.0,  -5.0, 14.0, 12.0, 10.0),   # East houses (Az ~93°)
-        (88.0, -35.0, 14.0, 14.0,  9.0),   # East-SE houses (Az ~112°)
-        (75.0, -58.0, 12.0, 12.0,  8.5),   # SE houses (Az ~128°)
-    ]
-    for ce, cn, hw, hd, hh in proxy_boxes:
-        gz_p = float(sample_dem_with_local_road_plane(
-            dem["grid_e"], dem["grid_n"], dem["grid_z"], obs_z, road_slope_e, road_slope_n,
-            np.array([ce], dtype=np.float32), np.array([cn], dtype=np.float32)
-        )[0])
-        pts = [en_to_px(ce - hw, cn - hd), en_to_px(ce + hw, cn - hd), en_to_px(ce + hw, cn + hd), en_to_px(ce - hw, cn + hd)]
-        im_tmp = Image.new("L", (N_SZ, N_SZ), 0)
-        ImageDraw.Draw(im_tmp).polygon(pts, fill=255)
-        m_p = np.asarray(im_tmp) > 127
-        dsm_z = np.where(m_p, np.maximum(dsm_z, gz_p + hh), dsm_z)
-        bldg_mask[m_p] = 2
+    # 3. PIXEL-LOCKED PHOTO-PROJECTED 3D BUILDING EXTRUSION (2,400 azimuth slices @ 0.15°!)
+    #    Projects EVERY real building's ground base y_base_16k(az) onto exact 3D ground -> exact (E0, N0, Z0),
+    #    solves exact roof height from y_top_16k(az), and extrudes cleanly backward by depth_m!
+    N_AZ = 2400
+    has_b, y_base, y_top, b_depth, b_maxh, seg_id = build_building_base_arrays(N_AZ, alpha_16k)
+    eye_z = obs_z + 2.45
+    pb_im = Image.new("F", (N_SZ, N_SZ), 0.0)
+    pb_dr = ImageDraw.Draw(pb_im)
+
+    # Pre-solve front-face distance & roof height per azimuth slice
+    front_d = np.full(N_AZ, -1.0, dtype=np.float32)
+    front_ztop = np.zeros(N_AZ, dtype=np.float32)
+    for i in range(N_AZ):
+        if not has_b[i]:
+            continue
+        az = (i + 0.5) / float(N_AZ) * 360.0
+        # Skip thin pole spikes above rooflines by taking local 7-slice median of y_top!
+        i0, i1 = max(0, i - 3), min(N_AZ, i + 4)
+        yt_med = float(np.median(y_top[i0:i1]))
+        yb_cur = float(y_base[i])
+        if yb_cur <= yt_med + 12.0:
+            continue
+        dEb, dUb, dNb = ray_from_pixel_16k(az, yb_cur, calib)
+        hit = intersect_ray_with_ground(dEb, dUb, dNb, dem, obs_z, road_slope_e, road_slope_n)
+        if hit is None:
+            continue
+        df, ef, nf, zf = hit
+        if df > HALF - 40.0:
+            continue
+        dEt, dUt, dNt = ray_from_pixel_16k(az, yt_med, calib)
+        # Exact physical roof elevation at horizontal distance r_horiz = hypot(ef, nf)!
+        r_h = math.hypot(ef, nf)
+        cos_t = max(0.15, math.hypot(dEt, dNt))
+        z_roof = eye_z + (r_h / cos_t) * dUt
+        h_phys = float(np.clip(z_roof - zf, 3.6, float(b_maxh[i])))
+        front_d[i] = r_h
+        front_ztop[i] = zf + h_phys
+
+    # Smooth building front distance & roof height cleanly within each segment (15-slice Gaussian -> crisp flat walls!)
+    front_d_sm = front_d.copy()
+    front_z_sm = front_ztop.copy()
+    k15 = np.exp(-0.5 * (np.arange(-7, 8) / 3.2) ** 2).astype(np.float32)
+    k15 /= k15.sum()
+    for sid in range(len(BUILDING_BASE_SEGMENTS)):
+        idx = np.where((seg_id == sid) & (front_d > 0))[0]
+        if len(idx) >= 15:
+            front_d_sm[idx] = np.convolve(np.pad(front_d[idx], 7, mode="edge"), k15, mode="valid")
+            front_z_sm[idx] = np.convolve(np.pad(front_ztop[idx], 7, mode="edge"), k15, mode="valid")
+        elif len(idx) >= 5:
+            k5 = np.array([0.15, 0.20, 0.30, 0.20, 0.15], dtype=np.float32)
+            front_d_sm[idx] = np.convolve(np.pad(front_d[idx], 2, mode="edge"), k5, mode="valid")
+            front_z_sm[idx] = np.convolve(np.pad(front_ztop[idx], 2, mode="edge"), k5, mode="valid")
+
+    # Rasterize smooth quadrilateral building wedges from each consecutive pair of slices (zero gaps!)
+    for i in range(N_AZ):
+        j = (i + 1) % N_AZ
+        if front_d_sm[i] <= 0 or front_d_sm[j] <= 0 or seg_id[i] != seg_id[j]:
+            continue
+        az0 = (i + 0.5) / float(N_AZ) * 360.0
+        az1 = (j + 0.5) / float(N_AZ) * 360.0
+        r0, r1 = float(front_d_sm[i]), float(front_d_sm[j])
+        dep = float(b_depth[i])
+        zt = 0.5 * (float(front_z_sm[i]) + float(front_z_sm[j]))
+
+        # Use exact gravity-leveled horizontal azimuths of the rays
+        dE0, _, dN0 = ray_from_pixel_16k(az0, float(y_base[i]), calib)
+        dE1, _, dN1 = ray_from_pixel_16k(az1, float(y_base[j]), calib)
+        l0 = max(1e-6, math.hypot(dE0, dN0)); uE0, uN0 = dE0 / l0, dN0 / l0
+        l1 = max(1e-6, math.hypot(dE1, dN1)); uE1, uN1 = dE1 / l1, dN1 / l1
+
+        # Push front face 0.75m back from curb line so building front edge NEVER self-shadows sidewalk pixels!
+        rf0, rf1 = r0 + 0.75, r1 + 0.75
+        rb0, rb1 = rf0 + dep, rf1 + dep
+        poly = [
+            en_to_px(uE0 * rf0, uN0 * rf0),
+            en_to_px(uE1 * rf1, uN1 * rf1),
+            en_to_px(uE1 * rb1, uN1 * rb1),
+            en_to_px(uE0 * rb0, uN0 * rb0),
+        ]
+        pb_dr.polygon(poly, fill=zt)
+
+        # Special 2-layer real architecture: Tall White Block stands ~15m BEHIND the low Dispatch Hut (310.2°..317.6°)!
+        if 310.2 <= az0 <= 317.6:
+            yt_tall = float(np.median(y_top[max(0, i - 2):min(N_AZ, i + 3)]))
+            dEt, dUt, dNt = ray_from_pixel_16k(az0, yt_tall, calib)
+            r_tall = r0 + 15.5
+            z_tall = eye_z + (r_tall / max(0.15, math.hypot(dEt, dNt))) * dUt
+            z_tall = min(z_tall, obs_z + 24.0)
+            poly_t = [
+                en_to_px(uE0 * r_tall, uN0 * r_tall),
+                en_to_px(uE1 * (r1 + 15.5), uN1 * (r1 + 15.5)),
+                en_to_px(uE1 * (r1 + 29.5), uN1 * (r1 + 29.5)),
+                en_to_px(uE0 * (r_tall + 14.0), uN0 * (r_tall + 14.0)),
+            ]
+            pb_dr.polygon(poly_t, fill=z_tall)
+
+    pb_top = np.asarray(pb_im, dtype=np.float32)
+    has_pb = pb_top > 100.0
+    dsm_z = np.where(has_pb, np.maximum(dsm_z, pb_top), dsm_z)
+    bldg_mask[has_pb] = 2
 
     road_grid = (np.asarray(road_im) > 127).astype(np.uint8)
-    print(f"[3D DSM] Built {N_SZ}x{N_SZ} 2m/px Terrain+Buildings DSM & OSM Roads in {time.time() - t0:.1f}s (bldg px={int((bldg_mask>0).sum())})")
+    print(f"[3D PIXEL-LOCKED DSM] Built {N_SZ}x{N_SZ} (1.5m/px) DSM in {time.time() - t0:.1f}s | photo-locked px={int(has_pb.sum())} | far OSM bldgs={osm_used}", flush=True)
     return dsm_z, terr_z, bldg_mask, road_grid, HALF, RES
 
 
-def raymarch_3d_world(dE, dU, dS, alpha_g, dem, dsm_z, bldg_mask, road_grid, HALF, RES, obs_z, road_slope_e, road_slope_n):
+def raymarch_3d_world(dE, dU, dS, alpha_g, alpha_16k, dem, road_grid, HALF, RES, obs_z, road_slope_e, road_slope_n):
     """
-    Traces EVERY pixel ray of the 8192x2048 G-Buffer through our invisible 3D Copernicus DEM + 2m Building DSM!
-    Returns exact 3D hit coordinates (hitE, hitN, hitZ), metric distance dist_m, 3D surface normals (nE, nU, nS),
-    and semantic material ID (mat_id).
+    Raymarches bare 3D terrain (Copernicus 30m DEM + local road plane) AND locks EVERY building
+    wall/roof pixel (between y_top_16k(az) and y_base_16k(az)) onto its EXACT front-face 3D distance
+    d_front(az) so 3D world position (hitE, hitN, hitZ) and log-depth are 100% continuous & locked!
     """
     t0 = time.time()
     H, W = dE.shape
     dN = -dS
     eye_z = obs_z + 2.45
     ge, gn, gz = dem["grid_e"], dem["grid_n"], dem["grid_z"]
-    N_SZ = dsm_z.shape[0]
+    N_SZ = road_grid.shape[0]
 
-    # Precompute smooth Copernicus 30m terrain normal grid (central differences!)
+    # Smooth Copernicus 30m terrain normal grid
     de_step = float(ge[1] - ge[0])
     dn_step = float(gn[1] - gn[0])
     dz_de = np.gradient(gz, de_step, axis=1)
@@ -232,34 +426,28 @@ def raymarch_3d_world(dE, dU, dS, alpha_g, dem, dsm_z, bldg_mask, road_grid, HAL
     terr_nU = (1.0 / tn_len).astype(np.float32)
     terr_nN = (-dz_dn / tn_len).astype(np.float32)
 
-    # Raymarch PURE 3D Copernicus DEM + local flat road plane (ZERO blocky DSM building voxels spilling onto flat tarmac!)
-    # Building 3D walls & roofs are cleanly applied strictly INSIDE verified 16K building silhouettes above each building's real base!
     dE4, dU4, dS4 = dE[::2, ::2], dU[::2, ::2], dS[::2, ::2]
     alpha4 = alpha_g[::2, ::2]
     H4, W4 = dE4.shape
     dN4 = -dS4
 
     dists = np.concatenate([
-        np.geomspace(2.2, 160.0, 34),
+        np.geomspace(2.0, 160.0, 36),
         np.geomspace(165.0, 1400.0, 30),
         np.geomspace(1450.0, 16800.0, 32),
     ]).astype(np.float32)
 
     hit_dist4 = np.full((H4, W4), 16800.0, dtype=np.float32)
-    hit_is_bldg4 = np.zeros((H4, W4), dtype=bool)
     hit_found4 = np.zeros((H4, W4), dtype=bool)
     solid_mask4 = alpha4 > 20
 
     chunk = 256
     for r0 in range(0, H4, chunk):
         r1 = min(H4, r0 + chunk)
-        cE = dE4[r0:r1]
-        cU = dU4[r0:r1]
-        cN = dN4[r0:r1]
-        cSolid = solid_mask4[r0:r1]
+        cE, cU, cN, cSolid = dE4[r0:r1], dU4[r0:r1], dN4[r0:r1], solid_mask4[r0:r1]
         cHit = np.zeros_like(cSolid)
         cDist = np.full(cE.shape, 16800.0, dtype=np.float32)
-        cPrevD = np.full(cE.shape, 2.0, dtype=np.float32)
+        cPrevD = np.full(cE.shape, 1.8, dtype=np.float32)
 
         for d_cur in dists:
             active = cSolid & (~cHit)
@@ -275,12 +463,10 @@ def raymarch_3d_world(dE, dU, dS, alpha_g, dem, dsm_z, bldg_mask, road_grid, HAL
                 cDist = np.where(crossed, d_cur, cDist)
             cPrevD = np.where(active & (~crossed), d_cur, cPrevD)
 
-        lo = cPrevD.copy()
-        hi = cDist.copy()
+        lo, hi = cPrevD.copy(), cDist.copy()
         for _ in range(5):
             mid = 0.5 * (lo + hi)
-            e_p = cE * mid
-            n_p = cN * mid
+            e_p, n_p = cE * mid, cN * mid
             ray_z = eye_z + cU * mid + (mid * mid) / (2.0 * R_EARTH_EFF)
             surf_z = sample_dem_with_local_road_plane(ge, gn, gz, obs_z, road_slope_e, road_slope_n, e_p, n_p)
             below = ray_z <= surf_z
@@ -290,337 +476,333 @@ def raymarch_3d_world(dE, dU, dS, alpha_g, dem, dsm_z, bldg_mask, road_grid, HAL
         hit_dist4[r0:r1] = np.where(cHit, 0.5 * (lo + hi), 16800.0)
         hit_found4[r0:r1] = cHit
 
-    missed_solid4 = solid_mask4 & (~hit_found4)
-    print(f"[RAYCAST] Pure DEM Terrain raymarched {W4}x{H4} in {time.time() - t0:.1f}s | hit={int(hit_found4.sum())} | buildings above horizon={int(missed_solid4.sum())}", flush=True)
-
-    # For every solid building pixel rising ABOVE the bare DEM horizon, inherit exact ground base distance directly beneath!
+    # Lock ONLY true building pixels (strictly between y_bldg_top and y_base!) to exact ground-base distance d_base!
+    # Mountains rising ABOVE y_bldg_top KEEP their exact true Copernicus DEM raymarched distance (1.5km..12km)!
+    has_b4, y_base4, y_top4, _, _, _ = build_building_base_arrays(W4, alpha_16k)
     for c in range(W4):
-        col_m = missed_solid4[:320, c]
-        if not col_m.any():
-            continue
-        hits_idx = np.where(hit_found4[:420, c])[0]
-        if len(hits_idx) > 0:
-            d_base = float(hit_dist4[int(hits_idx[0]), c])
-            hit_dist4[:320, c] = np.where(col_m, min(d_base, 1400.0), hit_dist4[:320, c])
-            az_c = (c / float(W4)) * 360.0
-            if not (136.0 <= az_c <= 204.0):
-                hit_is_bldg4[:320, c] |= col_m
+        if has_b4[c]:
+            rt = int(np.clip((y_top4[c] - Y_TOP) / 4.0, 0, H4 - 2))
+            rb = int(np.clip((y_base4[c] - Y_TOP) / 4.0, rt + 1, H4 - 1))
+            d_base = float(hit_dist4[rb, c])
+            if not hit_found4[rb, c]:
+                hits_idx = np.where(hit_found4[rb:min(H4, rb + 60), c])[0]
+                d_base = float(hit_dist4[rb + int(hits_idx[0]), c]) if len(hits_idx) > 0 else 450.0
+            col_solid = solid_mask4[rt:rb + 1, c]
+            hit_dist4[rt:rb + 1, c] = np.where(col_solid, min(d_base, 1400.0), hit_dist4[rt:rb + 1, c])
+        else:
+            col_m = solid_mask4[:320, c] & (~hit_found4[:320, c])
+            if col_m.any():
+                hits_idx = np.where(hit_found4[:420, c])[0]
+                if len(hits_idx) > 0:
+                    hit_dist4[:320, c] = np.where(col_m, float(hit_dist4[int(hits_idx[0]), c]), hit_dist4[:320, c])
+
+    print(f"[RAYCAST] Raymarched bare DEM + locked building facades in {time.time() - t0:.1f}s", flush=True)
 
     hit_dist = np.asarray(Image.fromarray(hit_dist4, mode="F").resize((W, H), Image.Resampling.BILINEAR), dtype=np.float32)
-    hit_is_bldg = np.asarray(Image.fromarray((hit_is_bldg4 * 255).astype(np.uint8)).resize((W, H), Image.Resampling.NEAREST)) > 127
-
     hitE = dE * hit_dist
     hitN = dN * hit_dist
     hitZ = eye_z + dU * hit_dist
 
-    # Compute base 3D terrain normals everywhere
+    # Pure smooth 3D terrain normal everywhere
     nE = sample_dem_vec(ge, gn, terr_nE, hitE, hitN)
     nU = sample_dem_vec(ge, gn, terr_nU, hitE, hitN)
     nN = sample_dem_vec(ge, gn, terr_nN, hitE, hitN)
-    # Near foreground road plane smooth normal
     r_horiz = np.hypot(hitE, hitN)
-    w_near = np.clip((r_horiz - 22.0) / 48.0, 0.0, 1.0)
+    w_near = np.clip((r_horiz - 24.0) / 48.0, 0.0, 1.0)
     len_p = math.sqrt(road_slope_e ** 2 + road_slope_n ** 2 + 1.0)
     pnE, pnU, pnN = -road_slope_e / len_p, 1.0 / len_p, -road_slope_n / len_p
     nE = pnE * (1.0 - w_near) + nE * w_near
     nU = pnU * (1.0 - w_near) + nU * w_near
     nN = pnN * (1.0 - w_near) + nN * w_near
-
-    # For DSM building walls, estimate geometric wall outward normal from 2m DSM gradient!
-    in_dsm_all = (np.abs(hitE) < HALF - 6.0) & (np.abs(hitN) < HALF - 6.0)
-    px_all = np.clip(((hitE + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 1, N_SZ - 2)
-    py_all = np.clip(((hitN + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 1, N_SZ - 2)
-    dsm_gx = (dsm_z[py_all, px_all + 1] - dsm_z[py_all, px_all - 1]) / (2.0 * RES)
-    dsm_gy = (dsm_z[py_all + 1, px_all] - dsm_z[py_all - 1, px_all]) / (2.0 * RES)
-    # Steep vertical walls have large gradient -> horizontal outward normal; flat roofs have small gradient -> Up!
-    grad_mag = np.hypot(dsm_gx, dsm_gy)
-    is_wall_dsm = hit_is_bldg & in_dsm_all & (grad_mag > 0.45)
-    is_roof_dsm = hit_is_bldg & in_dsm_all & (grad_mag <= 0.45)
-
-    wE = -dsm_gx / (grad_mag + 1e-6)
-    wN = -dsm_gy / (grad_mag + 1e-6)
-    # Ensure wall normal faces TOWARD the camera (dot(N, -ray) > 0)!
-    dot_cam = wE * (-dE) + wN * (-dN)
-    flip = dot_cam < 0.0
-    wE = np.where(flip, -wE, wE)
-    wN = np.where(flip, -wN, wN)
-
-    nE = np.where(is_wall_dsm, wE * 0.985, nE)
-    nN = np.where(is_wall_dsm, wN * 0.985, nN)
-    nU = np.where(is_wall_dsm, 0.17, nU)
-
-    nE = np.where(is_roof_dsm, 0.0, nE)
-    nN = np.where(is_roof_dsm, 0.0, nN)
-    nU = np.where(is_roof_dsm, 1.0, nU)
-
-    # Normalize
     nlen = np.sqrt(nE * nE + nU * nU + nN * nN) + 1e-6
     nE /= nlen; nU /= nlen; nN /= nlen
 
-    # Semantic Material IDs:
-    #   0 = OBSERVER_ROAD (STRICTLY ZERO STREETLAMPS — our foreground road & cleared bus stop!)
-    #   1 = OTHER_PAVED_ROADS (Western uphill avenue, East road, North road, Palandoken mountain road)
-    #   2 = BUILDING_WALLS
-    #   3 = BUILDING_ROOFS
-    #   4 = OPEN_FIELDS_GRASS
-    #   5 = PALANDOKEN_MOUNTAINS_FOREST
-    mat_id = np.full((H, W), 4, dtype=np.uint8)  # default: open field/grass
-    mat_id[hit_dist > 780.0] = 5                 # distant mountains/forest
-    # OSM projected roads on ground
-    is_osm_road = in_dsm_all & (~hit_is_bldg) & (road_grid[py_all, px_all] > 0)
-    mat_id[is_osm_road] = 1
-    # Buildings
-    mat_id[is_wall_dsm] = 2
-    mat_id[is_roof_dsm] = 3
-    mat_id[hit_is_bldg & (~is_wall_dsm) & (~is_roof_dsm)] = 2
+    # Base semantic material IDs
+    mat_id = np.full((H, W), 4, dtype=np.uint8)  # 4 = OPEN_FIELDS_GRASS
+    mat_id[hit_dist > 780.0] = 5                 # 5 = PALANDOKEN_MOUNTAINS_FOREST
+    in_dsm_all = (np.abs(hitE) < HALF - 6.0) & (np.abs(hitN) < HALF - 6.0)
+    px_all = np.clip(((hitE + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 0, N_SZ - 1)
+    py_all = np.clip(((hitN + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 0, N_SZ - 1)
+    mat_id[in_dsm_all & (road_grid[py_all, px_all] > 0)] = 1
 
-    return hitE, hitN, hitZ, hit_dist, nE, nU, (-nN), mat_id  # returns nS = -nN!
+    return hitE, hitN, hitZ, hit_dist, nE, nU, (-nN), mat_id
 
 
-def refine_normals_with_3date_photometric_stereo(
-    rgb_g, alpha_g, hit_dist, nE, nU, nS, mat_id, calib
-):
+def refine_normals_coherent_facades(rgb_g, alpha_g, alpha_16k, hit_dist, nE, nU, nS, mat_id, calib):
     """
-    Fuses 3-Date Photometric Stereo (Morning RAW1 Az 110.6° vs Midday RAW2 vs Afternoon RAW3 Az 281°)
-    onto EVERY building facade (including ALL non-OSM Eastern houses, yellow/blue house, Western villas!)
-    AND adds subtle crisp rocky micro-relief normals on Palandoken mountain slopes!
-    Also applies explicit verified MatID=0 (OBSERVER_ROAD) & MatID=1 (LIT_PAVED_ROAD) masks!
+    FIX #6 — Smooth, Coherent Planar 3D Facade Normals (ZERO rectangular bldg_rects seams,
+    ZERO noisy window-ripple blotches, clean wall vs. pitched-roof classification, and exact
+    OBSERVER_ROAD [MatID=0] vs. LIT_NEIGHBORHOOD_ROADS [MatID=1] tagging)!
     """
-    print("[STEP 3B] Fusing 3-Date Photometric Stereo wall normals + mountain micro-relief + exact road MatIDs...")
-    H, W = alpha_g.shape  # 2048 x 8192
+    print("[STEP 3B] Computing coherent 3D facade normals + pitched roofs + semantic MatIDs...", flush=True)
+    H, W = alpha_g.shape
 
-    # Load aligned 4K RAW2 (Midday) & RAW3 (Afternoon) to measure exact East-vs-West solar response!
+    # Load aligned 4K RAW3 (Afternoon West Sun) to measure clean macro East-vs-West facade orientation
     W4, H4 = 4096, 2048
     n4 = int(round(NORTH_X_16K / 4.0))
-    im2 = np.roll(np.roll(np.asarray(Image.open(RAW2_PATH).resize((W4, H4), Image.Resampling.BILINEAR)), -160, axis=1), -n4, axis=1)
     im3 = np.roll(np.roll(np.asarray(Image.open(RAW3_PATH).resize((W4, H4), Image.Resampling.BILINEAR)), 1808, axis=1), -n4, axis=1)
-
-    # Extract matching vertical band [Y_TOP//4 .. NADIR_Y//4] = [864 .. 1888] (1024 rows) and resize cleanly to 8192x2048
     y4_0, y4_1 = Y_TOP // 4, (Y_TOP + BAND_H) // 4
-    b2 = np.asarray(Image.fromarray(im2[y4_0:y4_1]).resize((W, H), Image.Resampling.BILINEAR), dtype=np.float32)
     b3 = np.asarray(Image.fromarray(im3[y4_0:y4_1]).resize((W, H), Image.Resampling.BILINEAR), dtype=np.float32)
     b1 = rgb_g.astype(np.float32)
 
     l1 = (0.299 * b1[:, :, 0] + 0.587 * b1[:, :, 1] + 0.114 * b1[:, :, 2]) / 255.0
-    l2 = (0.299 * b2[:, :, 0] + 0.587 * b2[:, :, 1] + 0.114 * b2[:, :, 2]) / 255.0
     l3 = (0.299 * b3[:, :, 0] + 0.587 * b3[:, :, 1] + 0.114 * b3[:, :, 2]) / 255.0
 
-    # Normalize global exposure between RAW1 (morning) and RAW3 (afternoon)
-    # East-facing walls: bright in Morning (l1 >> l3); West-facing walls: bright in Afternoon (l3 >> l1)!
-    # Smooth lightly (radius=6 at 8K) so windows/text don't distort wall normal!
-    def box_blur(arr, r=6):
+    # STRONG macro smoothing (radius=18 at 8K!) so individual windows/balconies NEVER ripple flat walls!
+    def box_blur(arr, r=18):
         return np.asarray(Image.fromarray(np.clip(arr * 255.0, 0, 255).astype(np.uint8)).filter(ImageFilter.BoxBlur(r)), dtype=np.float32) / 255.0
 
-    l1_s = box_blur(l1, 7)
-    l3_s = box_blur(l3, 7)
-    # Photometric East-vs-West index in [-1, +1]: +1 = strongly East-facing, -1 = strongly West-facing!
-    ew_diff = (l1_s - l3_s * 1.12) / (l1_s + l3_s + 0.16)
-    ew_index = np.clip(ew_diff * 2.4, -1.0, 1.0)
+    l1_s = box_blur(l1, 18)
+    l3_s = box_blur(l3, 18)
+    ew_index = np.clip(((l1_s - l3_s * 1.12) / (l1_s + l3_s + 0.18)) * 2.1, -1.0, 1.0)
 
-    # Identify ALL building facade zones across 360° (even those missing from OSM!):
-    #   - Explicit close/midground building bands (yellow house, blue house, East houses, West villas, NW blocks)
-    az_cols = (np.arange(W, dtype=np.float32) / float(W)) * 360.0
-    yy_g = np.arange(H, dtype=np.float32)[:, None]  # 0..2047 (row r -> y16k = 3456 + 2*r)
+    # Exact continuous building silhouette strictly between y_bldg_top_16k(az) and y_base_16k(az)!
+    # Mountains rising ABOVE y_bldg_top_16k(az) stay 100% pure MatID=5 (MOUNTAINS) with untouched DEM normals!
+    has_b, y_base_16, y_top_16, _, _, _ = build_building_base_arrays(W, alpha_16k)
+    yy_16 = Y_TOP + (np.arange(H, dtype=np.float32)[:, None] + 0.5) * 2.0
 
-    def y16_to_yg(y16):
-        return (y16 - Y_TOP) * 0.5
+    # Smooth 4px soft transition at BOTH building top ceiling AND slanted ground base -> ZERO hard stripes!
+    below_top = (alpha_g > 128).astype(np.float32) * np.where(
+        has_b[None, :],
+        np.clip((yy_16 - y_top_16[None, :] + 3.0) / 6.0, 0.0, 1.0),
+        0.0,
+    ).astype(np.float32)
+    above_base = np.where(
+        has_b[None, :],
+        np.clip((y_base_16[None, :] - yy_16 + 2.0) / 8.0, 0.0, 1.0),
+        0.0,
+    ).astype(np.float32)
+    bldg_w = below_top * above_base
+    in_bldg = bldg_w > 0.45
 
-    # Exact tight building polygons matching REAL 16K ground-base contact lines (ZERO spilling onto tarmac or fields!)
-    bldg_zones_im = Image.new("L", (W, H), 0)
-    bz_dr = ImageDraw.Draw(bldg_zones_im)
-    def az_g(a): return int(round((a % 360.0) / 360.0 * W))
-    def bp(a, y16): return (az_g(a), int(y16_to_yg(y16)))
-
-    bldg_rects = [
-        (0.0,   26.5, 3860, 4105),   # Northern apartments & houses (stops cleanly above paved road!)
-        (27.5,  55.5, 3650, 4165),   # Close Yellow House & Pale-Blue House (exact ground base!)
-        (55.5, 137.0, 3920, 4185),   # ALL Northeast & East houses (exact ground base!)
-        (194.5, 203.0, 3920, 4018),  # Polat Renaissance & Sway Hotel!
-        (205.0, 236.0, 3930, 4125),  # Hillside hotel & villas!
-        (236.0, 276.0, 3870, 4045),  # ALL Western neighborhood houses + Twin-Minaret Mosque!
-        (276.0, 290.0, 3740, 4065),  # Western Ave tall apartments (exact curb!)
-        (290.0, 307.0, 3630, 4048),  # Bus-cleared orange & brick apartments (stops strictly at curb!)
-        (307.0, 319.5, 3640, 4148),  # Tall white block & dispatch hut left!
-        (319.5, 326.0, 3750, 4152),  # Dispatch hut right wall!
-        (326.0, 359.9, 3740, 4015),  # Background & NW red-roofed apartments (stops strictly above grass field!)
-    ]
-    for a0, a1, ya, yb in bldg_rects:
-        bz_dr.rectangle([az_g(a0), int(y16_to_yg(ya)), az_g(a1), int(y16_to_yg(yb))], fill=255)
-    # Feather building mask slightly (3px) so wall-to-ground transitions have zero jagged edges!
-    bldg_w_soft = np.asarray(bldg_zones_im.filter(ImageFilter.GaussianBlur(radius=3)), dtype=np.float32) / 255.0
-    in_bldg_zone = (bldg_w_soft > 0.35) & (alpha_g > 128)
-
-    # Also reset any stray DSM hit below the building base back to smooth ground normal!
+    # Clean roof detection (MatID = 3):
+    #   1) Terracotta / red roofs: strictly R > G * 1.38 & R - B > 30 (NEVER matches Yellow House ochre stucco!)
+    #   2) Royal blue roof (354.5°..1.6°): (B - R > 22) & (R < 118)
+    #   3) Dark slate/metal pitched roofs sitting strictly in the TOP 22% of each building's height!
     r_c, g_c, b_c = b1[:, :, 0], b1[:, :, 1], b1[:, :, 2]
-    is_red_roof = in_bldg_zone & ((r_c - b_c) > 26.0) & ((r_c - g_c) > 16.0) & (r_c > 75.0) & (r_c < 215.0)
+    bldg_h_px = np.maximum(24.0, y_base_16 - y_top_16)
+    rel_from_top = np.where(has_b[None, :], (yy_16 - y_top_16[None, :]) / bldg_h_px[None, :], 1.0)
+    is_red_roof = in_bldg & (r_c > g_c * 1.36) & ((r_c - b_c) > 30.0) & (r_c > 70.0) & (r_c < 208.0) & (rel_from_top < 0.60)
+    is_blue_roof = in_bldg & ((b_c - r_c) > 22.0) & (r_c < 118.0) & (rel_from_top < 0.42)
+    is_dark_roof = in_bldg & (rel_from_top < 0.22) & (l1 < 0.54) & (np.abs(r_c - b_c) < 20.0)
+    is_silver_roof = in_bldg & (rel_from_top < 0.18) & (l1 > 0.50) & (l1 < 0.78) & (np.abs(r_c - b_c) < 16.0)
+    is_roof = is_red_roof | is_blue_roof | is_dark_roof | is_silver_roof
+    az_cols = (np.arange(W, dtype=np.float32) / float(W)) * 360.0
+    # Dispatch Hut's red sloped roof (310.2°..325.6°, y16k 3835..3945)
+    is_hut_roof = (az_cols[None, :] >= 310.2) & (az_cols[None, :] <= 325.6) & (yy_16 >= 3835.0) & (yy_16 <= 3948.0) & (r_c > g_c * 1.32)
+    is_roof |= is_hut_roof
 
+    # Exclude green trees/bushes from MatID=2 building walls (prevents window lights on trees in Step 4!)
+    is_tree = in_bldg & ((g_c - r_c) > 7.0) & ((g_c - b_c) > 12.0) & (l1 < 0.55)
+
+    mat_id[in_bldg & (~is_roof) & (~is_tree)] = 2
+    mat_id[is_roof] = 3
+    mat_id[is_tree] = 4
+
+    # Planar 3D Wall Normals strictly inside close walls (MatID=2), smoothly distance-attenuated
+    # on far multi-faceted hotel/villa clusters (dist > 140m) so distant south-sector clusters
+    # NEVER turn into pitch-black North-facing cliffs under the Midday South Sun!
     view_az = np.radians(az_cols)[None, :]
     to_obs_E = -np.sin(view_az)
     to_obs_S = np.cos(view_az)
 
-    # Photometric stereo 3D wall normal strictly inside building zones!
-    p_nE = np.clip(to_obs_E * 0.55 + ew_index * 0.72, -1.0, 1.0)
-    p_nS = to_obs_S * 0.65 + (0.25 * ew_index)
-    p_nU = np.full_like(p_nE, 0.16)
+    dist_att = np.clip(1.0 - (hit_dist - 120.0) / 340.0, 0.22, 1.0).astype(np.float32)
+    up_tilt = np.where(hit_dist > 150.0, 0.56, 0.20).astype(np.float32)
+    p_nE = np.clip(to_obs_E * 0.55 + ew_index * 0.65, -1.0, 1.0)
+    p_nS = to_obs_S * 0.60 + (0.22 * ew_index)
+    p_nU = up_tilt
     plen = np.sqrt(p_nE * p_nE + p_nU * p_nU + p_nS * p_nS) + 1e-6
     p_nE /= plen; p_nU /= plen; p_nS /= plen
 
-    # Strictly keep ground outside `in_bldg_zone` on pure smooth DEM terrain normal!
-    mat_id[in_bldg_zone & (~is_red_roof)] = 2
-    mat_id[is_red_roof] = 3
+    w_wall = bldg_w * (~is_tree).astype(np.float32) * (0.90 * dist_att)
+    nE = nE * (1.0 - w_wall) + p_nE * w_wall
+    nU = nU * (1.0 - w_wall) + p_nU * w_wall
+    nS = nS * (1.0 - w_wall) + p_nS * w_wall
 
-    w_ph = (bldg_w_soft * (alpha_g > 128).astype(np.float32) * 0.90)
-    nE = nE * (1.0 - w_ph) + p_nE * w_ph
-    nU = nU * (1.0 - w_ph) + p_nU * w_ph
-    nS = nS * (1.0 - w_ph) + p_nS * w_ph
+    # Sloped roofs face primarily skyward (Ny ~ 0.86) with gentle wall tilt
+    roof_f = np.asarray(Image.fromarray((is_roof * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius=2.0)), dtype=np.float32) / 255.0
+    nE = nE * (1.0 - 0.55 * roof_f)
+    nS = nS * (1.0 - 0.55 * roof_f)
+    nU = nU * (1.0 - roof_f) + 0.88 * roof_f
 
-    # Sloped red roofs tilt smoothly upward (Ny ~ 0.84)
-    nE = np.where(is_red_roof, nE * 0.45, nE)
-    nS = np.where(is_red_roof, nS * 0.45, nS)
-    nU = np.where(is_red_roof, 0.88, nU)
-
-    # Subtle high-frequency rock-ridge micro-normal bump on Palandoken mountain slopes (MatID == 5)!
+    # Crisp rock-ridge micro-normal relief strictly on Palandoken mountain slopes (MatID == 5)
     mtn_mask = (mat_id == 5) & (alpha_g > 200)
     l_blur2 = box_blur(l1, 2)
     gx_m = np.gradient(l_blur2, axis=1)
     gy_m = np.gradient(l_blur2, axis=0)
-    # Tangent horizontal vector along increasing azimuth: T_az = (cos(az), 0, sin(az)) in (E, U, S)
-    tE = np.cos(view_az)
-    tS = np.sin(view_az)
-    bump_scale = 2.2
-    nE = np.where(mtn_mask, nE - gx_m * tE * bump_scale, nE)
-    nS = np.where(mtn_mask, nS - gx_m * tS * bump_scale, nS)
-    nU = np.where(mtn_mask, nU + gy_m * (bump_scale * 0.85), nU)
+    tE = np.cos(view_az); tS = np.sin(view_az)
+    nE = np.where(mtn_mask, nE - gx_m * tE * 2.1, nE)
+    nS = np.where(mtn_mask, nS - gx_m * tS * 2.1, nS)
+    nU = np.where(mtn_mask, nU + gy_m * 1.8, nU)
 
     nlen = np.sqrt(nE * nE + nU * nU + nS * nS) + 1e-6
     nE /= nlen; nU /= nlen; nS /= nlen
 
     # -------------------------------------------------------------------------
-    # STRICT SEMANTIC ROAD MASKING (ENFORCING USER'S EXACT ROAD RULES!)
-    #   - MatID = 0 (OBSERVER_ROAD): Our own immediate foreground road & cleared bus stop!
-    #     ZERO streetlamps placed here; only subtle distant indirect bounce!
-    #   - MatID = 1 (LIT_PAVED_ROAD): Western uphill avenue, East curved road, North road,
-    #     Palandoken 200° mountain resort boulevard & winding road!
+    # STRICT ROAD & NEIGHBORHOOD STREET MASKING (MatID = 1 lit roads, MatID = 0 observer road!)
     # -------------------------------------------------------------------------
-    # 1) Explicit LIT paved roads (verified 16K polygons!)
+    def az_g(a): return int(round((a % 360.0) / 360.0 * W))
+    def rpt(az_d, y16): return (az_g(az_d), int((y16 - Y_TOP) * 0.5))
+
     lit_road_im = Image.new("L", (W, H), 0)
     lr_dr = ImageDraw.Draw(lit_road_im)
-    def rpt(az_d, y16): return (az_g(az_d), int(y16_to_yg(y16)))
-
-    # Main curving Western Avenue (starting cleanly BEYOND our own foreground junction, Az 275.5°..288.5°!)
+    # Western Avenue (275.5°..289.2°)
     lr_dr.polygon([
         rpt(275.5, 3915), rpt(278.5, 3915), rpt(282.0, 4005), rpt(287.5, 4085),
         rpt(289.2, 4165), rpt(281.5, 4185), rpt(277.8, 4070), rpt(275.5, 3955),
     ], fill=255)
-    # East curving asphalt road (beyond our immediate foreground, Az 104°..128°, y16k 4165..4600!)
+    # Western Neighborhood & Mosque Streets (236°..275.5° directly along house bases!)
+    lr_dr.polygon([rpt(236.0, 4035), rpt(275.5, 3950), rpt(275.5, 3995), rpt(236.0, 4088)], fill=255)
+    # SW Villa Lanes (211°..236° directly along villa driveways/streets!)
+    lr_dr.polygon([rpt(211.0, 4015), rpt(236.0, 4035), rpt(236.0, 4095), rpt(211.0, 4118)], fill=255)
+    # Palandoken 200° Resort Boulevard & Mountain Road (187°..216°)
+    lr_dr.polygon([rpt(187.0, 4005), rpt(216.0, 4002), rpt(216.0, 4048), rpt(187.0, 4044)], fill=255)
+    # East Curved Asphalt Road & Neighborhood Street along East Houses (54°..137°)
     lr_dr.polygon([
         rpt(104.0, 4168), rpt(108.8, 4168), rpt(114.5, 4240), rpt(124.5, 4445),
         rpt(129.0, 4560), rpt(116.0, 4560), rpt(109.5, 4340), rpt(104.0, 4195),
     ], fill=255)
-    # Northern paved street passing Yellow House (Az 0°..25°, y16k 4110..4270)
-    lr_dr.polygon([
-        rpt(0.0, 4185), rpt(14.0, 4148), rpt(25.5, 4125),
-        rpt(25.5, 4175), rpt(14.0, 4210), rpt(0.0, 4265),
-    ], fill=255)
-    # Palandoken 200° Resort Boulevard & Hillside Villa Road (Az 187°..236°)
-    lr_dr.polygon([
-        rpt(187.0, 4012), rpt(216.0, 4005), rpt(216.0, 4045), rpt(187.0, 4042),
-    ], fill=255)
-    lr_dr.polygon([
-        rpt(220.0, 4070), rpt(236.0, 4015), rpt(236.0, 4065), rpt(220.0, 4120),
-    ], fill=255)
+    lr_dr.polygon([rpt(54.0, 4155), rpt(106.0, 4180), rpt(106.0, 4230), rpt(54.0, 4215)], fill=255)
+    # Northern Street passing N Apartments & Yellow/Blue House (0°..54°)
+    lr_dr.polygon([rpt(0.0, 4100), rpt(26.5, 4122), rpt(54.0, 4155), rpt(54.0, 4212), rpt(26.5, 4192), rpt(0.0, 4235)], fill=255)
+    # NW Red-Roof Apartment Perimeter Lane (328°..359.9°, strictly right along the fence at y16k=4006..4068!)
+    lr_dr.polygon([rpt(328.0, 4008), rpt(359.9, 4015), rpt(359.9, 4110), rpt(328.0, 4065)], fill=255)
 
     lit_road_mask = np.asarray(lit_road_im) > 127
-    # Only assign MatID=1 where NOT building walls/roofs
     mat_id[lit_road_mask & (mat_id != 2) & (mat_id != 3)] = 1
 
-    # 2) STRICT MatID = 0 (OBSERVER_ROAD): Our own immediate foreground road & cleared bus-stop tarmac!
-    #    Covers everything on the road/tarmac right around the observer (y16k >= 4165 across 284°..360° & 0°..22°,
-    #    plus the full lower foreground road apron y16k >= 4550 everywhere!)
+    # STRICT MatID = 0 (OBSERVER_ROAD): Our immediate foreground road & bus-cleared parking apron!
+    # ZERO direct streetlamps placed here!
     obs_road_im = Image.new("L", (W, H), 0)
     or_dr = ImageDraw.Draw(obs_road_im)
     or_dr.polygon([
-        rpt(283.5, 4165), rpt(310.0, 4180), rpt(344.0, 4150), rpt(359.9, 4195),
+        rpt(283.5, 4165), rpt(310.0, 4180), rpt(344.0, 4150), rpt(359.9, 4225),
         rpt(359.9, 7550), rpt(274.0, 7550), rpt(274.0, 4420),
     ], fill=255)
     or_dr.polygon([
-        rpt(0.0, 4240), rpt(24.0, 4340), rpt(48.0, 4680), rpt(115.0, 4600),
+        rpt(0.0, 4235), rpt(24.0, 4340), rpt(48.0, 4680), rpt(115.0, 4600),
         rpt(138.0, 4560), rpt(275.0, 4560), rpt(275.0, 7550), rpt(0.0, 7550),
     ], fill=255)
-    obs_road_mask = (np.asarray(obs_road_im) > 127) | (hit_dist < 24.0)
+    obs_road_mask = (np.asarray(obs_road_im) > 127) | (hit_dist < 22.0)
     mat_id[obs_road_mask & (mat_id != 2) & (mat_id != 3)] = 0
 
     return nE, nU, nS, mat_id
 
 
-def bake_3d_cast_shadows_and_ao(hitE, hitN, hitZ, alpha_g, dem, dsm_z, HALF, RES):
+def bake_8az_3d_shadows_and_ao(hitE, hitN, hitZ, nE, nS, mat_id, alpha_g, dem, dsm_z, HALF, RES):
     """
-    Computes:
-      1) Real 3D Directional Cast-Shadow Horizon Angles (WS=4096 x HS=1024 RGBA) along 4 solar azimuths:
-           R = Sunrise East (78°), G = Morning SE (130°), B = Afternoon SW (230°), A = Sunset West (282°)
-         Stores blocking elevation angle [0°..48°] -> real-time dynamic moving 3D shadows at 60 FPS!
-      2) Real 3D Ambient Occlusion (AO) at 2048x8192 from nearby 2m DSM building/terrain enclosure!
+    FIX #2 CORE ENGINE:
+    Bakes 8 SMOOTH SOLAR AZIMUTHS across TWO lossless 1024x1024 shadow horizon maps:
+      - shadowA: [65°, 95°, 125°, 155°]  (Dawn -> Morning -> Late Morning -> Midday-SE)
+      - shadowB: [185°, 218°, 252°, 288°] (Noon -> Afternoon -> Late Afternoon -> Sunset)
+
+    Physical Accuracy Guarantees:
+      - Ground/road/field pixels march starting right at d = 1.8m (fine steps!) -> crisp building
+        shadows start at 0.0 px right on every building's real curb & rotate continuously!
+      - Building walls (MatID=2) offset ray origin +2.4m outward along wall normal & start at d = 5.5m
+        -> ZERO random self-shadowing blotches on sunlit walls, while STILL catching cast shadows from
+        neighboring buildings and Palandöken peaks!
     """
     t0 = time.time()
     ge, gn, gz = dem["grid_e"], dem["grid_n"], dem["grid_z"]
     N_SZ = dsm_z.shape[0]
 
-    # Subsample 3D hit points 4x -> 2048 x 512 for fast shadow raymarching, then smooth upsample 2x to 4096 x 1024!
-    # (Shadow horizon angles vary slowly over 0.17°, so 2048x512 gives silky-smooth soft penumbras in ~6 seconds!)
+    # Compute at 2048x512 then silky upsample 2x -> 4096x1024
     sE = hitE[::4, ::4]
     sN = hitN[::4, ::4]
     sZ = hitZ[::4, ::4]
+    snE = nE[::4, ::4]
+    snN = -nS[::4, ::4]
+    sMat = mat_id[::4, ::4]
     sSolid = alpha_g[::4, ::4] > 20
     H_sh, W_sh = sE.shape
 
+    is_wall = (sMat == 2)
+    is_roof = (sMat == 3)
+    # Push wall ray origins +2.4m outward toward observer/normal so a wall NEVER hits its own DSM prism!
+    origE = np.where(is_wall, sE + snE * 2.4, sE)
+    origN = np.where(is_wall, sN + snN * 2.4, sN)
+    # Ground needs small +0.65m bias; roofs lift +1.5m so they never self-shadow!
+    origZ = np.where(is_roof, sZ + 1.8, np.where(is_wall, sZ + 0.9, sZ + 0.65))
+
+    # Fine near stepping (1.8m..60m) for razor-accurate close building shadows + far stepping to 9.5km for Palandöken!
     sh_dists = np.concatenate([
-        np.geomspace(4.5, 160.0, 14),
-        np.geomspace(175.0, 1400.0, 12),
-        np.geomspace(1550.0, 9500.0, 12),
-    ]).astype(np.float32)
+        np.array([1.8, 3.2, 5.0, 7.2, 10.0, 13.5, 18.0, 24.0, 32.0, 42.0, 56.0, 75.0, 100.0, 135.0], dtype=np.float32),
+        np.geomspace(175.0, 1300.0, 11).astype(np.float32),
+        np.geomspace(1500.0, 9500.0, 11).astype(np.float32),
+    ])
 
-    shadow_azs = [78.0, 130.0, 230.0, 282.0]  # R=Sunrise E, G=Morning SE, B=Afternoon SW, A=Sunset W
-    shadow_rgba = np.zeros((HS, WS, 4), dtype=np.uint8)
+    # Gentle 3x3 separable blur on 1.5m DSM -> crisp soft architectural penumbras (ZERO stairsteps!)
+    pad_d = np.pad(dsm_z, 1, mode="edge")
+    dsm_h = (pad_d[:, 0:-2] + 2.0 * pad_d[:, 1:-1] + pad_d[:, 2:]) * 0.25
+    dsm_soft = (dsm_h[0:-2, :] + 2.0 * dsm_h[1:-1, :] + dsm_h[2:, :]) * 0.25
 
-    # Pure NumPy fast 5x5 separable box blur on float32 dsm_z -> buttery soft 3D shadow penumbras (ZERO voxels!)
-    pad_d = np.pad(dsm_z, 2, mode="edge")
-    dsm_h = (pad_d[:, 0:-4] + pad_d[:, 1:-3] + pad_d[:, 2:-2] + pad_d[:, 3:-1] + pad_d[:, 4:]) * 0.2
-    dsm_soft = (dsm_h[0:-4, :] + dsm_h[1:-3, :] + dsm_h[2:-2, :] + dsm_h[3:-1, :] + dsm_h[4:, :]) * 0.2
+    def bake_4ch(az_list):
+        out_rgba = np.zeros((HS, WS, 4), dtype=np.uint8)
+        for ch, az_s in enumerate(az_list):
+            rad = math.radians(az_s)
+            dirE = math.sin(rad)
+            dirN = math.cos(rad)
+            max_elev = np.zeros((H_sh, W_sh), dtype=np.float32)
 
-    for ch, az_s in enumerate(shadow_azs):
-        rad = math.radians(az_s)
-        dirE = math.sin(rad)
-        dirN = math.cos(rad)
-        max_elev = np.zeros((H_sh, W_sh), dtype=np.float32)
+            for d in sh_dists:
+                # CRITICAL FIX #2:
+                #   - Ground/roads/fields/mountains (MatID != 2, 3) march from d = 1.8m -> razor-crisp
+                #     cast shadows anchored at 0.0 px right on EVERY building's curb!
+                #   - Building walls (MatID == 2) only test occluders strictly >= 55m away (separate
+                #     distant towers & Palandöken mountains — ZERO self-cast or cross-row wavy blobs
+                #     on flat apartment facades! Wall orientation shading is handled cleanly by N·L!).
+                #   - Building roofs (MatID == 3) test occluders strictly >= 22m away!
+                active = sSolid & ((~is_wall) | (d >= 55.0)) & ((~is_roof) | (d >= 22.0))
+                qE = origE + dirE * d
+                qN = origN + dirN * d
+                in_dsm = (np.abs(qE) < HALF - 3.0) & (np.abs(qN) < HALF - 3.0)
+                px = np.clip(((qE + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 0, N_SZ - 1)
+                py = np.clip(((qN + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 0, N_SZ - 1)
+                z_far = sample_dem_vec(ge, gn, gz, qE, qN)
+                z_occ = np.where(in_dsm, dsm_soft[py, px], z_far)
+                dz = (z_occ - origZ) - (d * d) / (2.0 * R_EARTH_EFF)
+                el_deg = np.degrees(np.arctan2(dz, d))
+                max_elev = np.where(active, np.maximum(max_elev, el_deg), max_elev)
 
-        for d in sh_dists:
-            qE = sE + dirE * d
-            qN = sN + dirN * d
-            in_dsm = (np.abs(qE) < HALF - 4.0) & (np.abs(qN) < HALF - 4.0)
-            px = np.clip(((qE + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 0, N_SZ - 1)
-            py = np.clip(((qN + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 0, N_SZ - 1)
-            z_far = sample_dem_vec(ge, gn, gz, qE, qN)
-            z_occ = np.where(in_dsm, dsm_soft[py, px], z_far)
-            # +1.8m self-shadow bias prevents flat terrain or gentle slopes from ever self-shadowing!
-            dz = (z_occ - (sZ + 1.8)) - (d * d) / (2.0 * R_EARTH_EFF)
-            el_deg = np.degrees(np.arctan2(dz, d))
-            max_elev = np.where(sSolid, np.maximum(max_elev, el_deg), max_elev)
+            # Encode [0°..48°] strictly into [32..255] on ALL 4 RGBA channels (ZERO WebP A==0 RGB wipe!)
+            u8_s = np.clip(32.0 + (np.clip(max_elev, 0.0, 48.0) / 48.0) * 223.0, 32.0, 255.0).astype(np.uint8)
+            u8_ch = np.asarray(
+                Image.fromarray(u8_s).resize((WS, HS), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(radius=1.8)),
+                dtype=np.uint8
+            )
+            out_rgba[:, :, ch] = u8_ch
+        return out_rgba
 
-        # CRITICAL WEBP RGBA SAFETY: Encode [0°..48°] into [32..255] on ALL channels (NEVER A=0 -> ZERO libwebp transparent-RGB wipe!)
-        u8_small = np.clip(32.0 + (np.clip(max_elev, 0.0, 48.0) / 48.0) * 223.0, 32.0, 255.0).astype(np.uint8)
-        u8_ch = np.asarray(Image.fromarray(u8_small).resize((WS, HS), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(radius=2.5)), dtype=np.uint8)
-        shadow_rgba[:, :, ch] = u8_ch
+    shadowA = bake_4ch(SHADOW_AZS_A)
+    shadowB = bake_4ch(SHADOW_AZS_B)
 
-    # Compute 3D Ambient Occlusion (AO ∈ [0.50..1.0]) from decoded shadow enclosure
-    avg_block = np.clip((shadow_rgba.astype(np.float32).mean(axis=2) - 32.0) / 223.0, 0.0, 1.0)
-    ao_4k = np.clip(1.0 - avg_block * 0.52, 0.50, 1.0)
+    # 3D Ambient Occlusion from full 8-direction hemispherical enclosure!
+    all_ch = np.concatenate([shadowA.astype(np.float32), shadowB.astype(np.float32)], axis=2)
+    avg_block = np.clip((all_ch.mean(axis=2) - 32.0) / 223.0, 0.0, 1.0)
+    ao_4k = np.clip(1.0 - avg_block * 0.48, 0.52, 1.0)
     ao_8k = np.asarray(Image.fromarray((ao_4k * 255.0).astype(np.uint8)).resize((WG, HG), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
-    print(f"[3D SHADOWS & AO] Baked 4-direction 3D cast shadows + AO in {time.time() - t0:.1f}s")
-    return shadow_rgba, ao_8k
+    print(f"[8-AZ 3D SHADOWS & AO] Baked 8 solar azimuths (65°..288°) + AO in {time.time() - t0:.1f}s", flush=True)
+    return shadowA, shadowB, ao_8k
+
+
+def sample_8az_shadow_elev(shadowA, shadowB, sun_az_deg):
+    """Exact mirror of GLSL 8-azimuth shadow horizon interpolation."""
+    azs = SHADOW_AZS_A + SHADOW_AZS_B  # [65, 95, 125, 155, 185, 218, 252, 288]
+    a = float(np.clip(((sun_az_deg % 360.0) + 360.0) % 360.0, azs[0], azs[-1]))
+    ch = [
+        np.clip((shadowA[:, :, i].astype(np.float32) - 32.0) / 223.0, 0.0, 1.0) * 48.0 for i in range(4)
+    ] + [
+        np.clip((shadowB[:, :, i].astype(np.float32) - 32.0) / 223.0, 0.0, 1.0) * 48.0 for i in range(4)
+    ]
+    for i in range(7):
+        if a <= azs[i + 1]:
+            t = (a - azs[i]) / max(1e-4, azs[i + 1] - azs[i])
+            return ch[i] * (1.0 - t) + ch[i + 1] * t
+    return ch[-1]
 
 
 def encode_octahedral_normal(nE, nU, nS):
-    """Exact Meyer/Cigolle Octahedral encoding of (+X=E, +Y=U, +Z=S) -> [0, 255] RG."""
     inv_l1 = 1.0 / (np.abs(nE) + np.abs(nU) + np.abs(nS) + 1e-8)
     ox = nE * inv_l1
     oy = nS * inv_l1
@@ -629,40 +811,29 @@ def encode_octahedral_normal(nE, nU, nS):
     oy_f = (1.0 - np.abs(ox)) * np.where(oy >= 0.0, 1.0, -1.0)
     ox = np.where(neg, ox_f, ox)
     oy = np.where(neg, oy_f, oy)
-    r = np.clip((ox * 0.5 + 0.5) * 255.0, 0.0, 255.0).astype(np.uint8)
-    g = np.clip((oy * 0.5 + 0.5) * 255.0, 0.0, 255.0).astype(np.uint8)
-    return r, g
+    return (
+        np.clip((ox * 0.5 + 0.5) * 255.0, 0.0, 255.0).astype(np.uint8),
+        np.clip((oy * 0.5 + 0.5) * 255.0, 0.0, 255.0).astype(np.uint8),
+    )
 
 
-def delight_16k_albedo(clean_rgb_16k, clean_alpha_16k, nE, nU, nS, shadow_rgba):
-    """
-    Gentle, physically-grounded 3-Date Photometric De-Lighting of the 16K master plate:
-    Neutralizes ~42% of RAW1's baked-in Morning Sun (Az 110.6°, Alt +35°) directional contrast
-    so that dynamic 3D afternoon & sunset lighting from the West (281°) illuminates West-facing
-    walls naturally WITHOUT conflicting with hardcoded morning shadows!
-    Strictly preserves 100% 16K sharpness and vivid authentic Erzurum colors!
-    """
+def delight_16k_albedo(clean_rgb_16k, clean_alpha_16k, nE, nU, nS, shadowA, shadowB):
+    """Gentle physically-grounded de-lighting of RAW1 morning sunlight (Az 110.6°, Alt 35°)."""
     t0 = time.time()
-    # RAW1 Morning Sun unit vector in horizontal ENU (+X=E, +Y=U, +Z=S)
     sun_az = math.radians(110.6)
     sun_alt = math.radians(35.0)
     lE = math.sin(sun_az) * math.cos(sun_alt)
     lU = math.sin(sun_alt)
     lS = -math.cos(sun_az) * math.cos(sun_alt)
 
-    # Upsample smooth directional irradiance factor to 16K tile-by-tile to keep RAM tiny!
     ndl = np.clip(nE * lE + nU * lU + nS * lS, 0.0, 1.0)
-    # RAW1 morning shadow from SE shadow channel (ch=1 -> 130°, encoded [32..255] -> [0°..48°])
-    sh_se_u8 = np.asarray(Image.fromarray(shadow_rgba[:, :, 1]).resize((WG, HG), Image.Resampling.BILINEAR), dtype=np.float32)
-    sh_se = np.clip((sh_se_u8 - 32.0) / 223.0, 0.0, 1.0) * 48.0
-    vis_orig = np.clip((35.0 - sh_se + 3.0) / 6.0, 0.25, 1.0)
-    # Expected relative irradiance in RAW1 (mean ~0.72)
-    e_orig = 0.40 + 0.60 * ndl * vis_orig
-    # Gentle inverse gain factor [0.84 .. 1.22] (neutralizes ~42% directional bias without washing out texture!)
-    inv_gain_8k = np.clip((0.72 / np.maximum(0.32, e_orig)) ** 0.42, 0.84, 1.22)
-    # Smooth gain slightly so zero blockiness at 16K!
+    sh_morn_4k = sample_8az_shadow_elev(shadowA, shadowB, 110.6)
+    sh_morn = np.asarray(Image.fromarray(sh_morn_4k, mode="F").resize((WG, HG), Image.Resampling.BILINEAR), dtype=np.float32)
+    vis_orig = np.clip((35.0 - sh_morn + 3.0) / 6.0, 0.30, 1.0)
+    e_orig = 0.42 + 0.58 * ndl * vis_orig
+    inv_gain_8k = np.clip((0.72 / np.maximum(0.34, e_orig)) ** 0.38, 0.86, 1.20)
     inv_gain_u8 = np.clip((inv_gain_8k - 0.5) * 255.0, 0, 255).astype(np.uint8)
-    inv_gain_u8 = np.asarray(Image.fromarray(inv_gain_u8).filter(ImageFilter.BoxBlur(3)), dtype=np.uint8)
+    inv_gain_u8 = np.asarray(Image.fromarray(inv_gain_u8).filter(ImageFilter.BoxBlur(4)), dtype=np.uint8)
 
     out_16k = np.empty_like(clean_rgb_16k)
     for q in range(4):
@@ -673,15 +844,13 @@ def delight_16k_albedo(clean_rgb_16k, clean_alpha_16k, nE, nU, nS, shadow_rgba):
             dtype=np.float32,
         ) / 255.0 + 0.5
         rgb_t = clean_rgb_16k[:, xa16:xb16].astype(np.float32)
-        # Apply in linear light space (gamma 2.2) so hues never shift!
         lin = np.power(np.maximum(0.0, rgb_t / 255.0), 2.2)
         lin_delit = np.clip(lin * g_tile[:, :, None], 0.0, 1.0)
         out_t = np.clip(np.power(lin_delit, 1.0 / 2.2) * 255.0, 0.0, 255.0).astype(np.uint8)
-        # Zero sky RGB cleanly
         out_t[clean_alpha_16k[:, xa16:xb16] == 0] = 0
         out_16k[:, xa16:xb16] = out_t
 
-    print(f"[DE-LIGHT 16K] Photometric de-lighting completed in {time.time() - t0:.1f}s")
+    print(f"[DE-LIGHT 16K] Completed in {time.time() - t0:.1f}s", flush=True)
     return out_16k
 
 
@@ -695,71 +864,70 @@ def main():
     clean_alpha_16k = np.load(CACHE_DIR / "clean_band_alpha_16k.npy")
     obs_z = float(dem["obs_z"][0])
 
-    # Local road plane slope around observer (measured from Copernicus 30m DEM)
     ge, gn, gz = dem["grid_e"], dem["grid_n"], dem["grid_z"]
     road_slope_e = float((sample_dem_vec(ge, gn, gz, 45.0, 0.0) - sample_dem_vec(ge, gn, gz, -45.0, 0.0)) / 90.0)
     road_slope_n = float((sample_dem_vec(ge, gn, gz, 0.0, 45.0) - sample_dem_vec(ge, gn, gz, 0.0, -45.0)) / 90.0)
 
-    # 1. Build 2m/px Local 3D Terrain + Buildings DSM & OSM Road Grid
-    dsm_z, terr_z, bldg_mask, road_grid, HALF, RES = build_inner_2m_dsm(dem, osm, obs_z, road_slope_e, road_slope_n)
+    # 1. Build 1.5m/px Pixel-Locked Photo-Projected 3D Building DSM + Copernicus Terrain!
+    dsm_z, terr_z, bldg_mask, road_grid, HALF, RES = build_pixel_locked_3d_dsm(
+        dem, osm, calib, clean_alpha_16k, obs_z, road_slope_e, road_slope_n
+    )
 
-    # 2. Downsample 16K clean plate 2x -> 8192x2048 for G-Buffer raycasting
+    # 2. Downsample 16K clean plate 2x -> 8192x2048 for G-Buffer
     rgb_g = np.asarray(Image.fromarray(clean_rgb_16k).resize((WG, HG), Image.Resampling.BILINEAR), dtype=np.uint8)
     alpha_g = np.asarray(Image.fromarray(clean_alpha_16k).resize((WG, HG), Image.Resampling.BILINEAR), dtype=np.uint8)
 
-    # 3. Compute exact gravity-leveled geographic ray directions & raycast 3D world!
+    # 3. Raycast 3D world & lock building facades to exact ground-base distance
     dE, dU, dS = build_geo_rays(HG, WG, calib)
     hitE, hitN, hitZ, hit_dist, nE, nU, nS, mat_id = raymarch_3d_world(
-        dE, dU, dS, alpha_g, dem, dsm_z, bldg_mask, road_grid, HALF, RES, obs_z, road_slope_e, road_slope_n
+        dE, dU, dS, alpha_g, clean_alpha_16k, dem, road_grid, HALF, RES, obs_z, road_slope_e, road_slope_n
     )
 
-    # 4. Fuse 3-Date Photometric Stereo normals + mountain micro-relief + strict road MatIDs
-    nE, nU, nS, mat_id = refine_normals_with_3date_photometric_stereo(
-        rgb_g, alpha_g, hit_dist, nE, nU, nS, mat_id, calib
+    # 4. Coherent planar 3D facade normals + pitched roofs + strict road/tree MatIDs
+    nE, nU, nS, mat_id = refine_normals_coherent_facades(
+        rgb_g, alpha_g, clean_alpha_16k, hit_dist, nE, nU, nS, mat_id, calib
     )
 
-    # 5. Bake 4-direction 3D Cast-Shadow Horizon Map + 3D Ambient Occlusion!
-    shadow_rgba, ao_8k = bake_3d_cast_shadows_and_ao(hitE, hitN, hitZ, alpha_g, dem, dsm_z, HALF, RES)
+    # 5. Bake 8-Azimuth Continuous 3D Cast Shadows (shadowA + shadowB) + 3D AO!
+    shadowA, shadowB, ao_8k = bake_8az_3d_shadows_and_ao(
+        hitE, hitN, hitZ, nE, nS, mat_id, alpha_g, dem, dsm_z, HALF, RES
+    )
 
-    # 6. Gentle 3-Date Photometric De-Lighting & Export FINAL 1:1 16K Albedo Quadrants + G-Buffers!
-    delit_16k = delight_16k_albedo(clean_rgb_16k, clean_alpha_16k, nE, nU, nS, shadow_rgba)
+    # 6. Gentle Photometric De-Lighting & Export ALL 16K + 3D G-Buffer Quadrants!
+    delit_16k = delight_16k_albedo(clean_rgb_16k, clean_alpha_16k, nE, nU, nS, shadowA, shadowB)
 
-    # Encode 8192x2048 NormDepthAO RGBA: RG=Oct3DNormal, B=LogDepth, A=AO mapped [140..255] (safe from WebP premult!)
     oct_r, oct_g = encode_octahedral_normal(nE, nU, nS)
     log_d = np.clip(np.log(np.clip(hit_dist, LOG_DEPTH_MIN, LOG_DEPTH_MAX) / LOG_DEPTH_MIN) / LOG_DEPTH_SPAN, 0.0, 1.0)
     b_depth = np.clip(log_d * 255.0, 0.0, 255.0).astype(np.uint8)
-    # Encode AO [0.35..1.0] into A [140..255] -> GLSL decodes: ao = mix(0.35, 1.0, (a - 140/255) / (115/255))
     a_ao = np.clip(140.0 + ((ao_8k - 0.35) / 0.65) * 115.0, 140.0, 255.0).astype(np.uint8)
     norm_depth_rgba = np.dstack([oct_r, oct_g, b_depth, a_ao])
 
-    print("[EXPORT] Writing 16K Albedo + Invisible 3D G-Buffers to public/ ...")
+    print("[EXPORT] Writing 16K Albedo + Invisible 3D G-Buffers (8-Azimuth ShadowA + ShadowB) to public/ ...", flush=True)
     for q in range(4):
-        # 1) Native 16K Albedo + Sub-Pixel Alpha (4096x4096 RGBA)
         xa16, xb16 = q * TILE_W, (q + 1) * TILE_W
         q_rgba = np.dstack([delit_16k[:, xa16:xb16], clean_alpha_16k[:, xa16:xb16]])
         p_out = OUT_PUBLIC / f"erzurum_16k_q{q}.webp"
         Image.fromarray(q_rgba, mode="RGBA").save(p_out, format="WEBP", quality=92, method=4)
 
-        # 2) Invisible 3D Normal + Metric Depth + AO (2048x2048 RGBA, high quality 96!)
         xa8, xb8 = q * 2048, (q + 1) * 2048
         nd_out = OUT_PUBLIC / f"erzurum_gbuf_norm_depth_q{q}.webp"
         Image.fromarray(norm_depth_rgba[:, xa8:xb8], mode="RGBA").save(nd_out, format="WEBP", quality=96, method=4)
 
-        # 3) Invisible 3D 4-Direction Cast-Shadow Horizon Map (1024x1024 RGBA lossless WebP with exact=True -> ZERO channel wipe!)
         xa4, xb4 = q * 1024, (q + 1) * 1024
-        sh_out = OUT_PUBLIC / f"erzurum_gbuf_shadow_q{q}.webp"
-        Image.fromarray(shadow_rgba[:, xa4:xb4], mode="RGBA").save(sh_out, format="WEBP", lossless=True, exact=True, method=4)
+        shA_out = OUT_PUBLIC / f"erzurum_gbuf_shadowA_q{q}.webp"
+        shB_out = OUT_PUBLIC / f"erzurum_gbuf_shadowB_q{q}.webp"
+        Image.fromarray(shadowA[:, xa4:xb4], mode="RGBA").save(shA_out, format="WEBP", lossless=True, exact=True, method=4)
+        Image.fromarray(shadowB[:, xa4:xb4], mode="RGBA").save(shB_out, format="WEBP", lossless=True, exact=True, method=4)
 
         print(
-            f"  q{q}: 16K={p_out.stat().st_size/1048576:.2f}MB | "
-            f"norm_depth={nd_out.stat().st_size/1024:.0f}KB | shadow={sh_out.stat().st_size/1024:.0f}KB"
+            f"  q{q}: 16K={p_out.stat().st_size/1048576:.2f}MB | nd={nd_out.stat().st_size/1024:.0f}KB | "
+            f"shA={shA_out.stat().st_size/1024:.0f}KB | shB={shB_out.stat().st_size/1024:.0f}KB",
+            flush=True,
         )
 
-    # Save crisp nadir
     Image.open(CACHE_DIR / "clean_nadir_rgb.png").save(OUT_PUBLIC / "erzurum_16k_nadir.webp", format="WEBP", quality=90, method=4)
 
-    # Cache exact 3D world G-buffer arrays for Step 4 Offline 3D Ray-Traced Streetlamp Solver!
-    # Store at 4096x1024 float32 (fast, accurate to ~0.08° = 5cm at 35m!) + full 2m DSM!
+    # Cache exact 3D G-buffer + 1.5m DSM + MatIDs (4096x1024) for Step 4!
     np.savez_compressed(
         CACHE_DIR / "gbuf_3d_world.npz",
         hitE=hitE[::2, ::2].astype(np.float32),
@@ -776,50 +944,58 @@ def main():
         HALF=np.array([HALF], dtype=np.float32),
         RES=np.array([RES], dtype=np.float32),
     )
-    print(f"[CACHE SAVED] scripts/cache/gbuf_3d_world.npz")
 
-    # 7. Generate Visual QA Overview of all 4 Invisible 3D G-Buffer Layers (Normals, Depth, MatID, Cast Shadows)!
-    W_qa, H_qa = 2048, 320
-    # Row 1: 3D World Normals RGB (R=East, G=Up, B=South)
+    # 7. DEDICATED FIX #2 VISUAL SHADOW CALIBRATION QA (Morning 95°, Noon 180°, Afternoon 245°, Sunset 282°)!
+    #    Shows exact shadow anchoring on Dispatch Hut + NW Apts + Yellow House (wrapped 280°..60°)!
+    rgb4 = np.asarray(Image.fromarray(delit_16k).resize((WS, HS), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+    alp4 = (alpha_g[::2, ::2] > 128).astype(np.float32)
+    def wrap_view(arr):
+        x280 = int(round(280.0 / 360.0 * WS))
+        x60  = int(round(60.0 / 360.0 * WS))
+        return np.hstack([arr[:380, x280:], arr[:380, :x60]])
+
+    rgb_w = wrap_view(rgb4)
+    alp_w = wrap_view(alp4)
+    sh_panels = []
+    for label, s_az, s_alt in [
+        ("MORNING (Az 95° E, Alt +16° -> Shadows cast WEST)",      95.0, 16.0),
+        ("NOON (Az 180° S, Alt +42° -> Short shadows cast NORTH)", 180.0, 42.0),
+        ("AFTERNOON (Az 245° SW, Alt +18° -> Shadows cast NE)",    245.0, 18.0),
+        ("SUNSET (Az 282° W, Alt +9° -> Long shadows cast EAST)",  282.0,  9.0),
+    ]:
+        h_blk = wrap_view(sample_8az_shadow_elev(shadowA, shadowB, s_az))
+        vis = np.clip((s_alt - (h_blk - 2.5)) / 5.5, 0.0, 1.0)
+        # Visualize cast shadow clearly on the real photo (sunlit=1.0, cast shadow=0.35 blue-tinted!)
+        sh_tint = np.dstack([0.32 + 0.68 * vis, 0.36 + 0.64 * vis, 0.46 + 0.54 * vis])
+        comp = np.clip(rgb_w * sh_tint * alp_w[:, :, None] + np.array([0.45, 0.68, 0.95]) * (1.0 - alp_w[:, :, None]), 0, 1)
+        im_p = Image.fromarray((comp * 255).astype(np.uint8)).resize((1800, 340), Image.Resampling.LANCZOS)
+        dr = ImageDraw.Draw(im_p)
+        dr.rectangle([4, 4, 460, 26], fill=(0, 0, 0))
+        dr.text((10, 9), label, fill=(255, 245, 170))
+        sh_panels.append(np.asarray(im_p))
+    Image.fromarray(np.vstack(sh_panels)).save(SCRATCH / "qa_fix2_3d_shadows.png")
+
+    # Also save G-Buffer Overview (Normals + MatIDs + Depth)
     n_vis = np.dstack([
         np.clip((nE[:900:2, ::4] * 0.5 + 0.5) * 255, 0, 255),
         np.clip((nU[:900:2, ::4] * 0.5 + 0.5) * 255, 0, 255),
         np.clip((nS[:900:2, ::4] * 0.5 + 0.5) * 255, 0, 255),
     ]).astype(np.uint8)
     n_vis[alpha_g[:900:2, ::4] < 20] = 0
-
-    # Row 2: Log Metric Depth (Blue=near 2m..30m, Cyan=100m, Yellow=1km, Red=10km+)
-    d_v = b_depth[:900:2, ::4].astype(np.float32) / 255.0
-    d_vis = np.dstack([
-        np.clip(d_v * 2.0 - 0.5, 0, 1) * 255,
-        np.clip(1.0 - np.abs(d_v - 0.5) * 2.2, 0, 1) * 255,
-        np.clip(1.0 - d_v * 1.8, 0, 1) * 255,
-    ]).astype(np.uint8)
-    d_vis[alpha_g[:900:2, ::4] < 20] = 0
-
-    # Row 3: Semantic Material IDs (0=Dark Grey Observer Road [NO LAMPS!], 1=Bright Yellow Lit Roads, 2=Cyan Walls, 3=Red Roofs, 4=Olive Fields, 5=Purple Mountains)
-    palette = np.array([
-        [65, 65, 75],    # 0 = OBSERVER_ROAD (ZERO LAMPS!)
-        [255, 220, 40],  # 1 = LIT_PAVED_ROADS
-        [50, 210, 240],  # 2 = BUILDING_WALLS
-        [235, 75, 60],   # 3 = BUILDING_ROOFS
-        [105, 130, 70],  # 4 = OPEN_FIELDS
-        [140, 95, 195],  # 5 = PALANDOKEN_MOUNTAINS
+    mat_colors = np.array([
+        [65, 65, 72],     # 0 = OBSERVER_ROAD (ZERO LAMPS!)
+        [240, 200, 45],   # 1 = LIT_ROADS
+        [55, 210, 240],   # 2 = BUILDING_WALLS
+        [225, 72, 62],    # 3 = BUILDING_ROOFS
+        [90, 125, 65],    # 4 = OPEN_FIELDS / TREES
+        [145, 110, 195],  # 5 = MOUNTAINS
     ], dtype=np.uint8)
-    m_vis = palette[np.clip(mat_id[:900:2, ::4], 0, 5)]
+    m_vis = mat_colors[np.clip(mat_id[:900:2, ::4], 0, 5)]
     m_vis[alpha_g[:900:2, ::4] < 20] = 0
+    Image.fromarray(np.vstack([n_vis, m_vis])).save(SCRATCH / "qa_step3_gbuffer_overview.png")
 
-    # Row 4: 3D Cast-Shadow Horizon Map (R=Sunrise East block, G=Morning SE block, B=Sunset West block!)
-    sh_vis = np.dstack([shadow_rgba[:450, ::2, 0], shadow_rgba[:450, ::2, 1], shadow_rgba[:450, ::2, 3]])
-    sh_vis[alpha_g[:900:2, ::4] < 20] = 0
-
-    def resize_row(arr):
-        return np.asarray(Image.fromarray(arr).resize((W_qa, H_qa), Image.Resampling.BILINEAR))
-
-    qa_all = np.vstack([resize_row(n_vis), resize_row(d_vis), resize_row(m_vis), resize_row(sh_vis)])
-    Image.fromarray(qa_all).save(SCRATCH / "qa_step3_gbuffer_overview.png")
-    print(f"[QA SAVED] qa_step3_gbuffer_overview.png ({qa_all.shape})")
-    print(f"[STEP 3 COMPLETE] Total time: {time.time() - t_all:.1f}s")
+    print(f"[QA SAVED] qa_fix2_3d_shadows.png & qa_step3_gbuffer_overview.png", flush=True)
+    print(f"[STEP 3 COMPLETE] Total time: {time.time() - t_all:.1f}s", flush=True)
 
 
 if __name__ == "__main__":

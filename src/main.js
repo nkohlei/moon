@@ -1404,6 +1404,7 @@ function animate() {
             skipMoonMask: !isMoonTarget,
             horizonVis,
             clipCircleRadiusPx,
+            groundAtmosphere: !isSpacePlat ? { sunAltDeg, sunAzDeg } : null,
           });
         }
 

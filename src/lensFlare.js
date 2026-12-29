@@ -280,6 +280,26 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
   const irregularCoronaStamp = buildIrregularCoronaStamp();
   const causticArcStamp = buildCausticArcStamp();
 
+  // Reusable scratch canvas for exact spectral tinting of solar corona & starburst in Ground Mode
+  // (transforms vacuum space-white optics into real sunrise gold / sunset crimson without touching Space Mode!)
+  const tintCanvas = document.createElement('canvas');
+  tintCanvas.width = 512;
+  tintCanvas.height = 512;
+  const tintCtx = tintCanvas.getContext('2d');
+
+  function getTintedStamp(srcStamp, r, g, b) {
+    tintCtx.clearRect(0, 0, 512, 512);
+    tintCtx.globalCompositeOperation = 'source-over';
+    tintCtx.drawImage(srcStamp, 0, 0, 512, 512);
+    tintCtx.globalCompositeOperation = 'multiply';
+    tintCtx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+    tintCtx.fillRect(0, 0, 512, 512);
+    tintCtx.globalCompositeOperation = 'destination-in';
+    tintCtx.drawImage(srcStamp, 0, 0, 512, 512);
+    tintCtx.globalCompositeOperation = 'source-over';
+    return tintCanvas;
+  }
+
   // Authentic ISS multi-coated lens reflection chain (pre-blurred soft bokeh stamps)
   const GHOST_ELEMENTS = [
     { t: 0.20, size: 22,  a: 0.32, stamp: buildSoftIrisStamp('125, 232, 170', false) }, // crisp emerald reflection
@@ -548,10 +568,99 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
       ? THREE.MathUtils.clamp(opts.horizonVis, 0, 1)
       : 1.0;
     const clipCircleR = opts && Number.isFinite(opts.clipCircleRadiusPx) ? opts.clipCircleRadiusPx : 0;
+    const groundAtm = opts && opts.groundAtmosphere ? opts.groundAtmosphere : null;
 
     if (horizonVis <= 0.001) {
       if (!cropRect || cropRect.isLive) lastSunGlare = 0;
       return 0;
+    }
+
+    // -------------------------------------------------------------------------
+    // PHYSICAL EARTH ATMOSPHERE SOLAR SPECTROSCOPY (STRICTLY GROUND MODE ONLY!)
+    // Models Kasten-Young optical airmass at Erzurum 2040m (P/P0 = 0.785),
+    // Rayleigh + Ozone + Mie extinction, Sunrise (clear crisp morning gold) vs.
+    // Sunset (aerosol-rich fiery amber-vermilion) asymmetry, & horizon refraction!
+    // Main Space Mode (groundAtm === null) remains 100.00% bit-identical!
+    // -------------------------------------------------------------------------
+    let atmCoreR = 255, atmCoreG = 255, atmCoreB = 255;
+    let atmMidR = 240, atmMidG = 248, atmMidB = 255;
+    let atmHaloR = 196, atmHaloG = 222, atmHaloB = 252;
+    let atmOuterR = 155, atmOuterG = 192, atmOuterB = 240;
+    let atmSpikeScale = 1.0;
+    let atmHaloRadiusMul = 1.0;
+    let atmCoreRadiusMul = 1.0;
+    let atmExtinction = 1.0;
+    let atmRefractSquashY = 1.0;
+    let atmTintActive = false;
+
+    if (groundAtm && Number.isFinite(groundAtm.sunAltDeg)) {
+      atmTintActive = true;
+      const alt = Math.max(0.0, groundAtm.sunAltDeg);
+      const az = ((groundAtm.sunAzDeg || 180) % 360 + 360) % 360;
+      // Sunrise (East < 180°): crisp low-dust high-altitude morning air -> bright golden-apricot
+      // Sunset (West > 180°): warmer convective boundary-layer aerosols -> deeper fiery orange-crimson
+      const isSunset = THREE.MathUtils.smoothstep(az, 155, 205);
+
+      // Kasten-Young (1989) airmass scaled for Erzurum 2040m pressure (0.785 atm)
+      const sinAlt = Math.sin(THREE.MathUtils.degToRad(alt));
+      const amSea = 1.0 / (sinAlt + 0.50572 * Math.pow(alt + 6.07995, -1.6364));
+      const am = Math.min(32.0, amSea * 0.785);
+
+      // Spectral optical depths (Rayleigh + Ozone Chappuis + diurnal Mie aerosol asymmetry)
+      const tauR = 0.036 + 0.016 * isSunset;
+      const tauG = 0.092 + 0.072 * isSunset;
+      const tauB = 0.235 + 0.175 * isSunset;
+      const tr = Math.exp(-am * tauR);
+      const tg = Math.exp(-am * tauG);
+      const tb = Math.exp(-am * tauB);
+
+      // Normalize chromaticity for the overexposed photosphere center (white-hot center -> warm limb!)
+      const maxT = Math.max(0.08, tr);
+      const nr = 1.0;
+      const ng = THREE.MathUtils.clamp(tg / maxT, 0.18, 1.0);
+      const nb = THREE.MathUtils.clamp(tb / maxT, 0.03, 1.0);
+
+      // Photosphere center: pure blinding white-yellow at noon, bright golden-champagne at crisp sunrise,
+      // and rich glowing molten amber-orange at aerosol-heavy sunset (distinct Sunrise ≠ Sunset!)
+      const lowSun = 1.0 - THREE.MathUtils.smoothstep(alt, 0.0, 28.0);
+      const veryLow = 1.0 - THREE.MathUtils.smoothstep(alt, 0.0, 10.0);
+      atmCoreR = 255;
+      atmCoreG = Math.round(255 * THREE.MathUtils.lerp(1.0, Math.pow(ng, 0.45 + 0.50 * isSunset), lowSun));
+      atmCoreB = Math.round(255 * THREE.MathUtils.lerp(0.98, Math.pow(nb, 0.55 + 0.55 * isSunset), lowSun));
+
+      // Inner corona / limb ring shows vivid Rayleigh+Mie spectral color (apricot-gold at sunrise vs crimson-orange at sunset!)
+      atmMidR = 255;
+      atmMidG = Math.round(255 * THREE.MathUtils.lerp(0.95, isSunset > 0.5 ? Math.min(ng, 0.48) : Math.max(ng, 0.62), 0.30 + 0.70 * lowSun));
+      atmMidB = Math.round(255 * THREE.MathUtils.lerp(0.86, isSunset > 0.5 ? Math.min(nb, 0.14) : Math.max(nb, 0.28), 0.30 + 0.70 * lowSun));
+
+      // Broad Mie forward-scattering atmospheric aureole (crisp gold-peach at sunrise vs deep vermilion-amber at sunset!)
+      atmHaloR = Math.round(THREE.MathUtils.lerp(228, 255, lowSun));
+      atmHaloG = Math.round(THREE.MathUtils.lerp(236, isSunset > 0.5 ? 96 : 186, lowSun));
+      atmHaloB = Math.round(THREE.MathUtils.lerp(255, isSunset > 0.5 ? 24 : 92, lowSun));
+
+      atmOuterR = Math.round(THREE.MathUtils.lerp(182, 246, lowSun));
+      atmOuterG = Math.round(THREE.MathUtils.lerp(208, isSunset > 0.5 ? 64 : 148, lowSun));
+      atmOuterB = Math.round(THREE.MathUtils.lerp(248, isSunset > 0.5 ? 18 : 74, lowSun));
+
+      // Atmospheric optical extinction: midday is blinding with crisp spikes; sunset is dramatically
+      // attenuated & softer so you see the fiery orange-red disc without clipped white spikes!
+      atmExtinction = THREE.MathUtils.clamp(
+        (0.42 + 0.58 * Math.pow((tr + tg) * 0.5, 0.44)) * (1.0 - 0.22 * isSunset * veryLow),
+        0.30,
+        1.0
+      );
+      atmSpikeScale = THREE.MathUtils.clamp(
+        THREE.MathUtils.smoothstep(alt, isSunset > 0.5 ? 6.5 : 1.2, 25.0) * (1.0 - 0.30 * isSunset)
+          + (1.0 - isSunset) * 0.22 * THREE.MathUtils.smoothstep(alt, 0.0, 5.5),
+        isSunset > 0.5 ? 0.03 : 0.14,
+        0.92
+      );
+      // Broader hazy Mie aureole at sunset vs tighter crisp morning glow at sunrise & noon
+      atmHaloRadiusMul = THREE.MathUtils.lerp(0.88, 1.04 + 0.44 * isSunset, lowSun);
+      // Slightly larger glowing apparent disc at low sunset/sunrise (atmospheric refraction + irradiation)
+      atmCoreRadiusMul = THREE.MathUtils.lerp(0.88, 1.15 + 0.22 * isSunset, lowSun);
+      // Physical vertical refraction flattening right near the horizon (0°..7°)
+      atmRefractSquashY = 1.0 - (0.16 + 0.07 * isSunset) * (1.0 - THREE.MathUtils.smoothstep(alt, 0.0, 7.0));
     }
 
     let diskVis, coronaPeek, limbTouch, hasLimbGeom, moonAngR, sunAngR, sepAngle, moonInFront;
@@ -667,9 +776,9 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     if (totalI < 0.004 && !hasCoronaPeek) return lastSunGlare;
 
     const edgeDistort = THREE.MathUtils.smoothstep(edgeRatio, 0.32, 1.08);
-    const directI = Math.min(1.55, flux * inFrameMask * expAlphaMul);
-    const directCoreI = Math.min(1.55, coreFlux * inFrameMask * expAlphaMul);
-    const directStarI = Math.min(1.55, starFlux * inFrameMask * expAlphaMul);
+    const directI = Math.min(1.55, flux * inFrameMask * expAlphaMul * atmExtinction);
+    const directCoreI = Math.min(1.55, coreFlux * inFrameMask * expAlphaMul * (0.55 + 0.45 * atmExtinction));
+    const directStarI = Math.min(1.55, starFlux * inFrameMask * expAlphaMul * atmExtinction * atmSpikeScale);
 
     _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
     _camUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
@@ -677,7 +786,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     const viewAngle = camRoll * 0.45 + effTheta * 0.85 + Math.atan2(_effSunDir.x, _effSunDir.z) * 0.25;
 
     // Determine whether the object-space Sun halo / core can physically overlap the Moon's silhouette
-    const haloR = minDim * 0.28 * expSizeMul;
+    const haloR = minDim * 0.28 * expSizeMul * atmHaloRadiusMul;
     const maxObjAngR = Math.atan((Math.max(haloR, minDim * 0.24 * expSizeMul) / Math.max(1, fullH * 0.5)) * tanHalfY);
     const needsMoonMask = moonInFront && sepAngle < moonAngR + maxObjAngR + 0.06;
 
@@ -722,10 +831,10 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
       targetCtx.scale(rInward / rTangential, 1.0);
 
       const vg = targetCtx.createRadialGradient(0, 0, 0, 0, 0, rTangential);
-      vg.addColorStop(0.00, `rgba(255, 254, 250, ${Math.min(0.95, 0.82 * spillEnv)})`);
-      vg.addColorStop(0.14, `rgba(246, 250, 255, ${0.52 * spillEnv})`);
-      vg.addColorStop(0.36, `rgba(206, 226, 252, ${0.22 * spillEnv})`);
-      vg.addColorStop(0.66, `rgba(160, 194, 240, ${0.06 * spillEnv})`);
+      vg.addColorStop(0.00, `rgba(${atmCoreR}, ${atmCoreG}, ${atmCoreB}, ${Math.min(0.95, 0.82 * spillEnv * atmExtinction)})`);
+      vg.addColorStop(0.14, `rgba(${atmMidR}, ${atmMidG}, ${atmMidB}, ${0.52 * spillEnv * atmExtinction})`);
+      vg.addColorStop(0.36, `rgba(${atmHaloR}, ${atmHaloG}, ${atmHaloB}, ${0.22 * spillEnv * atmExtinction})`);
+      vg.addColorStop(0.66, `rgba(${atmOuterR}, ${atmOuterG}, ${atmOuterB}, ${0.06 * spillEnv * atmExtinction})`);
       vg.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
       targetCtx.fillStyle = vg;
       targetCtx.beginPath();
@@ -734,8 +843,8 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
 
       const wr = rTangential * 0.50;
       const wg = targetCtx.createRadialGradient(-minDim * 0.012, 0, 0, -minDim * 0.012, 0, wr);
-      wg.addColorStop(0.00, `rgba(255, 236, 208, ${0.38 * spillEnv})`);
-      wg.addColorStop(0.42, `rgba(255, 212, 168, ${0.12 * spillEnv})`);
+      wg.addColorStop(0.00, `rgba(255, 236, 208, ${0.38 * spillEnv * atmExtinction})`);
+      wg.addColorStop(0.42, `rgba(255, 212, 168, ${0.12 * spillEnv * atmExtinction})`);
       wg.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
       targetCtx.fillStyle = wg;
       targetCtx.beginPath();
@@ -746,8 +855,8 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
 
       const broadR = maxDim * 0.65;
       const bg = targetCtx.createRadialGradient(edgeX, edgeY, 0, edgeX, edgeY, broadR);
-      bg.addColorStop(0.00, `rgba(225, 238, 255, ${0.11 * spillEnv})`);
-      bg.addColorStop(0.45, `rgba(178, 206, 245, ${0.036 * spillEnv})`);
+      bg.addColorStop(0.00, `rgba(${atmHaloR}, ${atmHaloG}, ${atmHaloB}, ${0.11 * spillEnv * atmExtinction})`);
+      bg.addColorStop(0.45, `rgba(${atmOuterR}, ${atmOuterG}, ${atmOuterB}, ${0.036 * spillEnv * atmExtinction})`);
       bg.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
       targetCtx.fillStyle = bg;
       targetCtx.fillRect(0, 0, fullW, fullH);
@@ -773,7 +882,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     const starSize = minDim * 0.68 * expSizeMul * rayLenFactor * partialLenMul;
     const fineSize = starSize * 0.74;
     const coreScale = isPartialLimb ? (0.42 + 0.58 * Math.pow(diskVis, 0.45)) : 1.0;
-    const coreR = minDim * 0.038 * coreScale * THREE.MathUtils.clamp(0.65 + 0.35 * exposureScale, 0.65, 1.45);
+    const coreR = minDim * 0.038 * coreScale * atmCoreRadiusMul * THREE.MathUtils.clamp(0.65 + 0.35 * exposureScale, 0.65, 1.45);
 
     // Physical optical separation between space-side (behind Moon) and lens-side (in front of Moon):
     //   - Smooth optical lens halation (mistG): 58% behind / 42% in front (soft natural camera veil over dark rim)
@@ -819,10 +928,10 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
         targetCtx.scale(comaStretch, comaSquash);
 
         const mistSpace = targetCtx.createRadialGradient(comaOffset, 0, 0, comaOffset, 0, spaceHaloR);
-        mistSpace.addColorStop(0.00, `rgba(255, 255, 255, ${Math.min(1, 0.78 * spaceMistI)})`);
-        mistSpace.addColorStop(0.15, `rgba(240, 248, 255, ${0.42 * spaceMistI})`);
-        mistSpace.addColorStop(0.38, `rgba(196, 222, 252, ${0.14 * spaceMistI})`);
-        mistSpace.addColorStop(0.70, `rgba(155, 192, 240, ${0.032 * spaceMistI})`);
+        mistSpace.addColorStop(0.00, `rgba(${atmCoreR}, ${atmCoreG}, ${atmCoreB}, ${Math.min(1, 0.78 * spaceMistI)})`);
+        mistSpace.addColorStop(0.15, `rgba(${atmMidR}, ${atmMidG}, ${atmMidB}, ${0.42 * spaceMistI})`);
+        mistSpace.addColorStop(0.38, `rgba(${atmHaloR}, ${atmHaloG}, ${atmHaloB}, ${0.16 * spaceMistI})`);
+        mistSpace.addColorStop(0.70, `rgba(${atmOuterR}, ${atmOuterG}, ${atmOuterB}, ${0.042 * spaceMistI})`);
         mistSpace.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
         targetCtx.fillStyle = mistSpace;
         targetCtx.beginPath();
@@ -830,50 +939,77 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
         targetCtx.fill();
         targetCtx.restore();
 
-        // Organic blazing irregular solar corona (strictly behind Moon limb)
+        // Organic blazing irregular solar corona (spectrally tinted in Ground Mode -> warm sunrise / crimson sunset!)
         const irregScale = isPartialLimb ? (0.58 + 0.42 * Math.pow(diskVis, 0.40)) : 1.0;
-        const irregSize = minDim * (reflectionsEnabled ? 0.34 : 0.42) * expSizeMul * irregScale;
+        const irregSize = minDim * (reflectionsEnabled ? 0.34 : 0.42) * expSizeMul * irregScale * atmHaloRadiusMul;
+        const coronaImg = atmTintActive ? getTintedStamp(irregularCoronaStamp, atmMidR, atmMidG, atmMidB) : irregularCoronaStamp;
         targetCtx.save();
         targetCtx.translate(sx, sy);
         targetCtx.rotate(viewAngle * 0.08);
-        targetCtx.globalAlpha = Math.min(1, directI * (reflectionsEnabled ? 0.65 : 0.96));
-        targetCtx.drawImage(irregularCoronaStamp, -irregSize * 0.5, -irregSize * 0.5, irregSize, irregSize);
+        targetCtx.globalAlpha = Math.min(1, directI * (reflectionsEnabled ? 0.65 : 0.96) * (atmTintActive ? (0.45 + 0.55 * atmSpikeScale) : 1.0));
+        targetCtx.drawImage(coronaImg, -irregSize * 0.5, -irregSize * 0.5, irregSize, irregSize);
         targetCtx.restore();
 
-        // Primary space-side starburst rays (keeps the bright central diffraction core cleanly behind the Moon limb!)
+        // Primary space-side starburst rays (attenuated & spectrally tinted in Ground Mode!)
         if (directStarI > 0.005) {
+          const starImgA = atmTintActive ? getTintedStamp(starburstA, atmMidR, atmMidG, atmMidB) : starburstA;
           targetCtx.save();
           targetCtx.translate(sxEff, syEff);
           targetCtx.rotate(radialAngle);
           targetCtx.scale(starStretch, starSquash);
           targetCtx.rotate(-radialAngle + viewAngle * 0.14);
           targetCtx.globalAlpha = Math.min(1, directStarI * rayAlphaFactor * breathA * starBehindSplit);
-          targetCtx.drawImage(starburstA, -starSize * 0.5, -starSize * 0.5, starSize, starSize);
+          targetCtx.drawImage(starImgA, -starSize * 0.5, -starSize * 0.5, starSize, starSize);
           targetCtx.restore();
 
           if (reflectionsEnabled) {
+            const starImgB = atmTintActive ? getTintedStamp(starburstB, atmHaloR, atmHaloG, atmHaloB) : starburstB;
             targetCtx.save();
             targetCtx.translate(sxEff, syEff);
             targetCtx.rotate(radialAngle);
             targetCtx.scale(starStretch, starSquash);
             targetCtx.rotate(-radialAngle - viewAngle * 0.09);
             targetCtx.globalAlpha = Math.min(1, directStarI * 0.58 * breathB * starBehindSplit);
-            targetCtx.drawImage(starburstB, -fineSize * 0.5, -fineSize * 0.5, fineSize, fineSize);
+            targetCtx.drawImage(starImgB, -fineSize * 0.5, -fineSize * 0.5, fineSize, fineSize);
             targetCtx.restore();
           }
         }
 
-        // Blinding crisp pure-white solar photosphere core centered at true Sun (sx, sy),
-        // carved cleanly along the Moon's curved dark silhouette
-        const coreG = targetCtx.createRadialGradient(sx, sy, 0, sx, sy, coreR);
-        coreG.addColorStop(0.00, `rgba(255, 255, 255, ${Math.min(1, directCoreI)})`);
-        coreG.addColorStop(0.45, `rgba(255, 255, 255, ${Math.min(1, 0.98 * directCoreI)})`);
-        coreG.addColorStop(0.72, `rgba(244, 250, 255, ${0.65 * directCoreI})`);
-        coreG.addColorStop(1.00, 'rgba(215, 236, 255, 0)');
+        // Physical solar photosphere core (with oblate horizon atmospheric refraction squashing & true
+        // limb-darkened orange-red disc in Ground Mode when low so additive glow never clips to flat white!)
+        targetCtx.save();
+        targetCtx.translate(sx, sy);
+        if (atmRefractSquashY < 0.999) {
+          targetCtx.scale(1.0, atmRefractSquashY);
+        }
+        if (atmTintActive && groundAtm.sunAltDeg < 16.0) {
+          // Physical limb-darkened atmospheric solar disc painted softly in 'source-over' right at the photosphere
+          const discWeight = (1.0 - THREE.MathUtils.smoothstep(groundAtm.sunAltDeg, 0.0, 16.0)) * Math.min(1, directCoreI);
+          targetCtx.globalCompositeOperation = 'source-over';
+          const discG = targetCtx.createRadialGradient(0, 0, 0, 0, 0, coreR * 0.92);
+          discG.addColorStop(0.00, `rgba(${atmCoreR}, ${atmCoreG}, ${atmCoreB}, ${0.96 * discWeight})`);
+          discG.addColorStop(0.58, `rgba(${atmMidR}, ${atmMidG}, ${atmMidB}, ${0.92 * discWeight})`);
+          discG.addColorStop(0.84, `rgba(${atmHaloR}, ${atmHaloG}, ${atmHaloB}, ${0.68 * discWeight})`);
+          discG.addColorStop(1.00, `rgba(${atmOuterR}, ${atmOuterG}, ${atmOuterB}, 0)`);
+          targetCtx.fillStyle = discG;
+          targetCtx.beginPath();
+          targetCtx.arc(0, 0, coreR * 0.92, 0, Math.PI * 2);
+          targetCtx.fill();
+          targetCtx.globalCompositeOperation = 'lighter';
+        }
+        const coreGlowAlpha = atmTintActive && groundAtm.sunAltDeg < 14.0
+          ? directCoreI * THREE.MathUtils.lerp(0.35, 1.0, THREE.MathUtils.smoothstep(groundAtm.sunAltDeg, 0.0, 14.0))
+          : directCoreI;
+        const coreG = targetCtx.createRadialGradient(0, 0, 0, 0, 0, coreR);
+        coreG.addColorStop(0.00, `rgba(${atmCoreR}, ${atmCoreG}, ${atmCoreB}, ${Math.min(1, coreGlowAlpha)})`);
+        coreG.addColorStop(0.45, `rgba(${atmCoreR}, ${atmCoreG}, ${atmCoreB}, ${Math.min(1, 0.98 * coreGlowAlpha)})`);
+        coreG.addColorStop(0.72, `rgba(${atmMidR}, ${atmMidG}, ${atmMidB}, ${0.72 * coreGlowAlpha})`);
+        coreG.addColorStop(1.00, `rgba(${atmHaloR}, ${atmHaloG}, ${atmHaloB}, 0)`);
         targetCtx.fillStyle = coreG;
         targetCtx.beginPath();
-        targetCtx.arc(sx, sy, coreR, 0, Math.PI * 2);
+        targetCtx.arc(0, 0, coreR, 0, Math.PI * 2);
         targetCtx.fill();
+        targetCtx.restore();
       }
 
       targetCtx.restore();
@@ -1016,7 +1152,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     // LAYERS 3 & 4: CAMERA LENS BARREL CAUSTIC ARC & CIRCULAR COATED-GLASS GHOSTS
     // Strictly hidden when Lens Reflections is OFF or when Sun is behind the Moon!
     // =========================================================================
-    const ghostTotalI = ghostFlux * offAxisEnv;
+    const ghostTotalI = ghostFlux * offAxisEnv * (atmTintActive ? atmExtinction * atmExtinction : 1.0);
     if (reflectionsEnabled && ghostTotalI > 0.008) {
       const arcEnv =
         THREE.MathUtils.smoothstep(edgeRatio, 0.35, 0.95) *

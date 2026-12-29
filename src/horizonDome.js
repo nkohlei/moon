@@ -31,7 +31,7 @@ import * as THREE from 'three';
  *          A   = Per-room dynamic night-schedule persistence (evening ~78% lit -> pre-dawn ~26%!)
  */
 
-const TILE_VER = 'v6';
+const TILE_VER = 'v7';
 const QUAD_PANO_URLS = [
   `/erzurum_16k_q0.webp?${TILE_VER}`,
   `/erzurum_16k_q1.webp?${TILE_VER}`,
@@ -50,11 +50,17 @@ const QUAD_NORM_DEPTH_URLS = [
   `/erzurum_gbuf_norm_depth_q2.webp?${TILE_VER}`,
   `/erzurum_gbuf_norm_depth_q3.webp?${TILE_VER}`,
 ];
-const QUAD_SHADOW_URLS = [
-  `/erzurum_gbuf_shadow_q0.webp?${TILE_VER}`,
-  `/erzurum_gbuf_shadow_q1.webp?${TILE_VER}`,
-  `/erzurum_gbuf_shadow_q2.webp?${TILE_VER}`,
-  `/erzurum_gbuf_shadow_q3.webp?${TILE_VER}`,
+const QUAD_SHADOW_A_URLS = [
+  `/erzurum_gbuf_shadowA_q0.webp?${TILE_VER}`,
+  `/erzurum_gbuf_shadowA_q1.webp?${TILE_VER}`,
+  `/erzurum_gbuf_shadowA_q2.webp?${TILE_VER}`,
+  `/erzurum_gbuf_shadowA_q3.webp?${TILE_VER}`,
+];
+const QUAD_SHADOW_B_URLS = [
+  `/erzurum_gbuf_shadowB_q0.webp?${TILE_VER}`,
+  `/erzurum_gbuf_shadowB_q1.webp?${TILE_VER}`,
+  `/erzurum_gbuf_shadowB_q2.webp?${TILE_VER}`,
+  `/erzurum_gbuf_shadowB_q3.webp?${TILE_VER}`,
 ];
 const QUAD_STREET_URLS = [
   `/erzurum_street_q0.webp?${TILE_VER}`,
@@ -137,13 +143,15 @@ function getShared16KAssets(maxAnisotropy = 16) {
     panoTex:      [0, 1, 2, 3].map(() => makePlaceholderTex(0, 0, 0, 0, false)),
     lightTex:     [0, 1, 2, 3].map(() => makePlaceholderTex(0, 0, 0, 0, false)),
     normDepthTex: [0, 1, 2, 3].map(() => makePlaceholderTex(128, 128, 128, 255, true)),
-    shadowTex:    [0, 1, 2, 3].map(() => makePlaceholderTex(0, 0, 0, 0, true)),
+    shadowATex:   [0, 1, 2, 3].map(() => makePlaceholderTex(32, 32, 32, 32, true)),
+    shadowBTex:   [0, 1, 2, 3].map(() => makePlaceholderTex(32, 32, 32, 32, true)),
     streetTex:    [0, 1, 2, 3].map(() => makePlaceholderTex(0, 0, 0, 255, true)),
     nadirTex:     makePlaceholderTex(20, 20, 20, 255, false),
     panoReady:      [false, false, false, false],
     lightReady:     [false, false, false, false],
     normDepthReady: [false, false, false, false],
-    shadowReady:    [false, false, false, false],
+    shadowAReady:   [false, false, false, false],
+    shadowBReady:   [false, false, false, false],
     streetReady:    [false, false, false, false],
     nadirReady:     false,
     listeners: new Set(),
@@ -200,8 +208,8 @@ function getShared16KAssets(maxAnisotropy = 16) {
       notify();
     });
 
-    // 4. Invisible 4-Direction 3D Cast-Shadow Horizon Map (STRICTLY LINEAR!)
-    loader.load(QUAD_SHADOW_URLS[q], (tex) => {
+    // 4A & 4B. Invisible 8-Azimuth 3D Cast-Shadow Horizon Maps (STRICTLY LINEAR!)
+    loader.load(QUAD_SHADOW_A_URLS[q], (tex) => {
       tex.colorSpace = THREE.NoColorSpace;
       tex.wrapS = THREE.ClampToEdgeWrapping;
       tex.wrapT = THREE.ClampToEdgeWrapping;
@@ -209,8 +217,20 @@ function getShared16KAssets(maxAnisotropy = 16) {
       tex.minFilter = THREE.LinearFilter;
       tex.magFilter = THREE.LinearFilter;
       tex.needsUpdate = true;
-      state.shadowTex[q] = tex;
-      state.shadowReady[q] = true;
+      state.shadowATex[q] = tex;
+      state.shadowAReady[q] = true;
+      notify();
+    });
+    loader.load(QUAD_SHADOW_B_URLS[q], (tex) => {
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      state.shadowBTex[q] = tex;
+      state.shadowBReady[q] = true;
       notify();
     });
 
@@ -384,7 +404,8 @@ const QUAD_FRAG = /* glsl */ `
 uniform sampler2D uPanoTex;
 uniform sampler2D uLightsTex;
 uniform sampler2D uNormDepthTex;
-uniform sampler2D uShadowTex;
+uniform sampler2D uShadowATex;
+uniform sampler2D uShadowBTex;
 uniform sampler2D uStreetTex;
 uniform float uHasPano;
 uniform float uHasLights;
@@ -447,24 +468,32 @@ void main() {
   }
 
   // -------------------------------------------------------------------------
-  // 2. REAL-TIME 3D DIRECTIONAL CAST SHADOWS (Copernicus 30m DEM + 1,050 OSM Buildings!)
-  //    uShadowTex RGBA encodes blocking elevation [0°..48°] safely into [32/255 .. 1.0] (ZERO alpha wipe!)
+  // 2. REAL-TIME 8-AZIMUTH 3D DIRECTIONAL CAST SHADOWS (Pixel-Locked 1.5m Buildings + Copernicus DEM!)
+  //    uShadowATex = [65°, 95°, 125°, 155°], uShadowBTex = [185°, 218°, 252°, 288°]
+  //    Smooth ~30° azimuth steps -> shadows anchor right at every building base & swing continuously!
   // -------------------------------------------------------------------------
   float shadowVis = 1.0;
   if (uIsNadir < 0.5 && uHasShadow > 0.5 && uSunAltDeg > -2.0) {
-    vec4 shRaw = texture2D(uShadowTex, uvTex);
-    vec4 sh = clamp((shRaw - vec4(0.12549)) / 0.87451, vec4(0.0), vec4(1.0)) * 48.0;
-    // True geographic solar azimuth in [0..360] (0=N, 90=E, 180=S, 270=W)
+    vec4 shA = clamp((texture2D(uShadowATex, uvTex) - vec4(0.12549)) / 0.87451, vec4(0.0), vec4(1.0)) * 48.0;
+    vec4 shB = clamp((texture2D(uShadowBTex, uvTex) - vec4(0.12549)) / 0.87451, vec4(0.0), vec4(1.0)) * 48.0;
     float sunAzDeg = mod(degrees(atan(sunDir.x, -sunDir.z)) + 360.0, 360.0);
     float hBlock;
-    if (sunAzDeg <= 130.0) {
-      hBlock = mix(sh.r, sh.g, clamp((sunAzDeg - 78.0) / 52.0, 0.0, 1.0));
-    } else if (sunAzDeg <= 230.0) {
-      hBlock = mix(sh.g, sh.b, clamp((sunAzDeg - 130.0) / 100.0, 0.0, 1.0));
+    if (sunAzDeg <= 95.0) {
+      hBlock = mix(shA.r, shA.g, clamp((sunAzDeg - 65.0) / 30.0, 0.0, 1.0));
+    } else if (sunAzDeg <= 125.0) {
+      hBlock = mix(shA.g, shA.b, (sunAzDeg - 95.0) / 30.0);
+    } else if (sunAzDeg <= 155.0) {
+      hBlock = mix(shA.b, shA.a, (sunAzDeg - 125.0) / 30.0);
+    } else if (sunAzDeg <= 185.0) {
+      hBlock = mix(shA.a, shB.r, (sunAzDeg - 155.0) / 30.0);
+    } else if (sunAzDeg <= 218.0) {
+      hBlock = mix(shB.r, shB.g, (sunAzDeg - 185.0) / 33.0);
+    } else if (sunAzDeg <= 252.0) {
+      hBlock = mix(shB.g, shB.b, (sunAzDeg - 218.0) / 34.0);
     } else {
-      hBlock = mix(sh.b, sh.a, clamp((sunAzDeg - 230.0) / 52.0, 0.0, 1.0));
+      hBlock = mix(shB.b, shB.a, clamp((sunAzDeg - 252.0) / 36.0, 0.0, 1.0));
     }
-    shadowVis = smoothstep(hBlock - 2.8, hBlock + 4.2, uSunAltDeg);
+    shadowVis = smoothstep(hBlock - 2.4, hBlock + 3.6, uSunAltDeg);
   }
 
   // -------------------------------------------------------------------------
@@ -634,12 +663,13 @@ export function createGroundHorizonDome({
       uPanoTex:      { value: assets.panoTex[q] },
       uLightsTex:    { value: assets.lightTex[q] },
       uNormDepthTex: { value: assets.normDepthTex[q] },
-      uShadowTex:    { value: assets.shadowTex[q] },
+      uShadowATex:   { value: assets.shadowATex[q] },
+      uShadowBTex:   { value: assets.shadowBTex[q] },
       uStreetTex:    { value: assets.streetTex[q] },
       uHasPano:      { value: assets.panoReady[q] ? 1.0 : 0.0 },
       uHasLights:    { value: assets.lightReady[q] ? 1.0 : 0.0 },
       uHasNormDepth: { value: assets.normDepthReady[q] ? 1.0 : 0.0 },
-      uHasShadow:    { value: assets.shadowReady[q] ? 1.0 : 0.0 },
+      uHasShadow:    { value: (assets.shadowAReady[q] && assets.shadowBReady[q]) ? 1.0 : 0.0 },
       uHasStreet:    { value: assets.streetReady[q] ? 1.0 : 0.0 },
       uIsNadir:      { value: 0.0 },
     };
@@ -678,7 +708,8 @@ export function createGroundHorizonDome({
     uPanoTex:      { value: assets.nadirTex },
     uLightsTex:    { value: assets.lightTex[0] },
     uNormDepthTex: { value: assets.normDepthTex[0] },
-    uShadowTex:    { value: assets.shadowTex[0] },
+    uShadowATex:   { value: assets.shadowATex[0] },
+    uShadowBTex:   { value: assets.shadowBTex[0] },
     uStreetTex:    { value: assets.streetTex[0] },
     uHasPano:      { value: assets.nadirReady ? 1.0 : 0.0 },
     uHasLights:    { value: 0.0 },
@@ -708,12 +739,13 @@ export function createGroundHorizonDome({
       u.uPanoTex.value = st.panoTex[q];
       u.uLightsTex.value = st.lightTex[q];
       u.uNormDepthTex.value = st.normDepthTex[q];
-      u.uShadowTex.value = st.shadowTex[q];
+      u.uShadowATex.value = st.shadowATex[q];
+      u.uShadowBTex.value = st.shadowBTex[q];
       u.uStreetTex.value = st.streetTex[q];
       u.uHasPano.value = st.panoReady[q] ? 1.0 : 0.0;
       u.uHasLights.value = st.lightReady[q] ? 1.0 : 0.0;
       u.uHasNormDepth.value = st.normDepthReady[q] ? 1.0 : 0.0;
-      u.uHasShadow.value = st.shadowReady[q] ? 1.0 : 0.0;
+      u.uHasShadow.value = (st.shadowAReady[q] && st.shadowBReady[q]) ? 1.0 : 0.0;
       u.uHasStreet.value = st.streetReady[q] ? 1.0 : 0.0;
     }
     nadirUniforms.uPanoTex.value = st.nadirTex;

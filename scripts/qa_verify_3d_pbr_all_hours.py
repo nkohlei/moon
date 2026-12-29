@@ -137,8 +137,8 @@ def sample_sky_lin(dE, dU, dS, sun_dir, sun_alt_deg, moon_dir, moon_illum, moon_
     return (night_col * w_night + twi_col * w_twi + gold_col * w_gold + day_col * w_day) / w_sum
 
 
-def shade_3d_pbr(pano_rgba, nd_rgba, sh_rgba, lgt_rgba, str_rgb, dE, dU, dS, sun_az_deg, sun_alt_deg, moon_az_deg, moon_alt_deg, moon_illum):
-    """Exact mirror of the new 3D PBR QUAD_FRAG shader in src/horizonDome.js!"""
+def shade_3d_pbr(pano_rgba, nd_rgba, shA_rgba, shB_rgba, lgt_rgba, str_rgb, dE, dU, dS, sun_az_deg, sun_alt_deg, moon_az_deg, moon_alt_deg, moon_illum):
+    """Exact mirror of the new 8-Azimuth 3D PBR QUAD_FRAG shader in src/horizonDome.js!"""
     s_az = math.radians(sun_az_deg); s_alt = math.radians(sun_alt_deg)
     sun_dir = np.array([math.sin(s_az) * math.cos(s_alt), math.sin(s_alt), -math.cos(s_az) * math.cos(s_alt)], dtype=np.float32)
 
@@ -157,19 +157,25 @@ def shade_3d_pbr(pano_rgba, nd_rgba, sh_rgba, lgt_rgba, str_rgb, dE, dU, dS, sun
     dist_m = 2.0 * np.exp(nd[:, :, 2] * 9.392662)
     ao = np.clip(0.35 + ((nd[:, :, 3] - 140.0 / 255.0) / (115.0 / 255.0)) * 0.65, 0.35, 1.0)
 
-    # 3D Directional Cast-Shadow Horizon Lookup (safely encoded [32..255] -> [0°..48°] -> ZERO WebP alpha wipe!)
-    sh = np.clip((sh_rgba.astype(np.float32) - 32.0) / 223.0, 0.0, 1.0) * 48.0
+    # 8-Azimuth 3D Directional Cast-Shadow Horizon Lookup ([65°, 95°, 125°, 155°, 185°, 218°, 252°, 288°])
+    shA = np.clip((shA_rgba.astype(np.float32) - 32.0) / 223.0, 0.0, 1.0) * 48.0
+    shB = np.clip((shB_rgba.astype(np.float32) - 32.0) / 223.0, 0.0, 1.0) * 48.0
     s_az_w = ((sun_az_deg % 360.0) + 360.0) % 360.0
-    if s_az_w <= 130.0:
-        t = np.clip((s_az_w - 78.0) / 52.0, 0.0, 1.0)
-        h_block = sh[:, :, 0] * (1.0 - t) + sh[:, :, 1] * t
-    elif s_az_w <= 230.0:
-        t = np.clip((s_az_w - 130.0) / 100.0, 0.0, 1.0)
-        h_block = sh[:, :, 1] * (1.0 - t) + sh[:, :, 2] * t
+    if s_az_w <= 95.0:
+        t = np.clip((s_az_w - 65.0) / 30.0, 0.0, 1.0); h_block = shA[:, :, 0] * (1 - t) + shA[:, :, 1] * t
+    elif s_az_w <= 125.0:
+        t = (s_az_w - 95.0) / 30.0; h_block = shA[:, :, 1] * (1 - t) + shA[:, :, 2] * t
+    elif s_az_w <= 155.0:
+        t = (s_az_w - 125.0) / 30.0; h_block = shA[:, :, 2] * (1 - t) + shA[:, :, 3] * t
+    elif s_az_w <= 185.0:
+        t = (s_az_w - 155.0) / 30.0; h_block = shA[:, :, 3] * (1 - t) + shB[:, :, 0] * t
+    elif s_az_w <= 218.0:
+        t = (s_az_w - 185.0) / 33.0; h_block = shB[:, :, 0] * (1 - t) + shB[:, :, 1] * t
+    elif s_az_w <= 252.0:
+        t = (s_az_w - 218.0) / 34.0; h_block = shB[:, :, 1] * (1 - t) + shB[:, :, 2] * t
     else:
-        t = np.clip((s_az_w - 230.0) / 52.0, 0.0, 1.0)
-        h_block = sh[:, :, 2] * (1.0 - t) + sh[:, :, 3] * t
-    shadow_vis = smoothstep(h_block - 2.8, h_block + 4.2, sun_alt_deg)
+        t = np.clip((s_az_w - 252.0) / 36.0, 0.0, 1.0); h_block = shB[:, :, 2] * (1 - t) + shB[:, :, 3] * t
+    shadow_vis = smoothstep(h_block - 2.4, h_block + 3.6, sun_alt_deg)
 
     gold_fac = float(smoothstep(-1.5, 4.0, sun_alt_deg) * (1.0 - smoothstep(10.0, 24.0, sun_alt_deg)))
     day_fac = float(smoothstep(10.0, 26.0, sun_alt_deg))
@@ -247,13 +253,14 @@ def main():
     W_q, H_q = 1024, 1024  # per quadrant -> 4096 x 1024 total
     pano_4 = np.hstack([np.asarray(Image.open(PUB / f"erzurum_16k_q{q}.webp").resize((W_q, H_q), Image.Resampling.BILINEAR)) for q in range(4)])
     nd_4   = np.hstack([np.asarray(Image.open(PUB / f"erzurum_gbuf_norm_depth_q{q}.webp").resize((W_q, H_q), Image.Resampling.BILINEAR)) for q in range(4)])
-    sh_4   = np.hstack([np.asarray(Image.open(PUB / f"erzurum_gbuf_shadow_q{q}.webp").resize((W_q, H_q), Image.Resampling.BILINEAR)) for q in range(4)])
+    shA_4  = np.hstack([np.asarray(Image.open(PUB / f"erzurum_gbuf_shadowA_q{q}.webp").resize((W_q, H_q), Image.Resampling.BILINEAR)) for q in range(4)])
+    shB_4  = np.hstack([np.asarray(Image.open(PUB / f"erzurum_gbuf_shadowB_q{q}.webp").resize((W_q, H_q), Image.Resampling.BILINEAR)) for q in range(4)])
     lgt_4  = np.hstack([np.asarray(Image.open(PUB / f"erzurum_lights_q{q}.webp").resize((W_q, H_q), Image.Resampling.BILINEAR)) for q in range(4)])
     str_4  = np.hstack([np.asarray(Image.open(PUB / f"erzurum_street_q{q}.webp").resize((W_q, H_q), Image.Resampling.BILINEAR)) for q in range(4)])
 
     # Crop horizon band rows 0..340 (covers +14° down to -16°)
     H_c = 340
-    pano_c, nd_c, sh_c, lgt_c, str_c = pano_4[:H_c], nd_4[:H_c], sh_4[:H_c], lgt_4[:H_c], str_4[:H_c]
+    pano_c, nd_c, shA_c, shB_c, lgt_c, str_c = pano_4[:H_c], nd_4[:H_c], shA_4[:H_c], shB_4[:H_c], lgt_4[:H_c], str_4[:H_c]
 
     # Exact leveled geographic ray directions for those rows
     from build_3d_gbuffer import build_geo_rays
@@ -275,7 +282,7 @@ def main():
     strips = []
     rendered = {}
     for name, s_az, s_alt, m_az, m_alt, m_il in phases:
-        img = shade_3d_pbr(pano_c, nd_c, sh_c, lgt_c, str_c, dE, dU, dS, s_az, s_alt, m_az, m_alt, m_il)
+        img = shade_3d_pbr(pano_c, nd_c, shA_c, shB_c, lgt_c, str_c, dE, dU, dS, s_az, s_alt, m_az, m_alt, m_il)
         rendered[name] = img
         # Resize to 1800x150 with crisp phase label
         im_s = Image.fromarray(img).resize((1800, 150), Image.Resampling.LANCZOS)
