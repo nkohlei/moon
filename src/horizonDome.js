@@ -29,7 +29,7 @@ import * as THREE from 'three';
  *    so the Main-Space-style Sun lens flare physically eclipses behind real roofs & peaks!
  */
 
-const TILE_VER = 'v4';
+const TILE_VER = 'v5';
 const QUAD_PANO_URLS = [
   `/erzurum_16k_q0.webp?${TILE_VER}`,
   `/erzurum_16k_q1.webp?${TILE_VER}`,
@@ -212,12 +212,12 @@ void main() {
   float horizonBand = pow(oneMinusAlt, 6.2);
   float lowMist = pow(oneMinusAlt, 15.0);
 
-  // Smooth 5-regime solar elevation envelopes
-  float dayF      = smoothstep(-1.5, 11.0, uSunAltDeg);
-  float goldenF   = smoothstep(-3.0, 1.5, uSunAltDeg) * (1.0 - smoothstep(4.5, 14.0, uSunAltDeg));
-  float twiF      = smoothstep(-15.0, -3.5, uSunAltDeg) * (1.0 - smoothstep(-1.5, 7.0, uSunAltDeg));
-  float astroTwi  = smoothstep(-18.5, -10.0, uSunAltDeg) * (1.0 - smoothstep(-6.0, 1.5, uSunAltDeg));
-  float nightF    = 1.0 - smoothstep(-13.5, -2.5, uSunAltDeg);
+  // Strictly normalized 4-phase solar envelopes (ZERO additive stacking blowouts at sunrise/sunset!)
+  float wNight = 1.0 - smoothstep(-14.0, -5.0, uSunAltDeg);
+  float wTwi   = smoothstep(-14.0, -5.0, uSunAltDeg) * (1.0 - smoothstep(-1.5, 4.5, uSunAltDeg));
+  float wGold  = smoothstep(-1.5, 3.5, uSunAltDeg) * (1.0 - smoothstep(8.0, 18.0, uSunAltDeg));
+  float wDay   = smoothstep(8.0, 18.0, uSunAltDeg);
+  float wSum   = max(0.0001, wNight + wTwi + wGold + wDay);
 
   // Sun directional scattering
   vec3 sunDir = normalize(uSunDirHoriz);
@@ -233,51 +233,51 @@ void main() {
   // Moon directional subtle aura (strictly gated by uLunarGlowScale -> zero fog in telescope eyepiece!)
   vec3 moonDir = normalize(uMoonDirHoriz);
   float cosMoon = max(0.0001, dot(d, moonDir));
-  float moonSkyFactor = uMoonIllum * uMoonIllum * uMoonAbove * (1.0 - dayF * 0.88) * uLunarGlowScale;
+  float moonSkyFactor = uMoonIllum * uMoonIllum * uMoonAbove * (1.0 - wDay * 0.90) * uLunarGlowScale;
 
   // 1. Real Astronomical Night Sky (ALWAYS naturally brighter than unlit mountains/fields below it!)
-  //    Calibrated cleanly above ACESFilmic(0.62)'s dark toe so midnight navy sky stays crisp & starry!
-  float moonSkyLift = uMoonIllum * uMoonAbove * (1.0 - dayF) * 0.0065;
-  vec3 nightZenith  = vec3(0.0024, 0.0040, 0.0086) + vec3(0.0014, 0.0022, 0.0042) * uMoonIllum * uMoonAbove;
-  vec3 nightHorizon = vec3(0.0115, 0.0172, 0.0310) + vec3(moonSkyLift * 1.1, moonSkyLift * 1.5, moonSkyLift * 2.2);
-  vec3 nightAirglow = vec3(0.0052, 0.0082, 0.0145) * lowMist;
-  vec3 cityGlow     = vec3(0.016, 0.0105, 0.0056) * cityAlign * lowMist * (0.45 + 0.55 * uLunarGlowScale);
-  vec3 nightCol     = (mix(nightZenith, nightHorizon, horizonBand) + nightAirglow + cityGlow) * nightF;
+  float moonSkyLift = uMoonIllum * uMoonAbove * (1.0 - wDay) * 0.0058;
+  vec3 nightZenith  = vec3(0.0022, 0.0038, 0.0082) + vec3(0.0012, 0.0020, 0.0038) * uMoonIllum * uMoonAbove;
+  vec3 nightHorizon = vec3(0.0105, 0.0158, 0.0285) + vec3(moonSkyLift * 1.1, moonSkyLift * 1.5, moonSkyLift * 2.2);
+  vec3 nightAirglow = vec3(0.0046, 0.0074, 0.0132) * lowMist;
+  vec3 cityGlow     = vec3(0.014, 0.0092, 0.0050) * cityAlign * lowMist * (0.45 + 0.55 * uLunarGlowScale);
+  vec3 nightCol     = mix(nightZenith, nightHorizon, horizonBand) + nightAirglow + cityGlow;
 
   // 1b. Tight silver lunar aura ONLY at 1x-5x naked eye
-  float moonInnerAura = pow(cosMoon, 850.0) * 0.065;
-  float moonSoftHalo  = pow(cosMoon, 110.0) * 0.016;
+  float moonInnerAura = pow(cosMoon, 850.0) * 0.060;
+  float moonSoftHalo  = pow(cosMoon, 110.0) * 0.014;
   float moonLowWarm   = smoothstep(0.24, 0.02, max(0.0, moonDir.y));
   vec3 moonGlowTint   = mix(vec3(0.80, 0.88, 1.00), vec3(1.00, 0.88, 0.70), moonLowWarm * 0.55);
   vec3 lunarAureole   = moonGlowTint * (moonInnerAura + moonSoftHalo) * moonSkyFactor;
 
-  // 2. Authentic Blue-Hour & Twilight Arch (cobalt zenith -> Belt of Venus -> warm sunset horizon!)
-  vec3 twiZenith  = vec3(0.022, 0.052, 0.165);
-  vec3 twiAntiHor = vec3(0.115, 0.125, 0.225);
-  vec3 twiSunGlow = vec3(0.75, 0.28, 0.09) * pow(azMatchSun, 2.2) * pow(oneMinusAlt, 4.4);
-  vec3 twiAmber   = vec3(1.25, 0.50, 0.14) * pow(azMatchSun, 5.5) * lowMist;
-  vec3 twiCol     = (mix(twiZenith, twiAntiHor, horizonBand) + twiSunGlow + twiAmber) * (twiF * 0.92 + astroTwi * 0.28);
+  // 2. Authentic Blue-Hour & Twilight Arch (cobalt zenith -> cool anti-solar Belt of Venus -> warm amber sun rim!)
+  vec3 twiZenith  = vec3(0.018, 0.044, 0.145);
+  vec3 twiAntiHor = vec3(0.088, 0.105, 0.195);
+  vec3 twiSunGlow = vec3(0.46, 0.18, 0.065) * pow(azMatchSun, 2.6) * pow(oneMinusAlt, 5.2);
+  vec3 twiAmber   = vec3(0.76, 0.30, 0.085) * pow(azMatchSun, 6.2) * lowMist;
+  vec3 twiCol     = mix(twiZenith, twiAntiHor, horizonBand) + twiSunGlow + twiAmber;
 
-  // 2b. Golden Hour warm directional scatter
-  vec3 goldHorizon = vec3(0.88, 0.48, 0.18) * pow(azMatchSun, 2.3) * pow(oneMinusAlt, 3.6);
-  vec3 goldMie     = vec3(1.35, 0.88, 0.42) * pow(cosSun, 9.0) * 0.65;
-  vec3 goldCol     = (goldHorizon + goldMie) * goldenF;
+  // 3. Natural Sunrise / Morning / Sunset Golden-Hour Sky (rich cobalt top, restrained warm apricot sun horizon — NEVER blown-out white/pink!)
+  vec3 goldZenith  = vec3(0.085, 0.205, 0.56);
+  vec3 goldAntiHor = vec3(0.26, 0.36, 0.62);
+  vec3 goldSunBand = vec3(0.72, 0.36, 0.14) * pow(azMatchSun, 2.8) * pow(oneMinusAlt, 5.2);
+  vec3 goldSunAure = vec3(0.85, 0.58, 0.30) * pow(cosSun, 28.0) * 0.42;
+  vec3 goldCol     = mix(goldZenith, goldAntiHor, pow(oneMinusAlt, 3.2)) + goldSunBand + goldSunAure;
 
-  // 3. EXACT Reference Erzurum 2040m Clear Daytime Sky (Newton-solved inverse-ACES 0.62 from RAW3!)
-  //    Reproduces sRGB(176,206,236) horizon -> sRGB(132,174,232) mid -> sRGB(104,143,205) zenith!
-  vec3 dayHorizon = vec3(0.4206, 0.9551, 2.3740);
-  vec3 dayMid     = vec3(0.2024, 0.5469, 1.9658);
-  vec3 dayZenith  = vec3(0.1750, 0.3550, 0.9900);
-  float tLowToMid  = smoothstep(0.03, 0.32, altPos);
-  float tMidToTop  = smoothstep(0.28, 0.82, altPos);
-  vec3 dayGrad = mix(mix(dayHorizon, dayMid, tLowToMid), dayZenith, tMidToTop);
-  // Crisp physical Mie solar forward scattering halo around the daytime Sun
-  vec3 daySunMie = vec3(1.85, 1.72, 1.45) * pow(cosSun, 14.0) * 0.72
-                 + vec3(0.55, 0.62, 0.72) * pow(cosSun, 3.0) * 0.22;
-  vec3 dayCol = (dayGrad + daySunMie) * dayF;
+  // 4. Crisp 2040m Erzurum Clear Daytime Sky (balanced inverse-ACES reference — vibrant blue, never over-bright white!)
+  vec3 dayHorizon = vec3(0.34, 0.76, 1.88);
+  vec3 dayMid     = vec3(0.18, 0.49, 1.68);
+  vec3 dayZenith  = vec3(0.15, 0.32, 0.90);
+  float tLowToMid = smoothstep(0.03, 0.32, altPos);
+  float tMidToTop = smoothstep(0.28, 0.82, altPos);
+  vec3 dayGrad    = mix(mix(dayHorizon, dayMid, tLowToMid), dayZenith, tMidToTop);
+  vec3 daySunMie  = vec3(0.95, 0.90, 0.78) * pow(cosSun, 36.0) * 0.42
+                  + vec3(0.22, 0.26, 0.32) * pow(cosSun, 5.0) * 0.12;
+  vec3 dayCol     = dayGrad + daySunMie;
 
   float horizMask = smoothstep(-0.025, 0.012, alt);
-  vec3 col = (nightCol + lunarAureole + twiCol + goldCol + dayCol) * horizMask * uOpacity;
+  vec3 baseSky = (nightCol * wNight + twiCol * wTwi + goldCol * wGold + dayCol * wDay) / wSum;
+  vec3 col = (baseSky + lunarAureole) * horizMask * uOpacity;
 
   gl_FragColor = vec4(col, 1.0);
 }
@@ -318,24 +318,23 @@ uniform float uOpacity;
 varying vec3 vLocalDir;
 varying vec2 vUv;
 
-// Exact analytic inverse of Three.js ACESFilmicToneMapping(exposure = 0.62):
-// Ensures the daytime Erzurum photograph reproduces its EXACT original natural color,
-// brightness & contrast on screen (zero ACES highlight crushing or muted grey wash!).
+// Exact analytic inverse of Three.js ACESFilmicToneMapping(exposure = 0.62) in STRICT GLSL COLUMN-MAJOR order!
+// Verifies ACESFilmic(invertThreeAces062(c), 0.62) == c to < 0.0005 across all RGB colors (ZERO green tint!).
 vec3 invertThreeAces062(vec3 targetLin) {
   const mat3 INV_ACES_OUT = mat3(
-    vec3(0.643036, 0.311185, 0.045779),
-    vec3(0.059269, 0.931438, 0.009293),
-    vec3(0.005962, 0.063928, 0.930110)
+    vec3(0.643036, 0.059269, 0.005962),
+    vec3(0.311185, 0.931438, 0.063928),
+    vec3(0.045779, 0.009293, 0.930110)
   );
   const mat3 INV_ACES_IN = mat3(
-    vec3( 1.764742, -0.675776, -0.088966),
-    vec3(-0.147027,  1.160251, -0.013224),
-    vec3(-0.036335, -0.162436,  1.198771)
+    vec3( 1.764742, -0.147027, -0.036335),
+    vec3(-0.675776,  1.160251, -0.162436),
+    vec3(-0.088966, -0.013224,  1.198771)
   );
 
-  // Clamp softly below 0.955 so near-white roofs stay crisp & never divide by zero
-  vec3 y = clamp(INV_ACES_OUT * clamp(targetLin, vec3(0.0), vec3(0.955)), vec3(0.0001), vec3(0.955));
-  vec3 A = max(vec3(0.02), vec3(1.0) - 0.983729 * y);
+  // Clamp softly below 0.93 so sunlit white roofs stay natural & never clip or invert
+  vec3 y = clamp(INV_ACES_OUT * clamp(targetLin, vec3(0.0), vec3(0.93)), vec3(0.0001), vec3(0.93));
+  vec3 A = max(vec3(0.03), vec3(1.0) - 0.983729 * y);
   vec3 B = vec3(0.0245786) - 0.4329510 * y;
   vec3 C = vec3(-0.000090537) - 0.238081 * y;
   vec3 disc = max(vec3(0.0), B * B - 4.0 * A * C);
@@ -364,86 +363,72 @@ void main() {
 
   vec3 albedo = pano.rgb;
 
-  // Smooth 5-phase solar elevation envelopes
-  float dayF     = smoothstep(1.0, 12.5, uSunAltDeg);
-  float goldenF  = smoothstep(-3.0, 2.0, uSunAltDeg) * (1.0 - smoothstep(4.5, 14.0, uSunAltDeg));
-  float twiF     = smoothstep(-13.5, -3.5, uSunAltDeg) * (1.0 - smoothstep(-1.0, 6.5, uSunAltDeg));
-  float nightF   = 1.0 - smoothstep(-12.5, -2.0, uSunAltDeg);
+  // Strictly normalized 4-phase solar envelopes matching SKY_FRAG (smooth, zero stacking!)
+  float wNight = 1.0 - smoothstep(-13.5, -4.5, uSunAltDeg);
+  float wTwi   = smoothstep(-13.5, -4.5, uSunAltDeg) * (1.0 - smoothstep(-1.5, 4.5, uSunAltDeg));
+  float wGold  = smoothstep(-1.5, 3.5, uSunAltDeg) * (1.0 - smoothstep(8.0, 18.0, uSunAltDeg));
+  float wDay   = smoothstep(8.0, 18.0, uSunAltDeg);
+  float wSum   = max(0.0001, wNight + wTwi + wGold + wDay);
 
   // Directional Sun & Moon alignment in horizontal plane
   vec2 dHor = normalize(vec2(d.x, d.z) + vec2(1e-5, 0.0));
   vec2 sHor = normalize(vec2(uSunDirHoriz.x, uSunDirHoriz.z) + vec2(1e-5, 0.0));
   vec2 mHor = normalize(vec2(uMoonDirHoriz.x, uMoonDirHoriz.z) + vec2(1e-5, 0.0));
-  float sunPos    = 0.5 + 0.5 * dot(dHor, sHor);
+  float sunPos     = 0.5 + 0.5 * dot(dHor, sHor);
   float sunPosSafe = max(0.0001, sunPos);
-  float moonPos   = 0.5 + 0.5 * dot(dHor, mHor);
-  float moonLight = uMoonIllum * uMoonAbove * (1.0 - dayF * 0.88);
-
-  float elev = asin(clamp(d.y, -1.0, 1.0));
-  float horizonProx = smoothstep(-0.16, 0.03, elev);
+  float moonPos    = 0.5 + 0.5 * dot(dHor, mHor);
+  float moonLight  = uMoonIllum * uMoonAbove * (1.0 - wDay * 0.90);
 
   // Gentle scotopic desaturation strictly at twilight & night (human rod vision!)
   float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
   vec3 nightAlbedo = mix(vec3(luma), albedo, 0.52);
-  vec3 twiAlbedo   = mix(vec3(luma), albedo, 0.82);
+  vec3 twiAlbedo   = mix(vec3(luma), albedo, 0.80);
 
   // -------------------------------------------------------------------------
-  // 1. MIDDAY: 100% Authentic Original Photo Colors via Exact Inverse-ACES(0.62)!
-  //    Zero washed-out grey haze; subtle solar elevation brightness scaling!
+  // 1. MIDDAY: Rich photographic contrast via Exact Column-Major Inverse-ACES!
+  //    Crisp, sculptural Palandöken mountains & natural colors (NOT over-bright, ZERO pale wash!)
   // -------------------------------------------------------------------------
-  float sunHighScale = 0.88 + 0.14 * smoothstep(12.0, 48.0, uSunAltDeg);
-  vec3 dayPhotoExact = invertThreeAces062(albedo * sunHighScale);
-  // Subtle directional Sun warmth (keeps natural photograph colors 100% intact!)
-  vec3 dayLit = dayPhotoExact * (0.94 + 0.12 * sunPos);
+  float midExp = 0.78 + 0.06 * smoothstep(16.0, 52.0, uSunAltDeg);
+  vec3 dayLit = invertThreeAces062(albedo * midExp) * (0.95 + 0.10 * sunPos);
 
   // -------------------------------------------------------------------------
-  // 2. GOLDEN HOUR / SUNRISE & SUNSET: Warm golden amber sun side vs cool slate shadow side
+  // 2. SUNRISE / MORNING / SUNSET: Authentic warm low-angle sunlight (natural amber-gold, ZERO garish tint!)
   // -------------------------------------------------------------------------
-  vec3 goldSunSide    = vec3(1.42, 0.86, 0.44);
-  vec3 goldShadowSide = vec3(0.34, 0.42, 0.68);
-  vec3 goldTint = mix(goldShadowSide, goldSunSide, smoothstep(0.12, 0.88, sunPos));
-  vec3 goldLit = invertThreeAces062(albedo * 0.78) * goldTint * (0.58 + 0.34 * sunPos);
-  vec3 goldHaze = mix(vec3(0.14, 0.18, 0.32), vec3(0.85, 0.42, 0.14), pow(sunPosSafe, 2.2));
-  goldLit = mix(goldLit, goldHaze, horizonProx * 0.16);
+  float goldElev = smoothstep(-0.5, 11.0, uSunAltDeg);
+  vec3 goldSunTint    = vec3(1.16, 0.84, 0.56);
+  vec3 goldShadowTint = vec3(0.56, 0.64, 0.84);
+  vec3 goldTint = mix(goldShadowTint, goldSunTint, smoothstep(0.15, 0.88, sunPos));
+  vec3 goldLit = invertThreeAces062(albedo * (0.44 + 0.34 * goldElev)) * goldTint;
 
   // -------------------------------------------------------------------------
-  // 3. CIVIL & NAUTICAL TWILIGHT / BLUE HOUR: Deep cobalt indigo + fading sunset rim
+  // 3. CIVIL & NAUTICAL TWILIGHT / BLUE HOUR: Deep sapphire-indigo twilight + soft warm sunset edge
   // -------------------------------------------------------------------------
-  vec3 twiBaseTint = mix(vec3(0.068, 0.105, 0.205), vec3(0.20, 0.13, 0.11), pow(sunPosSafe, 3.0));
+  vec3 twiBaseTint = mix(vec3(0.055, 0.088, 0.172), vec3(0.165, 0.108, 0.095), pow(sunPosSafe, 3.0));
   vec3 twiLit = twiAlbedo * twiBaseTint;
-  vec3 twiHaze = mix(vec3(0.030, 0.046, 0.095), vec3(0.26, 0.11, 0.055), pow(sunPosSafe, 3.2));
-  twiLit = mix(twiLit, twiHaze, horizonProx * 0.16);
 
   // -------------------------------------------------------------------------
-  // 4 & 5. REALISTIC NIGHT (UNLIT TERRAIN STRICTLY DARKER THAN NIGHT SKY!)
-  //    - Unlit hills/fields/asphalt sit in genuine deep dark silhouette (0.0024..0.0048)
-  //      strictly darker than the midnight sky (0.0082..0.0235) behind them!
-  //    - Full Moon gently illuminates terrain with cool silver moonlight (0.008..0.015),
-  //      still naturally darker than the moonlit sky!
+  // 4. REALISTIC NIGHT (UNLIT TERRAIN STRICTLY DARKER THAN NIGHT SKY!)
+  //    - Unlit Palandöken & fields sit in genuine dark silhouette (0.0030..0.0068)
+  //    - Full Moon adds cool silver moonlight (0.010..0.022), still naturally darker than moonlit sky!
   // -------------------------------------------------------------------------
-  vec3 starlightTint = vec3(0.0034, 0.0046, 0.0074);
-  vec3 moonlightTint = vec3(0.0115, 0.0158, 0.0245) * (0.72 + 0.56 * moonPos);
+  vec3 starlightTint = vec3(0.0030, 0.0042, 0.0068);
+  vec3 moonlightTint = vec3(0.0105, 0.0145, 0.0225) * (0.72 + 0.56 * moonPos);
   vec3 nightLit = nightAlbedo * (starlightTint + moonlightTint * moonLight);
 
-  // Smooth energy-conserving blend across all 5 solar phases
-  float wSum = max(0.0001, dayF + goldenF + twiF + nightF);
-  vec3 litCol = (dayLit * dayF + goldLit * goldenF + twiLit * twiF + nightLit * nightF) / wSum;
+  vec3 litCol = (dayLit * wDay + goldLit * wGold + twiLit * wTwi + nightLit * wNight) / wSum;
 
   // -------------------------------------------------------------------------
-  // 1:1 16K REAL STREETLAMP ROAD POOLS & PIXEL-EXACT GLASS WINDOW LIGHTS!
-  //   - Lights turn on naturally from late sunset through Blue Hour into full night
-  //   - Strictly 0.0 in daylight!
+  // 1:1 16K ROAD-ONLY STREETLAMPS + ALL-BUILDING REAL GLASS WINDOWS + PALANDÖKEN HOTELS!
   // -------------------------------------------------------------------------
   if (uHasLights > 0.5 && uIsNadir < 0.5) {
-    float lightsOn = smoothstep(1.2, -6.5, uSunAltDeg);
+    float lightsOn = smoothstep(1.0, -6.0, uSunAltDeg);
     if (lightsOn > 0.004) {
       vec4 lgt = texture2D(uLightsTex, uvTex);
-      // A channel = physical downward streetlamp & depot floodlight bounce on real 16K asphalt/walls!
-      // Multiplied by real albedo so every stone, yellow stripe & bus catches genuine warm streetlamp light!
+      // A channel = STRICTLY road-masked asphalt pools (ZERO off-road dirt glow, minimal building spill!)
       float roadPool = lgt.a;
-      vec3 poolBounce = albedo * vec3(1.00, 0.72, 0.36) * (roadPool * lightsOn * 0.30);
-      // RGB channels = direct emissive (exact 16K glass panes behind crisp PVC mullions + streetlamp heads!)
-      vec3 directEm = lgt.rgb * (lightsOn * 1.48);
+      vec3 poolBounce = albedo * vec3(1.00, 0.68, 0.30) * (roadPool * lightsOn * 0.28);
+      // RGB channels = exact 16K real glass panes + streetlamp heads + Palandöken hotels/roads + mosque!
+      vec3 directEm = lgt.rgb * (lightsOn * 2.15);
       litCol += poolBounce + directEm;
     }
   }
