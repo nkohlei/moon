@@ -155,8 +155,9 @@ void main() {
   if (alt < -0.06) discard;
 
   float altPos = max(0.0, alt);
-  float horizonBand = pow(1.0 - altPos, 6.8);
-  float lowMist = pow(1.0 - altPos, 16.5);
+  float oneMinusAlt = max(0.0001, 1.0 - altPos);
+  float horizonBand = pow(oneMinusAlt, 6.8);
+  float lowMist = pow(oneMinusAlt, 16.5);
 
   // Smooth 5-regime solar elevation envelopes
   float dayF      = smoothstep(-1.5, 11.5, uSunAltDeg);
@@ -167,18 +168,18 @@ void main() {
 
   // Sun directional scattering
   vec3 sunDir = normalize(uSunDirHoriz);
-  float cosSun = max(0.0, dot(d, sunDir));
+  float cosSun = max(0.0001, dot(d, sunDir));
   vec2 dHor = normalize(vec2(d.x, d.z) + vec2(1e-5, 0.0));
   vec2 sHor = normalize(vec2(sunDir.x, sunDir.z) + vec2(1e-5, 0.0));
-  float azMatchSun = max(0.0, dot(dHor, sHor));
+  float azMatchSun = max(0.0001, dot(dHor, sHor));
 
   // Subtle realistic Erzurum city light dome strictly toward NW-N (city valley), while Palandoken S-SW stays dark!
   vec2 cityDir = normalize(vec2(-0.18, -0.98)); // NNW toward Erzurum city center
-  float cityAlign = pow(max(0.0, dot(dHor, cityDir)), 2.2);
+  float cityAlign = pow(max(0.0001, dot(dHor, cityDir)), 2.2);
 
   // Moon directional subtle aura (STRICTLY gated by uLunarGlowScale -> ZERO grey fog in eyepiece!)
   vec3 moonDir = normalize(uMoonDirHoriz);
-  float cosMoon = max(0.0, dot(d, moonDir));
+  float cosMoon = max(0.0001, dot(d, moonDir));
   float moonSkyFactor = uMoonIllum * uMoonIllum * uMoonAbove * (1.0 - dayF * 0.85) * uLunarGlowScale;
 
   // 1. Deep, crisp high-altitude (2040m) astronomical night sky
@@ -198,12 +199,12 @@ void main() {
   // 2. Authentic Blue-Hour & Twilight Arch (cobalt zenith -> Belt of Venus -> warm sunset horizon!)
   vec3 twiZenith  = vec3(0.014, 0.032, 0.095);
   vec3 twiAntiHor = vec3(0.072, 0.074, 0.130);
-  vec3 twiSunGlow = vec3(0.56, 0.22, 0.075) * pow(azMatchSun, 2.2) * pow(1.0 - altPos, 4.6);
+  vec3 twiSunGlow = vec3(0.56, 0.22, 0.075) * pow(azMatchSun, 2.2) * pow(oneMinusAlt, 4.6);
   vec3 twiAmber   = vec3(0.95, 0.40, 0.11)  * pow(azMatchSun, 5.8) * lowMist;
   vec3 twiCol     = (mix(twiZenith, twiAntiHor, horizonBand) + twiSunGlow + twiAmber) * (twiF * 0.90 + astroTwi * 0.26);
 
   // 2b. Golden Hour warm horizon scatter
-  vec3 goldHorizon = vec3(0.62, 0.34, 0.14) * pow(azMatchSun, 2.4) * pow(1.0 - altPos, 3.8);
+  vec3 goldHorizon = vec3(0.62, 0.34, 0.14) * pow(azMatchSun, 2.4) * pow(oneMinusAlt, 3.8);
   vec3 goldMie     = vec3(0.95, 0.62, 0.30) * pow(cosSun, 10.0) * 0.55;
   vec3 goldCol     = (goldHorizon + goldMie) * goldenF;
 
@@ -211,7 +212,7 @@ void main() {
   vec3 dayZenith  = vec3(0.085, 0.225, 0.56);
   vec3 dayHorizon = vec3(0.42, 0.60, 0.82);
   vec3 daySunMie  = vec3(0.78, 0.70, 0.54) * pow(cosSun, 11.0) * 0.58;
-  vec3 dayCol     = (mix(dayZenith, dayHorizon, pow(1.0 - altPos, 2.35)) + daySunMie) * dayF;
+  vec3 dayCol     = (mix(dayZenith, dayHorizon, pow(oneMinusAlt, 2.35)) + daySunMie) * dayF;
 
   float horizMask = smoothstep(-0.025, 0.015, alt);
   vec3 col = (nightCol + lunarAureole + twiCol + goldCol + dayCol) * horizMask * uOpacity;
@@ -237,9 +238,6 @@ void main() {
 const GROUND_FRAG = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
-
-const float PI = 3.14159265359;
-const float TWO_PI = 6.28318530718;
 
 uniform sampler2D uPanoTex;
 uniform sampler2D uNightLightsTex;
@@ -293,9 +291,10 @@ void main() {
   }
 
   // Equirectangular UV: u=0.0 -> True North (Az=0°), u=0.25 -> East, u=0.5 -> South, u=0.75 -> West
-  float u = fract(az / TWO_PI);
+  // Note: uses Three.js built-in RECIPROCAL_PI2 & RECIPROCAL_PI from <common> (never redefine PI!)
+  float u = fract(az * RECIPROCAL_PI2);
   float elev = asin(clamp(d.y, -1.0, 1.0));
-  float v = clamp(elev / PI + 0.5, 0.0005, 0.9995);
+  float v = clamp(elev * RECIPROCAL_PI + 0.5, 0.0005, 0.9995);
 
   // Fast sky-dome skip well above the highest apartment/mountain peak (~+14°)
   if (elev > 0.25) discard;
@@ -322,6 +321,8 @@ void main() {
   // 5-PHASE PHYSICALLY-BASED TIME-OF-DAY RELIGHTING (calibrated for ACES 0.62)
   // -------------------------------------------------------------------------
 
+  float sunPosSafe = max(0.0001, sunPos);
+
   // 1. Midday (crisp 2040m alpine daylight, natural spring colors + gentle solar directionality)
   float dayDirShade = 0.88 + 0.24 * sunPos;
   vec3 dayLit = albedo * vec3(1.14, 1.15, 1.12) * dayDirShade;
@@ -335,24 +336,24 @@ void main() {
   vec3 goldTint = mix(goldShadowSide, goldSunSide, smoothstep(0.15, 0.88, sunPos));
   vec3 goldLit = mix(albedo, softAlbedo, 0.30) * goldTint * (0.72 + 0.36 * sunPos);
   // Warm horizon golden haze blending mountains into sunset sky
-  vec3 goldHaze = mix(vec3(0.16, 0.17, 0.28), vec3(0.72, 0.36, 0.14), pow(sunPos, 2.2));
+  vec3 goldHaze = mix(vec3(0.16, 0.17, 0.28), vec3(0.72, 0.36, 0.14), pow(sunPosSafe, 2.2));
   goldLit = mix(goldLit, goldHaze, horizonProx * 0.24);
 
   // 3. Civil & Nautical Twilight / Blue Hour (deep cobalt-indigo atmosphere + subtle warm sun-horizon rim)
-  vec3 twiBaseTint = mix(vec3(0.085, 0.125, 0.225), vec3(0.22, 0.155, 0.145), pow(sunPos, 3.0));
+  vec3 twiBaseTint = mix(vec3(0.085, 0.125, 0.225), vec3(0.22, 0.155, 0.145), pow(sunPosSafe, 3.0));
   vec3 twiLit = twiAlbedo * twiBaseTint;
-  vec3 twiHaze = mix(vec3(0.032, 0.044, 0.088), vec3(0.26, 0.12, 0.065), pow(sunPos, 3.2));
+  vec3 twiHaze = mix(vec3(0.032, 0.044, 0.088), vec3(0.26, 0.12, 0.065), pow(sunPosSafe, 3.2));
   twiLit = mix(twiLit, twiHaze, horizonProx * 0.22);
 
   // 4 & 5. Night (Starlight-only pitch-dark New Moon <-> Cool Silver Full Moonlight!)
-  //   - New Moon (moonLight = 0): deep genuine nocturnal silhouette (~0.011..0.015 linear)
-  //   - Full Moon (moonLight = 1): natural silver-blue moonlight (~0.048..0.072 linear), directional toward Moon!
+  //   - New Moon (moonLight = 0): deep genuine nocturnal silhouette (~0.014..0.020 linear)
+  //   - Full Moon (moonLight = 1): natural silver-blue moonlight (~0.048..0.094 linear), directional toward Moon!
   vec3 starlightTint = vec3(0.0145, 0.0195, 0.031);
   vec3 moonlightTint = vec3(0.048, 0.064, 0.094) * (0.72 + 0.56 * moonPos);
   vec3 nightTint = starlightTint + moonlightTint * moonLight;
   // Subtle warm urban bounce toward NW-N Erzurum city direction
   vec2 cityDir = normalize(vec2(-0.18, -0.98));
-  float citySide = pow(max(0.0, dot(dHor, cityDir)), 2.0);
+  float citySide = pow(max(0.0001, dot(dHor, cityDir)), 2.0);
   nightTint += vec3(0.0055, 0.0038, 0.0020) * citySide * horizonProx;
   vec3 nightLit = nightAlbedo * nightTint;
   // Very subtle horizon silhouette integration with dark midnight sky
