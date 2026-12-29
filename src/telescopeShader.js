@@ -459,8 +459,9 @@ void main() {
 export function createTelescopePostProcessor(renderer) {
   const isWebGL2 = Boolean(renderer && renderer.capabilities && renderer.capabilities.isWebGL2);
 
-  let rtWidth = Math.max(2, Math.floor(window.innerWidth * Math.min(window.devicePixelRatio || 1, 1.75)));
-  let rtHeight = Math.max(2, Math.floor(window.innerHeight * Math.min(window.devicePixelRatio || 1, 1.75)));
+  const initDpr = renderer ? renderer.getPixelRatio() : Math.min(window.devicePixelRatio || 1, 2.0);
+  let rtWidth = Math.max(2, Math.floor(window.innerWidth * initDpr));
+  let rtHeight = Math.max(2, Math.floor(window.innerHeight * initDpr));
 
   const renderTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
     type: isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType,

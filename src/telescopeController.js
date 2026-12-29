@@ -24,7 +24,7 @@ export const SPACE_OPTICS_PRESETS = [
 ];
 
 const AFOV_DEG = 52.0;        // Authentic Plössl / Nagler-class eyepiece apparent field of view (>= 10x)
-const NAKED_EYE_1X_FOV_DEG = 46.0; // Sweeping real-world open-sky dome vertical FOV (~74° horizontal on 16:9!)
+const NAKED_EYE_1X_FOV_DEG = 60.0; // Natural human outdoor / Google Earth 60° vertical FOV (~93° horizontal on 16:9!)
 const FIELD_STOP_FRAC = 0.915;// Circular eyepiece diameter as fraction of min viewport dimension
 const MIN_MAG = 1;
 const GROUND_MAX_MAG = 400;

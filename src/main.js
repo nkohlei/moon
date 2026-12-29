@@ -1275,7 +1275,7 @@ function animate() {
         if (moon) {
           const m = Math.max(1.0, scopeFrame.magnification);
           const rawMoonScale = scopeFrame.platformMode === 'ground' && m < 12.0
-            ? Math.pow(12.0 / m, 0.385)
+            ? Math.pow(12.0 / m, 0.455)
             : 1.0;
           moon.scale.setScalar(THREE.MathUtils.lerp(1.0, rawMoonScale, scopeFrame.blend));
         }
@@ -1442,7 +1442,7 @@ function init() {
     });
     renderer.setSize(window.innerWidth, window.innerHeight);
     // Cap live DPR to 1.5x (mobile) / 1.75x (desktop) for silky 60fps across all GPUs (4K photo capture remains native 3840x2160!)
-    const maxLiveDpr = isMobileViewport() ? 1.5 : 1.75;
+    const maxLiveDpr = isMobileViewport() ? 1.75 : 2.0;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxLiveDpr));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;

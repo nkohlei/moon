@@ -29,8 +29,8 @@ import * as THREE from 'three';
  *   - Completely hidden (`visible = false`) in Space Telescope Mode and Main Space View.
  */
 
-const PANO_URL = '/erzurum_360.webp';
-const NIGHT_LIGHTS_URL = '/erzurum_night_lights.webp';
+const PANO_URL = '/erzurum_360.webp?v=2';
+const NIGHT_LIGHTS_URL = '/erzurum_night_lights.webp?v=2';
 
 // Shared texture cache so Moon Telescope (spaceEnvironment.js) and Planet/ISS Telescope
 // (targetDetailRenderer.js) share ONE GPU upload with zero duplicate downloads!
@@ -84,6 +84,8 @@ function getSharedPanoramaAssets(maxAnisotropy = 8) {
       tex.anisotropy = Math.max(1, maxAnisotropy);
       tex.needsUpdate = true;
       state.panoTex = tex;
+      state.panoWidth = tex.image?.width || 4096;
+      state.panoHeight = tex.image?.height || 2048;
       state.panoReady = true;
       notify();
     },
@@ -241,6 +243,7 @@ const GROUND_FRAG = /* glsl */ `
 
 uniform sampler2D uPanoTex;
 uniform sampler2D uNightLightsTex;
+uniform vec2 uPanoSize;
 uniform float uHasPano;
 uniform float uHasLights;
 uniform vec3 uSunDirHoriz;
@@ -255,6 +258,67 @@ varying vec3 vLocalDir;
 // Procedural fallback ridge (visible only for the first ~100ms before erzurum_360.webp finishes loading)
 float fallbackRidge(float az) {
   return 0.010 + 0.012 * abs(sin(az * 2.0 + 0.45)) + 0.006 * sin(az * 5.0 - 1.1);
+}
+
+// Fast, artifact-free 2D value noise for physical micro-detail (asphalt aggregate, grass, masonry)
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
+
+float vnoise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
+// True 5-Tap Optimized GPU Catmull-Rom Bicubic Texture Filter (eliminates bilinear magnification blur!)
+vec4 sampleCatmullRomPano(sampler2D tex, vec2 uv, vec2 texSize) {
+  vec2 samplePos = uv * texSize;
+  vec2 tc1 = floor(samplePos - 0.5) + 0.5;
+  vec2 f = samplePos - tc1;
+  vec2 f2 = f * f;
+  vec2 f3 = f2 * f;
+
+  vec2 w0 = f2 - 0.5 * (f3 + f);
+  vec2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+  vec2 w3 = 0.5 * (f3 - f2);
+  vec2 w2 = 1.0 - w0 - w1 - w3;
+
+  vec2 w12 = w1 + w2;
+  vec2 offset12 = w2 / max(w12, vec2(1e-4));
+
+  vec2 invSize = 1.0 / texSize;
+  vec2 tc0  = (tc1 - 1.0) * invSize;
+  vec2 tc3  = (tc1 + 2.0) * invSize;
+  vec2 tc12 = (tc1 + offset12) * invSize;
+
+  // Clamp V strictly inside [0.0005, 0.9995]; U wraps seamlessly around 360°!
+  tc0.y  = clamp(tc0.y,  0.0005, 0.9995);
+  tc3.y  = clamp(tc3.y,  0.0005, 0.9995);
+  tc12.y = clamp(tc12.y, 0.0005, 0.9995);
+
+  float c0  = w12.x * w0.y;
+  float c1  = w0.x  * w12.y;
+  float c2  = w12.x * w12.y;
+  float c3  = w3.x  * w12.y;
+  float c4  = w12.x * w3.y;
+
+  vec4 sum =
+      texture2D(tex, vec2(tc12.x, tc0.y))  * c0
+    + texture2D(tex, vec2(tc0.x,  tc12.y)) * c1
+    + texture2D(tex, vec2(tc12.x, tc12.y)) * c2
+    + texture2D(tex, vec2(tc3.x,  tc12.y)) * c3
+    + texture2D(tex, vec2(tc12.x, tc3.y))  * c4;
+
+  float norm = c0 + c1 + c2 + c3 + c4;
+  return max(vec4(0.0), sum / max(norm, 1e-4));
 }
 
 void main() {
@@ -299,11 +363,42 @@ void main() {
   // Fast sky-dome skip well above the highest apartment/mountain peak (~+14°)
   if (elev > 0.25) discard;
 
-  vec4 pano = texture2D(uPanoTex, vec2(u, v));
+  // Razor-sharp Catmull-Rom bicubic sampling on 4K panorama + crisp alpha boundary
+  vec4 pano = sampleCatmullRomPano(uPanoTex, vec2(u, v), uPanoSize);
   if (pano.a < 0.04) discard;
 
-  // Linear albedo decoded automatically from SRGBColorSpace WebP
+  // AMD FidelityFX-style Contrast Adaptive Sharpening (CAS) strictly on solid interior pixels
+  // (amplifies fine building/window/bus/mountain detail with ZERO ringing along sky silhouette!)
   vec3 albedo = pano.rgb;
+  float interiorMask = smoothstep(0.88, 0.99, pano.a);
+  if (interiorMask > 0.01) {
+    vec2 px = 1.0 / uPanoSize;
+    vec3 nN = texture2D(uPanoTex, vec2(u, clamp(v + px.y, 0.0005, 0.9995))).rgb;
+    vec3 nS = texture2D(uPanoTex, vec2(u, clamp(v - px.y, 0.0005, 0.9995))).rgb;
+    vec3 nE = texture2D(uPanoTex, vec2(u + px.x, v)).rgb;
+    vec3 nW = texture2D(uPanoTex, vec2(u - px.x, v)).rgb;
+    vec3 mn = min(albedo, min(min(nN, nS), min(nE, nW)));
+    vec3 mx = max(albedo, max(max(nN, nS), max(nE, nW)));
+    vec3 avgN = (nN + nS + nE + nW) * 0.25;
+    // Adaptive weight weakens sharpening on already-clipped high-contrast edges -> zero white halos!
+    float localSpan = dot(mx - mn, vec3(0.333));
+    float casStrength = (0.48 - 0.28 * smoothstep(0.15, 0.55, localSpan)) * interiorMask;
+    albedo = clamp(albedo + (albedo - avgN) * casStrength, mn * 0.92, mx * 1.06 + vec3(0.004));
+  }
+
+  // Subtle world-projected physical surface micro-detail (gives native screen-res tactile crispness
+  // on asphalt road, dirt shoulder & green meadow even when looking down or zooming in 2x-6x!)
+  if (elev < -0.02) {
+    // Project ray onto flat ground plane (y = -1.65m eye height) so asphalt/grass micro-grain has
+    // TRUE perspective foreshortening instead of stretching at the nadir!
+    vec2 groundXZ = d.xz / max(0.035, -d.y);
+    float distScale = 1.0 / (1.0 + length(groundXZ) * 0.08);
+    float g1 = vnoise2(groundXZ * 22.0) - 0.5;
+    float g2 = vnoise2(groundXZ * 68.0 + 13.7) - 0.5;
+    float micro = (g1 * 0.58 + g2 * 0.42) * smoothstep(-0.02, -0.10, elev) * distScale;
+    albedo = max(vec3(0.0), albedo * (1.0 + micro * 0.19));
+  }
+
   float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
 
   // Soft nocturnal contrast balance: slightly lifts crushed midday asphalt shadows & tames bright white
@@ -424,6 +519,7 @@ export function createGroundHorizonDome({
   const groundUniforms = {
     uPanoTex: { value: assets.panoTex },
     uNightLightsTex: { value: assets.lightsTex },
+    uPanoSize: { value: new THREE.Vector2(assets.panoWidth || 4096, assets.panoHeight || 2048) },
     uHasPano: { value: assets.panoReady ? 1.0 : 0.0 },
     uHasLights: { value: assets.lightsReady ? 1.0 : 0.0 },
     uSunDirHoriz: { value: new THREE.Vector3(0, -1, 0) },
@@ -452,6 +548,7 @@ export function createGroundHorizonDome({
   const onAssetsUpdate = (st) => {
     groundUniforms.uPanoTex.value = st.panoTex;
     groundUniforms.uNightLightsTex.value = st.lightsTex;
+    groundUniforms.uPanoSize.value.set(st.panoWidth || 4096, st.panoHeight || 2048);
     groundUniforms.uHasPano.value = st.panoReady ? 1.0 : 0.0;
     groundUniforms.uHasLights.value = st.lightsReady ? 1.0 : 0.0;
   };

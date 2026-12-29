@@ -609,7 +609,7 @@ export function createTargetDetailRenderer(renderer = null) {
         // Monotonic perceptual naked-eye Moon scale in Ground Mode (2.6x at 1x -> strictly 1.000x exact geometry at >= 12x!)
         const mNow = Math.max(1.0, magnification);
         const nakedEyeMoonScale = !spaceMode && mNow < 12.0
-          ? Math.pow(12.0 / mNow, 0.385)
+          ? Math.pow(12.0 / mNow, 0.455)
           : 1.0;
         const rMoonSafe = D_MOON * Math.sin(exactAngHalfRad) * nakedEyeMoonScale;
         _moonPos.copy(_moonDirHoriz).multiplyScalar(D_MOON);
