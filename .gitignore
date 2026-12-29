@@ -37,3 +37,5 @@ public/moon_8k_v2.png
 dist/
 node_modules/
 raw_panoramas/
+scripts/cache/
+__pycache__/

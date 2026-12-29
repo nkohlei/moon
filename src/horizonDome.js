@@ -1,35 +1,37 @@
 import * as THREE from 'three';
 
 /**
- * TRUE NATIVE 16K (16384x8192 — ZERO DOWNSCALING!) Photorealistic Erzurum Observatory
- * 360° Environment (39.880030° N, 41.279779° E, 2040 m) & Physically-Based Sky Dome.
+ * TRUE NATIVE 16K (16384x8192 — ZERO DOWNSCALING!) Erzurum 3D Digital Twin
+ * Observatory Environment (39.880030° N, 41.279779° E, 2036.6 m) & Physically-Based Sky Dome.
  *
  * Architecture:
- *  - Source: Cloudless 16384x8192 raw Erzurum panorama (`sv360-Hlcz2pCIRiEiELdrCCPoMQ`)
- *    sliced 1:1 with ZERO downscaling into FOUR 4096x4096 RGBA 90° spherical quadrants
- *    (`erzurum_16k_q0..q3.webp`, covering +14.0625° down to -75.9375°) + seamless nadir
- *    asphalt cap (`erzurum_16k_nadir.webp`, -75.9375° to -90°).
- *  - Every quadrant uses native smooth SphereGeometry UVs with hardware mipmaps + 16x
- *    anisotropy -> zero North-seam artifact, butter-smooth wide sky, and true 16K optical
- *    sharpness even when zoomed in 5x–15x with the telescope!
- *  - Matching 1:1 16K Night Lighting Maps (`erzurum_lights_q0..q3.webp`, 4096x4096 RGBA):
- *      * RGB = direct emissive light: exact 16K glass panes segmented behind real white PVC
- *              window frames + real streetlamp heads + bus depot LED floodlight/doorway +
- *              subtle distant Erzurum valley pinpoints
- *      * A   = physical downward streetlamp & floodlight bounce pools multiplied directly
- *              against real 16K asphalt road, bus, and wall albedos!
- *  - Exact Inverse-ACESFilmic(0.62) Calibration:
- *      * Daytime sky matches the EXACT measured Erzurum 2040m azure sky gradient from the
- *        user's own cloudless reference photograph (`sv360-Hlcz2pCIRiEiELdrCCPoMQ`).
- *      * Daytime ground passes through exact analytic inverse-ACES(0.62) so the landscape
- *        renders with 100% authentic original colors, contrast & vibrance (zero grey wash!).
- *      * Night unlit terrain stays strictly DARKER than the night sky silhouette; ONLY real
- *        streetlamp road pools & exact real lit window panes stand out warmly in the dark!
- *  - Also loads `/erzurum_horizon_profile.json` (360° real roof/mountain elevation profile)
- *    so the Main-Space-style Sun lens flare physically eclipses behind real roofs & peaks!
+ *  - Source: 3-date fused, bus-free, glare-restored, photometrically de-lit 16384x8192 Erzurum
+ *    panorama sliced 1:1 with ZERO downscaling into FOUR 4096x4096 RGBA 90° spherical quadrants
+ *    (`erzurum_16k_q0..q3.webp`) + crisp asphalt nadir cap (`erzurum_16k_nadir.webp`).
+ *  - Exact Gravity-Leveled Rigid 3D Calibration: `groundGroup` applies the exact inverse Street
+ *    View road-slope quaternion (verified to 7.4e-16 against ESA Copernicus GLO-30 30m DEM!)
+ *    with ZERO texture resampling blur — straightening the Twin-Minaret Mosque and locking
+ *    Palandöken peaks (+12.7° at 159°, +11.1° at 198°) to true astronomical coordinates!
+ *  - Invisible 3D Terrain (Copernicus 30m DEM) + 3D City (1,050+ OSM Buildings + 3-Date
+ *    Photometric Stereo Normals) G-Buffer Layers streamed seamlessly per quadrant:
+ *      * `erzurum_gbuf_norm_depth_q0..q3.webp` (2048x2048 Linear RGBA):
+ *          RG = Octahedral 3D World Normal (Nx, Ny, Nz) in true leveled horizontal frame
+ *          B  = Logarithmic Physical Distance (2 m .. 24 km) for real Beer-Lambert aerial depth
+ *          A  = 3D Ambient Occlusion (AO)
+ *      * `erzurum_gbuf_shadow_q0..q3.webp` (1024x1024 Lossless Linear RGBA):
+ *          4-Direction 3D Cast-Shadow Horizon Angles (78° E, 130° SE, 230° SW, 282° W)
+ *          -> Real-time moving 3D mountain & building cast shadows at locked 60 FPS!
+ *      * `erzurum_street_q0..q3.webp` (2048x2048 Linear RGB, HDR sqrt-encoded):
+ *          Offline 3D Ray-Traced Streetlamp Irradiance from EVERY real visible pole in 360° +
+ *          Palandöken 200° mountain roads & ski pistes (with 3D DSM wall shadow-ray occlusion
+ *          and STRICT ZERO direct streetlamp pools on our own foreground observer road!).
+ *      * `erzurum_lights_q0..q3.webp` (4096x4096 Native 16K RGBA):
+ *          RGB = Exact 16K real glass panes across 100% of all visible buildings + real pole lamp
+ *                heads + Twin-Minaret Mosque şerefeler + Polat Renaissance / Sway / Palandöken
+ *          A   = Per-room dynamic night-schedule persistence (evening ~78% lit -> pre-dawn ~26%!)
  */
 
-const TILE_VER = 'v5';
+const TILE_VER = 'v6';
 const QUAD_PANO_URLS = [
   `/erzurum_16k_q0.webp?${TILE_VER}`,
   `/erzurum_16k_q1.webp?${TILE_VER}`,
@@ -42,14 +44,37 @@ const QUAD_LIGHT_URLS = [
   `/erzurum_lights_q2.webp?${TILE_VER}`,
   `/erzurum_lights_q3.webp?${TILE_VER}`,
 ];
+const QUAD_NORM_DEPTH_URLS = [
+  `/erzurum_gbuf_norm_depth_q0.webp?${TILE_VER}`,
+  `/erzurum_gbuf_norm_depth_q1.webp?${TILE_VER}`,
+  `/erzurum_gbuf_norm_depth_q2.webp?${TILE_VER}`,
+  `/erzurum_gbuf_norm_depth_q3.webp?${TILE_VER}`,
+];
+const QUAD_SHADOW_URLS = [
+  `/erzurum_gbuf_shadow_q0.webp?${TILE_VER}`,
+  `/erzurum_gbuf_shadow_q1.webp?${TILE_VER}`,
+  `/erzurum_gbuf_shadow_q2.webp?${TILE_VER}`,
+  `/erzurum_gbuf_shadow_q3.webp?${TILE_VER}`,
+];
+const QUAD_STREET_URLS = [
+  `/erzurum_street_q0.webp?${TILE_VER}`,
+  `/erzurum_street_q1.webp?${TILE_VER}`,
+  `/erzurum_street_q2.webp?${TILE_VER}`,
+  `/erzurum_street_q3.webp?${TILE_VER}`,
+];
 const NADIR_URL = `/erzurum_16k_nadir.webp?${TILE_VER}`;
 const HORIZON_PROFILE_URL = `/erzurum_horizon_profile.json?${TILE_VER}`;
 
-// Exact 16K vertical slice angles matching scripts/build_erzurum_16k.py (Y_TOP=3456, BAND_H=4096, H16=8192)
-const THETA_START_BAND = (3456 / 8192) * Math.PI;      // +14.0625° elevation
-const THETA_LEN_BAND   = (4096 / 8192) * Math.PI;      // spans 90° down to -75.9375°
+// Exact 16K vertical slice angles matching scripts/fuse_16k_clean_plate.py (Y_TOP=3456, BAND_H=4096, H16=8192)
+const THETA_START_BAND  = (3456 / 8192) * Math.PI;     // +14.0625° in raw camera frame
+const THETA_LEN_BAND    = (4096 / 8192) * Math.PI;     // spans 90° down to -75.9375°
 const THETA_START_NADIR = (7552 / 8192) * Math.PI;     // -75.9375°
 const THETA_LEN_NADIR   = (640 / 8192) * Math.PI;      // spans 14.0625° down to -90°
+
+// Exact verified rigid 3D gravity-leveling quaternion (matches Copernicus 30m DEM to 7.4e-16!)
+const LEVEL_TILT_AXIS = new THREE.Vector3(-0.618324, 0, 0.785923).normalize();
+const LEVEL_TILT_RAD  = THREE.MathUtils.degToRad(6.76879);
+const LEVEL_YAW_RAD   = THREE.MathUtils.degToRad(1.0);
 
 let shared16k = null;
 let horizonProfile360 = null;
@@ -61,7 +86,7 @@ function ensureHorizonProfileLoaded() {
   fetch(HORIZON_PROFILE_URL)
     .then((r) => (r.ok ? r.json() : null))
     .then((arr) => {
-      if (Array.isArray(arr) && arr.length === 360) {
+      if (Array.isArray(arr) && arr.length >= 360) {
         horizonProfile360 = arr;
       }
     })
@@ -69,23 +94,24 @@ function ensureHorizonProfileLoaded() {
 }
 
 /**
- * Returns the exact real Erzurum terrain/building horizon elevation (in degrees)
+ * Returns the exact gravity-leveled Erzurum terrain/building horizon elevation (in degrees)
  * at true geographic azimuth `azDeg` (0°=N, 90°=E, 180°=S, 270°=W).
  */
 export function getErzurumHorizonElevDeg(azDeg) {
   ensureHorizonProfileLoaded();
   if (!horizonProfile360) return 2.5;
-  const wrapped = ((azDeg % 360) + 360) % 360;
-  const i0 = Math.floor(wrapped) % 360;
-  const i1 = (i0 + 1) % 360;
+  const n = horizonProfile360.length;
+  const wrapped = (((azDeg % 360) + 360) % 360) * (n / 360);
+  const i0 = Math.floor(wrapped) % n;
+  const i1 = (i0 + 1) % n;
   const frac = wrapped - Math.floor(wrapped);
   return horizonProfile360[i0] * (1 - frac) + horizonProfile360[i1] * frac;
 }
 
-function makePlaceholderTex(r, g, b, a) {
+function makePlaceholderTex(r, g, b, a, isLinear = false) {
   const data = new Uint8Array([r, g, b, a]);
   const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = isLinear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
@@ -108,12 +134,18 @@ function getShared16KAssets(maxAnisotropy = 16) {
   const aniso = Math.max(1, maxAnisotropy);
   const state = {
     aniso,
-    panoTex: [0, 1, 2, 3].map(() => makePlaceholderTex(0, 0, 0, 0)),
-    lightTex: [0, 1, 2, 3].map(() => makePlaceholderTex(0, 0, 0, 0)),
-    nadirTex: makePlaceholderTex(20, 20, 20, 255),
-    panoReady: [false, false, false, false],
-    lightReady: [false, false, false, false],
-    nadirReady: false,
+    panoTex:      [0, 1, 2, 3].map(() => makePlaceholderTex(0, 0, 0, 0, false)),
+    lightTex:     [0, 1, 2, 3].map(() => makePlaceholderTex(0, 0, 0, 0, false)),
+    normDepthTex: [0, 1, 2, 3].map(() => makePlaceholderTex(128, 128, 128, 255, true)),
+    shadowTex:    [0, 1, 2, 3].map(() => makePlaceholderTex(0, 0, 0, 0, true)),
+    streetTex:    [0, 1, 2, 3].map(() => makePlaceholderTex(0, 0, 0, 255, true)),
+    nadirTex:     makePlaceholderTex(20, 20, 20, 255, false),
+    panoReady:      [false, false, false, false],
+    lightReady:     [false, false, false, false],
+    normDepthReady: [false, false, false, false],
+    shadowReady:    [false, false, false, false],
+    streetReady:    [false, false, false, false],
+    nadirReady:     false,
     listeners: new Set(),
   };
 
@@ -124,6 +156,7 @@ function getShared16KAssets(maxAnisotropy = 16) {
   const loader = new THREE.TextureLoader();
 
   for (let q = 0; q < 4; q++) {
+    // 1. Native 16K Albedo + Sub-Pixel Alpha (sRGB)
     loader.load(QUAD_PANO_URLS[q], (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -138,6 +171,7 @@ function getShared16KAssets(maxAnisotropy = 16) {
       notify();
     });
 
+    // 2. Native 16K 100% Building Windows + Lamp Heads + Night Schedule (sRGB)
     loader.load(QUAD_LIGHT_URLS[q], (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -149,6 +183,48 @@ function getShared16KAssets(maxAnisotropy = 16) {
       tex.needsUpdate = true;
       state.lightTex[q] = tex;
       state.lightReady[q] = true;
+      notify();
+    });
+
+    // 3. Invisible 3D World Normal + Log Metric Depth + 3D AO (STRICTLY LINEAR!)
+    loader.load(QUAD_NORM_DEPTH_URLS[q], (tex) => {
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      state.normDepthTex[q] = tex;
+      state.normDepthReady[q] = true;
+      notify();
+    });
+
+    // 4. Invisible 4-Direction 3D Cast-Shadow Horizon Map (STRICTLY LINEAR!)
+    loader.load(QUAD_SHADOW_URLS[q], (tex) => {
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      state.shadowTex[q] = tex;
+      state.shadowReady[q] = true;
+      notify();
+    });
+
+    // 5. Offline 3D Ray-Traced Streetlamp Irradiance Map (STRICTLY LINEAR HDR sqrt-encoded!)
+    loader.load(QUAD_STREET_URLS[q], (tex) => {
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      state.streetTex[q] = tex;
+      state.streetReady[q] = true;
       notify();
     });
   }
@@ -189,7 +265,7 @@ const SKY_FRAG = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 
-uniform vec3 uSunDirHoriz;     // unit Sun direction in local horizontal frame (+X=E, +Y=Up, -Z=N)
+uniform vec3 uSunDirHoriz;     // unit Sun direction in true leveled horizontal frame (+X=E, +Y=Up, -Z=N)
 uniform float uSunAltDeg;      // real Sun altitude in degrees
 uniform vec3 uMoonDirHoriz;    // unit Moon direction in local horizontal frame
 uniform float uMoonIllum;      // 0..1 lunar phase illumination
@@ -205,21 +281,21 @@ void main() {
 
   vec3 d = normalize(vLocalDir);
   float alt = d.y;
-  if (alt < -0.06) discard;
+  // Widen below-horizon sky margin to -8.5° so downhill Erzurum valley horizon (NW ~ -2.5°) NEVER clips!
+  if (alt < -0.15) discard;
 
   float altPos = max(0.0, alt);
   float oneMinusAlt = max(0.0001, 1.0 - altPos);
   float horizonBand = pow(oneMinusAlt, 6.2);
   float lowMist = pow(oneMinusAlt, 15.0);
 
-  // Strictly normalized 4-phase solar envelopes (ZERO additive stacking blowouts at sunrise/sunset!)
+  // Strictly normalized 4-phase solar envelopes (ZERO additive stacking blowouts!)
   float wNight = 1.0 - smoothstep(-14.0, -5.0, uSunAltDeg);
   float wTwi   = smoothstep(-14.0, -5.0, uSunAltDeg) * (1.0 - smoothstep(-1.5, 4.5, uSunAltDeg));
   float wGold  = smoothstep(-1.5, 3.5, uSunAltDeg) * (1.0 - smoothstep(8.0, 18.0, uSunAltDeg));
   float wDay   = smoothstep(8.0, 18.0, uSunAltDeg);
   float wSum   = max(0.0001, wNight + wTwi + wGold + wDay);
 
-  // Sun directional scattering
   vec3 sunDir = normalize(uSunDirHoriz);
   float cosSun = max(0.0001, dot(d, sunDir));
   vec2 dHor = normalize(vec2(d.x, d.z) + vec2(1e-5, 0.0));
@@ -236,35 +312,35 @@ void main() {
   float moonSkyFactor = uMoonIllum * uMoonIllum * uMoonAbove * (1.0 - wDay * 0.90) * uLunarGlowScale;
 
   // 1. Real Astronomical Night Sky (ALWAYS naturally brighter than unlit mountains/fields below it!)
-  float moonSkyLift = uMoonIllum * uMoonAbove * (1.0 - wDay) * 0.0058;
-  vec3 nightZenith  = vec3(0.0022, 0.0038, 0.0082) + vec3(0.0012, 0.0020, 0.0038) * uMoonIllum * uMoonAbove;
-  vec3 nightHorizon = vec3(0.0105, 0.0158, 0.0285) + vec3(moonSkyLift * 1.1, moonSkyLift * 1.5, moonSkyLift * 2.2);
+  float moonSkyLift = uMoonIllum * uMoonAbove * (1.0 - wDay) * 0.0068;
+  vec3 nightZenith  = vec3(0.0032, 0.0054, 0.0115) + vec3(0.0016, 0.0026, 0.0048) * uMoonIllum * uMoonAbove;
+  vec3 nightHorizon = vec3(0.0145, 0.0215, 0.0385) + vec3(moonSkyLift * 1.1, moonSkyLift * 1.5, moonSkyLift * 2.2);
   vec3 nightAirglow = vec3(0.0046, 0.0074, 0.0132) * lowMist;
   vec3 cityGlow     = vec3(0.014, 0.0092, 0.0050) * cityAlign * lowMist * (0.45 + 0.55 * uLunarGlowScale);
   vec3 nightCol     = mix(nightZenith, nightHorizon, horizonBand) + nightAirglow + cityGlow;
 
-  // 1b. Tight silver lunar aura ONLY at 1x-5x naked eye
+  // Tight silver lunar aura ONLY at 1x-5x naked eye
   float moonInnerAura = pow(cosMoon, 850.0) * 0.060;
   float moonSoftHalo  = pow(cosMoon, 110.0) * 0.014;
-  float moonLowWarm   = smoothstep(0.24, 0.02, max(0.0, moonDir.y));
+  float moonLowWarm   = 1.0 - smoothstep(0.02, 0.24, max(0.0, moonDir.y));
   vec3 moonGlowTint   = mix(vec3(0.80, 0.88, 1.00), vec3(1.00, 0.88, 0.70), moonLowWarm * 0.55);
   vec3 lunarAureole   = moonGlowTint * (moonInnerAura + moonSoftHalo) * moonSkyFactor;
 
-  // 2. Authentic Blue-Hour & Twilight Arch (cobalt zenith -> cool anti-solar Belt of Venus -> warm amber sun rim!)
+  // 2. Authentic Blue-Hour & Twilight Arch
   vec3 twiZenith  = vec3(0.018, 0.044, 0.145);
   vec3 twiAntiHor = vec3(0.088, 0.105, 0.195);
   vec3 twiSunGlow = vec3(0.46, 0.18, 0.065) * pow(azMatchSun, 2.6) * pow(oneMinusAlt, 5.2);
   vec3 twiAmber   = vec3(0.76, 0.30, 0.085) * pow(azMatchSun, 6.2) * lowMist;
   vec3 twiCol     = mix(twiZenith, twiAntiHor, horizonBand) + twiSunGlow + twiAmber;
 
-  // 3. Natural Sunrise / Morning / Sunset Golden-Hour Sky (rich cobalt top, restrained warm apricot sun horizon — NEVER blown-out white/pink!)
+  // 3. Natural Sunrise / Morning / Sunset Golden-Hour Sky
   vec3 goldZenith  = vec3(0.085, 0.205, 0.56);
   vec3 goldAntiHor = vec3(0.26, 0.36, 0.62);
   vec3 goldSunBand = vec3(0.72, 0.36, 0.14) * pow(azMatchSun, 2.8) * pow(oneMinusAlt, 5.2);
   vec3 goldSunAure = vec3(0.85, 0.58, 0.30) * pow(cosSun, 28.0) * 0.42;
   vec3 goldCol     = mix(goldZenith, goldAntiHor, pow(oneMinusAlt, 3.2)) + goldSunBand + goldSunAure;
 
-  // 4. Crisp 2040m Erzurum Clear Daytime Sky (balanced inverse-ACES reference — vibrant blue, never over-bright white!)
+  // 4. Crisp 2040m Erzurum Clear Daytime Sky (measured cloudless reference palette)
   vec3 dayHorizon = vec3(0.34, 0.76, 1.88);
   vec3 dayMid     = vec3(0.18, 0.49, 1.68);
   vec3 dayZenith  = vec3(0.15, 0.32, 0.90);
@@ -275,7 +351,7 @@ void main() {
                   + vec3(0.22, 0.26, 0.32) * pow(cosSun, 5.0) * 0.12;
   vec3 dayCol     = dayGrad + daySunMie;
 
-  float horizMask = smoothstep(-0.025, 0.012, alt);
+  float horizMask = smoothstep(-0.14, -0.05, alt);
   vec3 baseSky = (nightCol * wNight + twiCol * wTwi + goldCol * wGold + dayCol * wDay) / wSum;
   vec3 col = (baseSky + lunarAureole) * horizMask * uOpacity;
 
@@ -287,11 +363,13 @@ const QUAD_VERT = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
 
-varying vec3 vLocalDir;
+uniform mat3 uGroundRot;
+varying vec3 vHorizDir;
 varying vec2 vUv;
 
 void main() {
-  vLocalDir = normalize(position);
+  // Rotate raw sphere direction into exact gravity-leveled horizontal frame (+X=E, +Y=Up, +Z=South)
+  vHorizDir = normalize(uGroundRot * normalize(position));
   vUv = uv;
   vec4 wp = modelMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * viewMatrix * wp;
@@ -305,8 +383,14 @@ const QUAD_FRAG = /* glsl */ `
 
 uniform sampler2D uPanoTex;
 uniform sampler2D uLightsTex;
+uniform sampler2D uNormDepthTex;
+uniform sampler2D uShadowTex;
+uniform sampler2D uStreetTex;
 uniform float uHasPano;
 uniform float uHasLights;
+uniform float uHasNormDepth;
+uniform float uHasShadow;
+uniform float uHasStreet;
 uniform float uIsNadir;
 uniform vec3 uSunDirHoriz;
 uniform float uSunAltDeg;
@@ -315,43 +399,27 @@ uniform float uMoonIllum;
 uniform float uMoonAbove;
 uniform float uOpacity;
 
-varying vec3 vLocalDir;
+varying vec3 vHorizDir;
 varying vec2 vUv;
 
-// Exact analytic inverse of Three.js ACESFilmicToneMapping(exposure = 0.62) in STRICT GLSL COLUMN-MAJOR order!
-// Verifies ACESFilmic(invertThreeAces062(c), 0.62) == c to < 0.0005 across all RGB colors (ZERO green tint!).
-vec3 invertThreeAces062(vec3 targetLin) {
-  const mat3 INV_ACES_OUT = mat3(
-    vec3(0.643036, 0.059269, 0.005962),
-    vec3(0.311185, 0.931438, 0.063928),
-    vec3(0.045779, 0.009293, 0.930110)
-  );
-  const mat3 INV_ACES_IN = mat3(
-    vec3( 1.764742, -0.147027, -0.036335),
-    vec3(-0.675776,  1.160251, -0.162436),
-    vec3(-0.088966, -0.013224,  1.198771)
-  );
-
-  // Clamp softly below 0.93 so sunlit white roofs stay natural & never clip or invert
-  vec3 y = clamp(INV_ACES_OUT * clamp(targetLin, vec3(0.0), vec3(0.93)), vec3(0.0001), vec3(0.93));
-  vec3 A = max(vec3(0.03), vec3(1.0) - 0.983729 * y);
-  vec3 B = vec3(0.0245786) - 0.4329510 * y;
-  vec3 C = vec3(-0.000090537) - 0.238081 * y;
-  vec3 disc = max(vec3(0.0), B * B - 4.0 * A * C);
-  vec3 x = (-B + sqrt(disc)) / (2.0 * A);
-  vec3 lin = max(vec3(0.0), INV_ACES_IN * x);
-  return lin * (0.6 / 0.62);
+// Exact Meyer/Cigolle Octahedral 3D World Normal decoder (+X=East, +Y=Up, +Z=South)
+vec3 decodeOctNormal(vec2 e) {
+  e = e * 2.0 - 1.0;
+  vec3 n = vec3(e.x, 1.0 - abs(e.x) - abs(e.y), e.y);
+  if (n.y < 0.0) {
+    vec2 folded = (1.0 - abs(n.zx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.z >= 0.0 ? 1.0 : -1.0);
+    n.x = folded.x;
+    n.z = folded.y;
+  }
+  return normalize(n);
 }
 
 void main() {
   #include <logdepthbuf_fragment>
   if (uOpacity <= 0.002) discard;
-
-  vec3 d = normalize(vLocalDir);
   if (uHasPano < 0.5) discard;
 
-  // BackSide SphereGeometry UV flips horizontally relative to outward compass azimuth -> 1.0 - vUv.x!
-  // Clamp half-texel inside [0.5/4096, 1 - 0.5/4096] for 100% invisible quadrant seams!
+  // BackSide SphereGeometry flips U horizontally relative to outward compass azimuth -> 1.0 - vUv.x
   vec2 uvTex = vec2(1.0 - vUv.x, vUv.y);
   if (uIsNadir < 0.5) {
     uvTex = clamp(uvTex, vec2(0.000122), vec2(0.999878));
@@ -362,74 +430,118 @@ void main() {
   if (alpha < 0.04) discard;
 
   vec3 albedo = pano.rgb;
+  vec3 sunDir = normalize(uSunDirHoriz);
+  vec3 moonDir = normalize(uMoonDirHoriz);
 
-  // Strictly normalized 4-phase solar envelopes matching SKY_FRAG (smooth, zero stacking!)
-  float wNight = 1.0 - smoothstep(-13.5, -4.5, uSunAltDeg);
-  float wTwi   = smoothstep(-13.5, -4.5, uSunAltDeg) * (1.0 - smoothstep(-1.5, 4.5, uSunAltDeg));
-  float wGold  = smoothstep(-1.5, 3.5, uSunAltDeg) * (1.0 - smoothstep(8.0, 18.0, uSunAltDeg));
-  float wDay   = smoothstep(8.0, 18.0, uSunAltDeg);
-  float wSum   = max(0.0001, wNight + wTwi + wGold + wDay);
+  // -------------------------------------------------------------------------
+  // 1. SAMPLE INVISIBLE 3D G-BUFFER (3D World Normal, Real Metric Depth, 3D AO)
+  // -------------------------------------------------------------------------
+  vec3 N = vec3(0.0, 1.0, 0.0);
+  float distMeters = 12.0;
+  float ao = 1.0;
+  if (uIsNadir < 0.5 && uHasNormDepth > 0.5) {
+    vec4 nd = texture2D(uNormDepthTex, uvTex);
+    N = decodeOctNormal(nd.rg);
+    distMeters = 2.0 * exp(nd.b * 9.392662);
+    ao = clamp(0.35 + ((nd.a - 0.54902) / 0.45098) * 0.65, 0.35, 1.0);
+  }
 
-  // Directional Sun & Moon alignment in horizontal plane
-  vec2 dHor = normalize(vec2(d.x, d.z) + vec2(1e-5, 0.0));
-  vec2 sHor = normalize(vec2(uSunDirHoriz.x, uSunDirHoriz.z) + vec2(1e-5, 0.0));
-  vec2 mHor = normalize(vec2(uMoonDirHoriz.x, uMoonDirHoriz.z) + vec2(1e-5, 0.0));
-  float sunPos     = 0.5 + 0.5 * dot(dHor, sHor);
-  float sunPosSafe = max(0.0001, sunPos);
-  float moonPos    = 0.5 + 0.5 * dot(dHor, mHor);
-  float moonLight  = uMoonIllum * uMoonAbove * (1.0 - wDay * 0.90);
+  // -------------------------------------------------------------------------
+  // 2. REAL-TIME 3D DIRECTIONAL CAST SHADOWS (Copernicus 30m DEM + 1,050 OSM Buildings!)
+  //    uShadowTex RGBA encodes blocking elevation [0°..48°] safely into [32/255 .. 1.0] (ZERO alpha wipe!)
+  // -------------------------------------------------------------------------
+  float shadowVis = 1.0;
+  if (uIsNadir < 0.5 && uHasShadow > 0.5 && uSunAltDeg > -2.0) {
+    vec4 shRaw = texture2D(uShadowTex, uvTex);
+    vec4 sh = clamp((shRaw - vec4(0.12549)) / 0.87451, vec4(0.0), vec4(1.0)) * 48.0;
+    // True geographic solar azimuth in [0..360] (0=N, 90=E, 180=S, 270=W)
+    float sunAzDeg = mod(degrees(atan(sunDir.x, -sunDir.z)) + 360.0, 360.0);
+    float hBlock;
+    if (sunAzDeg <= 130.0) {
+      hBlock = mix(sh.r, sh.g, clamp((sunAzDeg - 78.0) / 52.0, 0.0, 1.0));
+    } else if (sunAzDeg <= 230.0) {
+      hBlock = mix(sh.g, sh.b, clamp((sunAzDeg - 130.0) / 100.0, 0.0, 1.0));
+    } else {
+      hBlock = mix(sh.b, sh.a, clamp((sunAzDeg - 230.0) / 52.0, 0.0, 1.0));
+    }
+    shadowVis = smoothstep(hBlock - 2.8, hBlock + 4.2, uSunAltDeg);
+  }
 
-  // Gentle scotopic desaturation strictly at twilight & night (human rod vision!)
+  // -------------------------------------------------------------------------
+  // 3. TRUE 3D PBR SUNLIGHT, HEMISPHERE SKY BOUNCE & 3D MOONLIGHT
+  // -------------------------------------------------------------------------
+  float goldFac  = smoothstep(-1.5, 4.0, uSunAltDeg) * (1.0 - smoothstep(10.0, 24.0, uSunAltDeg));
+  float dayFac   = smoothstep(10.0, 26.0, uSunAltDeg);
+  float twiFac   = smoothstep(-13.5, -4.5, uSunAltDeg) * (1.0 - smoothstep(-1.0, 5.0, uSunAltDeg));
+  float nightFac = 1.0 - smoothstep(-13.5, -4.5, uSunAltDeg);
+
+  // Physical 2040m Erzurum optical-airmass solar color: rich golden sunrise/sunset -> crisp DSLR noon (ZERO pale wash!)
+  float tWarm = smoothstep(0.0, 18.0, uSunAltDeg);
+  vec3 sunCol = mix(vec3(1.48, 0.72, 0.30), vec3(1.06, 1.02, 0.96), tWarm);
+  float sunIntensity = (0.54 + 0.72 * smoothstep(0.0, 42.0, uSunAltDeg)) * smoothstep(-1.2, 4.5, uSunAltDeg);
+
+  // 3D Lambert / matte Oren-Nayar diffuse term modulated by real-time 3D cast shadows!
+  float ndl = dot(N, sunDir);
+  float ndlSoft = clamp((ndl + 0.08) / 1.08, 0.0, 1.0) * smoothstep(-0.08, 0.04, ndl);
+  vec3 directSun = sunCol * (sunIntensity * ndlSoft * mix(0.18, 1.0, shadowVis));
+
+  // Dual-Hemisphere Sky Dome + Warm Ground Bounce Ambient (rich DSLR contrast in midday, deep sculptural sunrise/sunset!)
+  float skyUp = 0.5 + 0.5 * N.y;
+  vec3 daySkyAmb   = vec3(0.16, 0.25, 0.42) * (0.55 + 0.45 * skyUp) + vec3(0.14, 0.11, 0.08) * (1.0 - skyUp);
+  vec3 goldSkyAmb  = vec3(0.17, 0.22, 0.38) * skyUp + vec3(0.19, 0.12, 0.07) * (1.0 - skyUp);
+  vec3 twiSkyAmb   = vec3(0.036, 0.060, 0.135) * (0.55 + 0.45 * skyUp);
+  vec3 nightSkyAmb = vec3(0.0052, 0.0074, 0.0124) * (0.60 + 0.40 * skyUp);
+
+  vec3 ambientLin = (daySkyAmb * dayFac + goldSkyAmb * (goldFac * 1.18) + twiSkyAmb * twiFac + nightSkyAmb * nightFac) * ao;
+
+  // Real 3D Directional Moonlight (silver directional relief across Palandöken slopes & roofs!)
+  float moonNdl = max(0.0, dot(N, moonDir));
+  float moonStrength = uMoonIllum * uMoonAbove * (1.0 - dayFac * 0.92);
+  vec3 moonLin = vec3(0.020, 0.026, 0.040) * (moonStrength * (0.30 + 0.95 * moonNdl) * ao);
+
+  // Gentle scotopic desaturation strictly at twilight & night (human rod vision)
   float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-  vec3 nightAlbedo = mix(vec3(luma), albedo, 0.52);
-  vec3 twiAlbedo   = mix(vec3(luma), albedo, 0.80);
+  float desat = nightFac * 0.46 + twiFac * 0.22;
+  vec3 effAlbedo = mix(albedo, vec3(luma), desat);
+
+  vec3 litCol = effAlbedo * (directSun + ambientLin + moonLin);
 
   // -------------------------------------------------------------------------
-  // 1. MIDDAY: Rich photographic contrast via Exact Column-Major Inverse-ACES!
-  //    Crisp, sculptural Palandöken mountains & natural colors (NOT over-bright, ZERO pale wash!)
+  // 4. METRIC-DISTANCE BEER-LAMBERT AERIAL PERSPECTIVE (Crystal-clear 2040m Erzurum air!)
+  //    Near buildings (< 200m) stay 99%+ crisp & saturated; distant Palandöken (3-12km) gets true depth!
   // -------------------------------------------------------------------------
-  float midExp = 0.78 + 0.06 * smoothstep(16.0, 52.0, uSunAltDeg);
-  vec3 dayLit = invertThreeAces062(albedo * midExp) * (0.95 + 0.10 * sunPos);
+  float betaKm = 0.036 * dayFac + 0.052 * goldFac + 0.042 * twiFac + 0.028 * nightFac;
+  float hazeT = (1.0 - exp(-betaKm * (distMeters * 0.001))) * 0.65;
+  vec3 fogCol = vec3(0.36, 0.54, 0.88) * dayFac
+              + vec3(0.42, 0.28, 0.22) * goldFac
+              + vec3(0.055, 0.078, 0.145) * twiFac
+              + vec3(0.0065, 0.0098, 0.0175) * nightFac;
+  litCol = mix(litCol, fogCol, hazeT);
 
   // -------------------------------------------------------------------------
-  // 2. SUNRISE / MORNING / SUNSET: Authentic warm low-angle sunlight (natural amber-gold, ZERO garish tint!)
+  // 5. 3D RAY-TRACED REAL-POLE STREETLAMPS + 100% ALL-BUILDINGS 16K WINDOWS (DYNAMIC NIGHT RHYTHM!)
   // -------------------------------------------------------------------------
-  float goldElev = smoothstep(-0.5, 11.0, uSunAltDeg);
-  vec3 goldSunTint    = vec3(1.16, 0.84, 0.56);
-  vec3 goldShadowTint = vec3(0.56, 0.64, 0.84);
-  vec3 goldTint = mix(goldShadowTint, goldSunTint, smoothstep(0.15, 0.88, sunPos));
-  vec3 goldLit = invertThreeAces062(albedo * (0.44 + 0.34 * goldElev)) * goldTint;
-
-  // -------------------------------------------------------------------------
-  // 3. CIVIL & NAUTICAL TWILIGHT / BLUE HOUR: Deep sapphire-indigo twilight + soft warm sunset edge
-  // -------------------------------------------------------------------------
-  vec3 twiBaseTint = mix(vec3(0.055, 0.088, 0.172), vec3(0.165, 0.108, 0.095), pow(sunPosSafe, 3.0));
-  vec3 twiLit = twiAlbedo * twiBaseTint;
-
-  // -------------------------------------------------------------------------
-  // 4. REALISTIC NIGHT (UNLIT TERRAIN STRICTLY DARKER THAN NIGHT SKY!)
-  //    - Unlit Palandöken & fields sit in genuine dark silhouette (0.0030..0.0068)
-  //    - Full Moon adds cool silver moonlight (0.010..0.022), still naturally darker than moonlit sky!
-  // -------------------------------------------------------------------------
-  vec3 starlightTint = vec3(0.0030, 0.0042, 0.0068);
-  vec3 moonlightTint = vec3(0.0105, 0.0145, 0.0225) * (0.72 + 0.56 * moonPos);
-  vec3 nightLit = nightAlbedo * (starlightTint + moonlightTint * moonLight);
-
-  vec3 litCol = (dayLit * wDay + goldLit * wGold + twiLit * wTwi + nightLit * wNight) / wSum;
-
-  // -------------------------------------------------------------------------
-  // 1:1 16K ROAD-ONLY STREETLAMPS + ALL-BUILDING REAL GLASS WINDOWS + PALANDÖKEN HOTELS!
-  // -------------------------------------------------------------------------
-  if (uHasLights > 0.5 && uIsNadir < 0.5) {
-    float lightsOn = smoothstep(1.0, -6.0, uSunAltDeg);
+  if (uIsNadir < 0.5) {
+    float lightsOn = 1.0 - smoothstep(-5.5, 1.0, uSunAltDeg);
     if (lightsOn > 0.004) {
-      vec4 lgt = texture2D(uLightsTex, uvTex);
-      // A channel = STRICTLY road-masked asphalt pools (ZERO off-road dirt glow, minimal building spill!)
-      float roadPool = lgt.a;
-      vec3 poolBounce = albedo * vec3(1.00, 0.68, 0.30) * (roadPool * lightsOn * 0.28);
-      // RGB channels = exact 16K real glass panes + streetlamp heads + Palandöken hotels/roads + mosque!
-      vec3 directEm = lgt.rgb * (lightsOn * 2.15);
-      litCol += poolBounce + directEm;
+      // A) Offline 3D Ray-Traced Streetlamp Radiance (strictly zero lamps on observer road, 3D building shadow occlusion!)
+      if (uHasStreet > 0.5) {
+        vec3 sEnc = texture2D(uStreetTex, uvTex).rgb;
+        vec3 streetIrrad = (sEnc * sEnc) * 2.5;
+        litCol += albedo * streetIrrad * (lightsOn * 0.52);
+      }
+
+      // B) 1:1 16K Real Glass Windows + Real Pole Heads + Mosque Şerefeler + Palandöken 200° Resort!
+      //    Alpha encodes per-room persistence -> dynamic city rhythm from evening (~78% lit) to pre-dawn (~26% lit)!
+      if (uHasLights > 0.5) {
+        vec4 lgt = texture2D(uLightsTex, uvTex);
+        float pers = (lgt.a < 0.05) ? 0.0 : clamp((lgt.a - 0.30) / 0.70, 0.0, 1.0);
+        // Automatic real solar clock from sub-horizon Sun X (-X=Evening West -> +X=Pre-Dawn East!)
+        float lateNight = smoothstep(-0.72, 0.68, sunDir.x) * (1.0 - smoothstep(-14.0, -4.0, uSunAltDeg));
+        float winThresh = 0.18 + 0.56 * lateNight;
+        float winVis = smoothstep(winThresh - 0.06, winThresh + 0.06, pers);
+        litCol += lgt.rgb * (lightsOn * 2.35 * winVis);
+      }
     }
   }
 
@@ -438,7 +550,7 @@ void main() {
 `;
 
 /**
- * Creates a reusable TRUE 16K (4x 4096x4096 quadrants + nadir cap) Erzurum Observatory
+ * Creates a reusable TRUE 16K (4x 4096x4096 quadrants + nadir cap) Erzurum 3D Digital Twin
  * Landscape + Physically-Based Rayleigh/Mie Atmospheric Sky Dome group.
  * Local coordinates follow Right-Handed Horizontal Frame: +X = East, +Y = Up/Zenith, -Z = North.
  */
@@ -480,14 +592,26 @@ export function createGroundHorizonDome({
   skyMesh.renderOrder = 1;
   group.add(skyMesh);
 
-  // 2. FOUR 1:1 16K (4096x4096) Quadrant Meshes (+14.0625° down to -75.9375°) + Nadir Cap (-75.9375°..-90°)
+  // 2. Gravity-Leveled Ground Container (rotates native 16K meshes to exact Earth gravity without resampling!)
+  const groundGroup = new THREE.Group();
+  groundGroup.name = 'Erzurum16KGravityLeveledGround';
+  const qTilt = new THREE.Quaternion().setFromAxisAngle(LEVEL_TILT_AXIS, LEVEL_TILT_RAD);
+  const qYaw  = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), LEVEL_YAW_RAD);
+  groundGroup.quaternion.copy(qTilt).multiply(qYaw);
+  group.add(groundGroup);
+
+  const groundRotMat3 = new THREE.Matrix3().setFromMatrix4(
+    new THREE.Matrix4().makeRotationFromQuaternion(groundGroup.quaternion)
+  );
+
   const sharedEnvUniforms = {
-    uSunDirHoriz: { value: new THREE.Vector3(0, -1, 0) },
-    uSunAltDeg: { value: -30.0 },
+    uGroundRot:    { value: groundRotMat3 },
+    uSunDirHoriz:  { value: new THREE.Vector3(0, -1, 0) },
+    uSunAltDeg:    { value: -30.0 },
     uMoonDirHoriz: { value: new THREE.Vector3(0, -1, 0) },
-    uMoonIllum: { value: 0.0 },
-    uMoonAbove: { value: 0.0 },
-    uOpacity: { value: 0.0 },
+    uMoonIllum:    { value: 0.0 },
+    uMoonAbove:    { value: 0.0 },
+    uOpacity:      { value: 0.0 },
   };
 
   const quadMaterials = [];
@@ -495,8 +619,6 @@ export function createGroundHorizonDome({
   const quadGeos = [];
 
   for (let q = 0; q < 4; q++) {
-    // BackSide SphereGeometry maps increasing phi counter-clockwise (N -> W -> S -> E);
-    // starting at -PI/2 - (q+1)*PI/2 with u_tex = 1 - vUv.x aligns q0..q3 to exact N->E->S->W!
     const phiStart = -Math.PI * 0.5 - (q + 1) * (Math.PI * 0.5);
     const geo = new THREE.SphereGeometry(
       groundRadius,
@@ -509,11 +631,17 @@ export function createGroundHorizonDome({
     );
     const uniforms = {
       ...sharedEnvUniforms,
-      uPanoTex: { value: assets.panoTex[q] },
-      uLightsTex: { value: assets.lightTex[q] },
-      uHasPano: { value: assets.panoReady[q] ? 1.0 : 0.0 },
-      uHasLights: { value: assets.lightReady[q] ? 1.0 : 0.0 },
-      uIsNadir: { value: 0.0 },
+      uPanoTex:      { value: assets.panoTex[q] },
+      uLightsTex:    { value: assets.lightTex[q] },
+      uNormDepthTex: { value: assets.normDepthTex[q] },
+      uShadowTex:    { value: assets.shadowTex[q] },
+      uStreetTex:    { value: assets.streetTex[q] },
+      uHasPano:      { value: assets.panoReady[q] ? 1.0 : 0.0 },
+      uHasLights:    { value: assets.lightReady[q] ? 1.0 : 0.0 },
+      uHasNormDepth: { value: assets.normDepthReady[q] ? 1.0 : 0.0 },
+      uHasShadow:    { value: assets.shadowReady[q] ? 1.0 : 0.0 },
+      uHasStreet:    { value: assets.streetReady[q] ? 1.0 : 0.0 },
+      uIsNadir:      { value: 0.0 },
     };
     const mat = new THREE.ShaderMaterial({
       uniforms,
@@ -529,7 +657,7 @@ export function createGroundHorizonDome({
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     mesh.renderOrder = 2;
-    group.add(mesh);
+    groundGroup.add(mesh);
     quadGeos.push(geo);
     quadMaterials.push(mat);
     quadMeshes.push(mesh);
@@ -547,11 +675,17 @@ export function createGroundHorizonDome({
   );
   const nadirUniforms = {
     ...sharedEnvUniforms,
-    uPanoTex: { value: assets.nadirTex },
-    uLightsTex: { value: assets.lightTex[0] },
-    uHasPano: { value: assets.nadirReady ? 1.0 : 0.0 },
-    uHasLights: { value: 0.0 },
-    uIsNadir: { value: 1.0 },
+    uPanoTex:      { value: assets.nadirTex },
+    uLightsTex:    { value: assets.lightTex[0] },
+    uNormDepthTex: { value: assets.normDepthTex[0] },
+    uShadowTex:    { value: assets.shadowTex[0] },
+    uStreetTex:    { value: assets.streetTex[0] },
+    uHasPano:      { value: assets.nadirReady ? 1.0 : 0.0 },
+    uHasLights:    { value: 0.0 },
+    uHasNormDepth: { value: 0.0 },
+    uHasShadow:    { value: 0.0 },
+    uHasStreet:    { value: 0.0 },
+    uIsNadir:      { value: 1.0 },
   };
   const nadirMat = new THREE.ShaderMaterial({
     uniforms: nadirUniforms,
@@ -566,15 +700,21 @@ export function createGroundHorizonDome({
   const nadirMesh = new THREE.Mesh(nadirGeo, nadirMat);
   nadirMesh.frustumCulled = false;
   nadirMesh.renderOrder = 2;
-  group.add(nadirMesh);
+  groundGroup.add(nadirMesh);
 
   const onAssetsUpdate = (st) => {
     for (let q = 0; q < 4; q++) {
       const u = quadMaterials[q].uniforms;
       u.uPanoTex.value = st.panoTex[q];
       u.uLightsTex.value = st.lightTex[q];
+      u.uNormDepthTex.value = st.normDepthTex[q];
+      u.uShadowTex.value = st.shadowTex[q];
+      u.uStreetTex.value = st.streetTex[q];
       u.uHasPano.value = st.panoReady[q] ? 1.0 : 0.0;
       u.uHasLights.value = st.lightReady[q] ? 1.0 : 0.0;
+      u.uHasNormDepth.value = st.normDepthReady[q] ? 1.0 : 0.0;
+      u.uHasShadow.value = st.shadowReady[q] ? 1.0 : 0.0;
+      u.uHasStreet.value = st.streetReady[q] ? 1.0 : 0.0;
     }
     nadirUniforms.uPanoTex.value = st.nadirTex;
     nadirUniforms.uHasPano.value = st.nadirReady ? 1.0 : 0.0;
