@@ -70,10 +70,12 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   // Physical 360° Real Erzurum Observatory Panorama & Rayleigh/Mie Atmospheric Sky Dome (Ground Mode ONLY!)
   // Placed at 250 / 265 units around camera (strictly IN FRONT of Moon at 1106, Sun, Planets, Stars!)
   const maxAnisoInit = renderer && renderer.capabilities ? renderer.capabilities.getMaxAnisotropy() : 8;
+  const maxTexSizeInit = renderer && renderer.capabilities ? renderer.capabilities.maxTextureSize : 8192;
   const groundHorizon = createGroundHorizonDome({
     groundRadius: 250.0,
     skyRadius: 265.0,
     maxAnisotropy: maxAnisoInit,
+    maxTextureSize: maxTexSizeInit,
   });
   scene.add(groundHorizon.group);
 

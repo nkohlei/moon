@@ -29,8 +29,9 @@ import * as THREE from 'three';
  *   - Completely hidden (`visible = false`) in Space Telescope Mode and Main Space View.
  */
 
-const PANO_URL = '/erzurum_360.webp?v=2';
-const NIGHT_LIGHTS_URL = '/erzurum_night_lights.webp?v=2';
+const PANO_URL_8K = '/erzurum_360_8k.webp?v=3';
+const PANO_URL_4K = '/erzurum_360.webp?v=3';
+const NIGHT_LIGHTS_URL = '/erzurum_night_lights.webp?v=3';
 
 // Shared texture cache so Moon Telescope (spaceEnvironment.js) and Planet/ISS Telescope
 // (targetDetailRenderer.js) share ONE GPU upload with zero duplicate downloads!
@@ -44,7 +45,7 @@ function createFallbackTexture(r, g, b, a) {
   return tex;
 }
 
-function getSharedPanoramaAssets(maxAnisotropy = 8) {
+function getSharedPanoramaAssets(maxAnisotropy = 8, maxTextureSize = 8192) {
   if (sharedAssets) {
     if (sharedAssets.panoReady && maxAnisotropy > sharedAssets.panoTex.anisotropy) {
       sharedAssets.panoTex.anisotropy = maxAnisotropy;
@@ -55,10 +56,13 @@ function getSharedPanoramaAssets(maxAnisotropy = 8) {
 
   const fallbackPano = createFallbackTexture(20, 24, 28, 0);
   const fallbackLights = createFallbackTexture(0, 0, 0, 255);
+  const use8k = maxTextureSize >= 8192;
 
   const state = {
     panoTex: fallbackPano,
     lightsTex: fallbackLights,
+    panoWidth: use8k ? 8192 : 4096,
+    panoHeight: use8k ? 4096 : 2048,
     panoReady: false,
     lightsReady: false,
     listeners: new Set(),
@@ -70,28 +74,33 @@ function getSharedPanoramaAssets(maxAnisotropy = 8) {
 
   const loader = new THREE.TextureLoader();
 
+  const onPanoLoaded = (tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    // LinearFilter without mipmaps eliminates the classic atan(x,-z) North-seam mip-jump line
+    // while preserving 100% razor-sharp native 8K optical detail across 1x-400x viewing!
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = Math.max(1, maxAnisotropy);
+    tex.needsUpdate = true;
+    state.panoTex = tex;
+    state.panoWidth = tex.image?.width || (use8k ? 8192 : 4096);
+    state.panoHeight = tex.image?.height || (use8k ? 4096 : 2048);
+    state.panoReady = true;
+    notify();
+  };
+
   loader.load(
-    PANO_URL,
-    (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      // LinearFilter without mipmaps eliminates the classic atan(x,-z) North-seam mip-jump line
-      // while preserving 100% razor-sharp native 2048x1024 detail across 1x-400x viewing!
-      tex.generateMipmaps = false;
-      tex.minFilter = THREE.LinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.anisotropy = Math.max(1, maxAnisotropy);
-      tex.needsUpdate = true;
-      state.panoTex = tex;
-      state.panoWidth = tex.image?.width || 4096;
-      state.panoHeight = tex.image?.height || 2048;
-      state.panoReady = true;
-      notify();
-    },
+    use8k ? PANO_URL_8K : PANO_URL_4K,
+    onPanoLoaded,
     undefined,
     () => {
-      // Keep seamless procedural silhouette fallback if texture fails to load
+      // Fallback cleanly to 4K WebP if 8K fails on constrained mobile devices
+      if (use8k) {
+        loader.load(PANO_URL_4K, onPanoLoaded, undefined, () => {});
+      }
     }
   );
 
@@ -382,21 +391,18 @@ void main() {
     vec3 avgN = (nN + nS + nE + nW) * 0.25;
     // Adaptive weight weakens sharpening on already-clipped high-contrast edges -> zero white halos!
     float localSpan = dot(mx - mn, vec3(0.333));
-    float casStrength = (0.48 - 0.28 * smoothstep(0.15, 0.55, localSpan)) * interiorMask;
-    albedo = clamp(albedo + (albedo - avgN) * casStrength, mn * 0.92, mx * 1.06 + vec3(0.004));
+    float casStrength = (0.24 - 0.14 * smoothstep(0.15, 0.55, localSpan)) * interiorMask;
+    albedo = clamp(albedo + (albedo - avgN) * casStrength, mn * 0.96, mx * 1.03 + vec3(0.002));
   }
 
-  // Subtle world-projected physical surface micro-detail (gives native screen-res tactile crispness
-  // on asphalt road, dirt shoulder & green meadow even when looking down or zooming in 2x-6x!)
-  if (elev < -0.02) {
-    // Project ray onto flat ground plane (y = -1.65m eye height) so asphalt/grass micro-grain has
-    // TRUE perspective foreshortening instead of stretching at the nadir!
-    vec2 groundXZ = d.xz / max(0.035, -d.y);
-    float distScale = 1.0 / (1.0 + length(groundXZ) * 0.08);
-    float g1 = vnoise2(groundXZ * 22.0) - 0.5;
-    float g2 = vnoise2(groundXZ * 68.0 + 13.7) - 0.5;
-    float micro = (g1 * 0.58 + g2 * 0.42) * smoothstep(-0.02, -0.10, elev) * distScale;
-    albedo = max(vec3(0.0), albedo * (1.0 + micro * 0.19));
+  // Ultra-subtle world-projected micro-grain strictly in the deep nadir asphalt below observer
+  if (elev < -0.18) {
+    vec2 groundXZ = d.xz / max(0.04, -d.y);
+    float distScale = 1.0 / (1.0 + length(groundXZ) * 0.12);
+    float g1 = vnoise2(groundXZ * 28.0) - 0.5;
+    float g2 = vnoise2(groundXZ * 84.0 + 13.7) - 0.5;
+    float micro = (g1 * 0.55 + g2 * 0.45) * smoothstep(-0.18, -0.45, elev) * distScale;
+    albedo = max(vec3(0.0), albedo * (1.0 + micro * 0.08));
   }
 
   float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
@@ -482,12 +488,13 @@ export function createGroundHorizonDome({
   groundRadius = 4.2,
   skyRadius = 4.5,
   maxAnisotropy = 8,
+  maxTextureSize = 8192,
 } = {}) {
   const group = new THREE.Group();
   group.name = 'GroundHorizonAndAtmosphereDome';
   group.visible = false;
 
-  const assets = getSharedPanoramaAssets(maxAnisotropy);
+  const assets = getSharedPanoramaAssets(maxAnisotropy, maxTextureSize);
 
   const skyGeo = new THREE.SphereGeometry(skyRadius, 64, 40);
   const skyUniforms = {
