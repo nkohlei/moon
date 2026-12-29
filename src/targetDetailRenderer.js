@@ -137,12 +137,13 @@ export function createTargetDetailRenderer(renderer = null) {
   const { skyGroup: starDome, realStars, realPlanets, deepSky } = buildRealCelestialSky(pixelRatio);
   targetScene.add(starDome);
 
-  // Physical 360° Ground Horizon & Directional Rayleigh/Mie Atmospheric Sky Dome (Ground Mode ONLY!)
+  // Physical 360° Real Erzurum Observatory Panorama & Rayleigh/Mie Atmospheric Sky Dome (Ground Mode ONLY!)
   // Ground (4.2) & Atmosphere (4.5) sit strictly IN FRONT of ISS (6.0), Moon (8.0), Planets (10..15.5),
   // Sun (26.0), Milky Way (132.0), and 118,216 Stars (135.0) for authentic daytime sky & horizon occlusion!
   const groundHorizon = createGroundHorizonDome({
     groundRadius: 4.2,
     skyRadius: 4.5,
+    maxAnisotropy,
   });
   targetScene.add(groundHorizon.group);
 

@@ -67,11 +67,13 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   });
   celestialSkyGroup.add(deepSky.group);
 
-  // Physical 360° Ground Horizon & Rayleigh/Mie Atmospheric Sky Dome (active ONLY in Ground Moon Telescope Mode!)
+  // Physical 360° Real Erzurum Observatory Panorama & Rayleigh/Mie Atmospheric Sky Dome (Ground Mode ONLY!)
   // Placed at 250 / 265 units around camera (strictly IN FRONT of Moon at 1106, Sun, Planets, Stars!)
+  const maxAnisoInit = renderer && renderer.capabilities ? renderer.capabilities.getMaxAnisotropy() : 8;
   const groundHorizon = createGroundHorizonDome({
     groundRadius: 250.0,
     skyRadius: 265.0,
+    maxAnisotropy: maxAnisoInit,
   });
   scene.add(groundHorizon.group);
 
@@ -88,7 +90,6 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
   // Simultaneous 3D Solar System Planet Rigs inside celestialSkyGroup (Mercury..Neptune + Saturn Rings
   // + Jupiter's 4 Galilean Moons): automatically resolve into crisp 3D planets in Moon Telescope Mode
   // (e.g. Lunar Occultation of Saturn/Jupiter/Mars) or Main Space telephoto zoom!
-  const maxAnisoInit = renderer && renderer.capabilities ? renderer.capabilities.getMaxAnisotropy() : 8;
   const planetRigs3D = createSolarSystemPlanetRigs({
     maxAnisotropy: maxAnisoInit,
     sphereWidthSegs: 112,

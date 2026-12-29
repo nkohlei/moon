@@ -29,7 +29,7 @@ const FIELD_STOP_FRAC = 0.915;// Circular eyepiece diameter as fraction of min v
 const MIN_MAG = 1;
 const GROUND_MAX_MAG = 400;
 const SPACE_MAX_MAG = 4000;
-const MIN_GROUND_ALT_RAD = THREE.MathUtils.degToRad(-2.5); // Ground Telescope lowers cleanly to physical Earth horizon!
+const MIN_GROUND_ALT_RAD = THREE.MathUtils.degToRad(-32.0); // Ground Telescope lets you look smoothly down across the 360° Erzurum street & meadow!
 const RAD2DEG = 180 / Math.PI;
 const DEG2RAD = Math.PI / 180;
 
@@ -80,32 +80,14 @@ export function createTelescopeController({
   let slewOffsetRightRad = 0;
   let slewOffsetUpRad = 0;
 
-  // Observer coordinates & metadata (defaults to user's GPS location on telescope entry!)
-  let siteId = 'gps';
-  let observerName = 'GPS Konumum';
-  let observerLat = 41.0082;
-  let observerLon = 28.9784;
-  let observerElevM = 40;
-  let customLocation = false;
+  // Observer coordinates & metadata (defaults to exact 360° Erzurum Observatory site: 39.880030°N, 41.279779°E, 2040m!)
+  let siteId = 'erzurum';
+  let observerName = 'Erzurum · 2040 m';
+  let observerLat = 39.88003023;
+  let observerLon = 41.27977908;
+  let observerElevM = 2040;
+  let customLocation = true;
   let hasGpsFix = false;
-
-  // Hydrate last granted GPS fix immediately for instant Frame-0 positioning while live GPS refreshes
-  try {
-    const savedGps = localStorage.getItem('seleno_gps_location');
-    if (savedGps) {
-      const parsed = JSON.parse(savedGps);
-      const lat = Number(parsed?.lat);
-      const lon = Number(parsed?.lon);
-      if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 89.5 && Math.abs(lon) <= 180) {
-        observerLat = lat;
-        observerLon = lon;
-        observerElevM = Number.isFinite(Number(parsed?.elevM)) ? Number(parsed.elevM) : 0;
-        hasGpsFix = true;
-      }
-    }
-  } catch (_) {
-    // Ignore storage access errors in private browsing
-  }
   let lastDriftRateArcsecPerSec = 14.2;
   let lastDriftCalcMs = 0;
 

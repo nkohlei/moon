@@ -667,7 +667,9 @@ export function createTelescopeHUD({
 
     const displayLocName = state.siteId === 'gps' && state.hasGpsFix
       ? getGpsBtnDefaultLabel(lang)
-      : (state.observerName || (lang === 'tr' ? 'Özel Konum' : 'Custom Location'));
+      : state.siteId === 'erzurum'
+        ? (lang === 'tr' ? 'Erzurum · 2040 m' : 'Erzurum · 2040 m')
+        : (state.observerName || (lang === 'tr' ? 'Özel Konum' : 'Custom Location'));
 
     if (activeLocNameEl) {
       activeLocNameEl.textContent = displayLocName;

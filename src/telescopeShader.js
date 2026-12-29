@@ -613,10 +613,10 @@ export function createTelescopePostProcessor(renderer) {
       : 0.0;
     uniforms.uDispersionStrength.value = lowDisp * lowDisp * 0.0014 * Math.min(1.5, magBoost);
 
-    // Low-altitude Rayleigh horizon reddening (< 14 deg, zero in Space mode)
+    // Low-altitude Rayleigh horizon reddening (< 14 deg, zero in Space mode or 1x panoramic ground view)
     const viewAboveHorizon = effAltDeg > -1.0;
     uniforms.uHorizonExtinction.value = !spaceMode && viewAboveHorizon
-      ? THREE.MathUtils.clamp((14 - Math.max(0, effAltDeg)) / 14, 0, 1) * 0.45 * (0.35 + 0.65 * lowMagSeeingTaper)
+      ? THREE.MathUtils.clamp((14 - Math.max(0, effAltDeg)) / 14, 0, 1) * 0.45 * lowMagSeeingTaper
       : 0.0;
 
     // Real observer solar altitude -> night / twilight / daytime sky (zero in Space mode)
@@ -627,8 +627,8 @@ export function createTelescopePostProcessor(renderer) {
         (1.0 - THREE.MathUtils.smoothstep(sunAltitudeDeg, -1, 8));
     uniforms.uDaySkyFactor.value = dayF;
     uniforms.uTwilightFactor.value = twiF;
-    // Only dim if sightline is actually peering below ground (-3°), never when freely exploring open sky!
-    uniforms.uBelowHorizon.value = !spaceMode && effAltDeg < -3.0 ? 1.0 : 0.0;
+    // Physical 360° ground panorama naturally blocks below-horizon celestial bodies; never dim panoramic ground views!
+    uniforms.uBelowHorizon.value = !spaceMode && effAltDeg < -38.0 ? 1.0 : 0.0;
 
     // Subtle Ground CMOS thermal/read floor ONLY when Atmospheric Turbulence is active (strictly 0.0 when OFF or Space!)
     uniforms.uGroundReadNoise.value = (!spaceMode && seeingEnabled)
