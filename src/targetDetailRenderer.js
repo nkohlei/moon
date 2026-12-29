@@ -652,54 +652,54 @@ export function createTargetDetailRenderer(renderer = null) {
       sunTargetGroup.visible = false;
     }
 
-    // 5. Unified Photometric Starfield + Planets (EXACT same Pogson magLimit!), Scintillation,
-    //    Real Milky Way, 283 Real DSOs, & Photorealistic 3-Layer Earth Landscape + Lunar Aureole!
+    // 5. Unified Photometric Starfield + Planets (ZERO stars & ZERO planets in bright daylight Ground Mode!
+    //    Only the real Sun & Moon appear in daytime blue sky!), Scintillation, Real Milky Way & 16K Erzurum Dome!
     const pr = renderer ? renderer.getPixelRatio() : pixelRatio;
     const sunAltDeg = Number.isFinite(targetTelemetry.sunAltitudeDeg) ? targetTelemetry.sunAltitudeDeg : -30;
     const magGain = Math.log2(Math.max(1, magnification)) * 0.65;
-    const daySkyExt = spaceMode ? 0.0 : THREE.MathUtils.smoothstep(sunAltDeg, -10, 6);
-    const deepNight = spaceMode ? 1.0 : (1.0 - THREE.MathUtils.smoothstep(sunAltDeg, -14, -3));
+    const starDayMask = spaceMode ? 1.0 : (1.0 - THREE.MathUtils.smoothstep(sunAltDeg, -9.5, -2.5));
+    const planetDayMask = spaceMode ? 1.0 : (1.0 - THREE.MathUtils.smoothstep(sunAltDeg, -5.5, 0.0));
+    const daySkyExt = spaceMode ? 0.0 : THREE.MathUtils.smoothstep(sunAltDeg, -10.0, 2.0);
+    const deepNight = spaceMode ? 1.0 : (1.0 - THREE.MathUtils.smoothstep(sunAltDeg, -14.0, -4.5));
 
     // At 1x dark sky: magLimit ≈ 6.35 (authentic pristine naked-eye limit -> Uranus +5.7 faint, Neptune +7.8 invisible!)
     // At 7x binoculars: ~8.2 -> Neptune +7.8 emerges! At 50x-400x: deepens to 10.5-12.5!
     const skyMagLim = THREE.MathUtils.clamp(
-      6.35 + magGain + starExposureDeltaEV * 0.90 + (spaceMode ? 1.1 : 0.0) - daySkyExt * 8.2,
+      6.35 + magGain + starExposureDeltaEV * 0.90 + (spaceMode ? 1.1 : 0.0) - daySkyExt * 9.5,
       -2.8,
       13.6
     );
     const skyGain = THREE.MathUtils.clamp(
-      (1.05 + starExposureDeltaEV * 0.30 + (spaceMode ? 0.15 : 0.0)) * (1.0 - daySkyExt * 0.55),
-      0.28,
+      (1.05 + starExposureDeltaEV * 0.30 + (spaceMode ? 0.15 : 0.0)) * (1.0 - daySkyExt * 0.65),
+      0.15,
       2.35
     );
-    const skyOp = THREE.MathUtils.clamp(
-      (0.92 + starExposureDeltaEV * 0.10) * (1.0 - daySkyExt * 0.65),
-      0.10,
-      1.0
-    );
+    const starOp = THREE.MathUtils.clamp((0.92 + starExposureDeltaEV * 0.10) * starDayMask, 0.0, 1.0);
+    const planetOp = THREE.MathUtils.clamp((0.96 + starExposureDeltaEV * 0.06) * planetDayMask, 0.0, 1.0);
     const wideBoost = 1.0 - THREE.MathUtils.smoothstep(magnification, 2.0, 20.0);
 
     realStars.uniforms.uPixelRatio.value = pr;
     realStars.uniforms.uPointScale.value = capturePointScale;
     realStars.uniforms.uMagLimit.value = skyMagLim;
     realStars.uniforms.uExposureGain.value = skyGain * (capturePointScale > 1.05 ? 1.22 : 1.0);
-    realStars.uniforms.uOpacity.value = skyOp;
+    realStars.uniforms.uOpacity.value = starOp;
     realStars.uniforms.uZenithWorld.value.set(0, 1, 0);
     realStars.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
     realStars.uniforms.uScintillation.value = !spaceMode && seeingEnabled
       ? (0.75 + wideBoost * 0.25) * THREE.MathUtils.clamp(seeingScale, 0.2, 1.8)
       : 0.0;
     realStars.uniforms.uTime.value = timeSec;
-    realStars.points.visible = skyOp > 0.02;
+    realStars.points.visible = starOp > 0.008;
 
-    // Planets share the EXACT SAME uMagLimit & atmospheric extinction (NO twinkling -> steady planetary glow!)
+    // Planets fade completely out in daytime blue sky (only Sun & Moon appear in daylight!)
     realPlanets.uniforms.uPixelRatio.value = pr;
     realPlanets.uniforms.uPointScale.value = capturePointScale;
     realPlanets.uniforms.uMagLimit.value = skyMagLim;
     realPlanets.uniforms.uExposureGain.value = skyGain * (capturePointScale > 1.05 ? 1.22 : 1.0);
-    realPlanets.uniforms.uOpacity.value = Math.min(1.0, Math.max(0.45, skyOp));
+    realPlanets.uniforms.uOpacity.value = planetOp;
     realPlanets.uniforms.uZenithWorld.value.set(0, 1, 0);
     realPlanets.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
+    realPlanets.points.visible = planetOp > 0.008;
 
     // Subtle, realistic Milky Way & DSOs (never loud bright clouds at 1x!)
     const mwStrength = deepNight * (0.052 + wideBoost * 0.032 + (spaceMode ? 0.035 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starExposureDeltaEV * 0.35), 0.4, 2.0);
@@ -807,11 +807,21 @@ export function createTargetDetailRenderer(renderer = null) {
     }
   }
 
+  function getSunWorldPosition(target = new THREE.Vector3()) {
+    return target.copy(_sunDirHoriz).multiplyScalar(D_SUN);
+  }
+
+  function getSunDirectionHoriz(target = new THREE.Vector3()) {
+    return target.copy(_sunDirHoriz);
+  }
+
   return {
     scene: targetScene,
     camera: targetCamera,
     updateTargetScene,
     setCapturePointScale,
+    getSunWorldPosition,
+    getSunDirectionHoriz,
     getISSModelStatus: () => issModelStatus,
   };
 }

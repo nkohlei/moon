@@ -155,25 +155,30 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       // Exact SAME unified Pogson limiting magnitude curve as targetDetailRenderer.js:
       //   1x dark sky: ~6.35 mag (Uranus +5.7 faint, Neptune +7.8 invisible!)
       //   7x binoculars: ~8.2 mag; 50x-400x: deepens up to 12.5-13.6 mag!
+      // DAYTIME REALISM (Ground Mode): ZERO stars & ZERO planets visible in bright daylight sky!
+      // Only the Sun and Moon shine in daytime; stars & planets fade out cleanly during twilight!
       const magGain = Math.log2(Math.max(1, magnification)) * 0.65;
-      const daySkyExt = spaceMode ? 0.0 : THREE.MathUtils.smoothstep(sunAltDeg, -10, 6);
-      const deepNight = spaceMode ? 1.0 : (1.0 - THREE.MathUtils.smoothstep(sunAltDeg, -14, -3));
+      const starDayMask = spaceMode ? 1.0 : (1.0 - THREE.MathUtils.smoothstep(sunAltDeg, -9.5, -2.5));
+      const planetDayMask = spaceMode ? 1.0 : (1.0 - THREE.MathUtils.smoothstep(sunAltDeg, -5.5, 0.0));
+      const daySkyExt = spaceMode ? 0.0 : THREE.MathUtils.smoothstep(sunAltDeg, -10.0, 2.0);
+      const deepNight = spaceMode ? 1.0 : (1.0 - THREE.MathUtils.smoothstep(sunAltDeg, -14.0, -4.5));
 
-      const rawLim = 6.35 + magGain + starEv * 0.90 + (spaceMode ? 1.1 : 0.0) - daySkyExt * 8.2;
+      const rawLim = 6.35 + magGain + starEv * 0.90 + (spaceMode ? 1.1 : 0.0) - daySkyExt * 9.5;
       const magLimit = THREE.MathUtils.clamp(rawLim, -2.8, 13.6);
       const captureLumaBoost = capturePointScale > 1.05 ? 1.22 : 1.0;
       const expGain = THREE.MathUtils.clamp(
-        (1.05 + starEv * 0.30 + (spaceMode ? 0.15 : 0.0)) * (1.0 - daySkyExt * 0.55) * captureLumaBoost,
-        0.28,
+        (1.05 + starEv * 0.30 + (spaceMode ? 0.15 : 0.0)) * (1.0 - daySkyExt * 0.65) * captureLumaBoost,
+        0.15,
         3.1
       );
-      const overallOp = THREE.MathUtils.clamp((0.92 + starEv * 0.10) * (1.0 - daySkyExt * 0.65), 0.10, 1.0);
+      const starOp = THREE.MathUtils.clamp((0.92 + starEv * 0.10) * starDayMask, 0.0, 1.0);
+      const planetOp = THREE.MathUtils.clamp((0.96 + starEv * 0.06) * planetDayMask, 0.0, 1.0);
       const wideBoost = 1.0 - THREE.MathUtils.smoothstep(magnification, 2.0, 20.0);
 
       realStars.uniforms.uPixelRatio.value = pr;
       realStars.uniforms.uMagLimit.value = magLimit;
       realStars.uniforms.uExposureGain.value = expGain;
-      realStars.uniforms.uOpacity.value = overallOp;
+      realStars.uniforms.uOpacity.value = starOp;
       realStars.uniforms.uPointScale.value = capturePointScale;
       if (zenithScene) realStars.uniforms.uZenithWorld.value.copy(zenithScene).normalize();
       realStars.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
@@ -181,16 +186,16 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
         ? (0.75 + wideBoost * 0.25) * THREE.MathUtils.clamp(seeingScale, 0.2, 1.8)
         : 0.0;
       realStars.uniforms.uTime.value = timeSec;
-      realStars.points.visible = overallOp > 0.02;
+      realStars.points.visible = starOp > 0.008;
 
       realPlanets.uniforms.uPixelRatio.value = pr;
       realPlanets.uniforms.uMagLimit.value = magLimit;
       realPlanets.uniforms.uExposureGain.value = expGain;
-      realPlanets.uniforms.uOpacity.value = Math.min(1.0, Math.max(0.45, overallOp));
+      realPlanets.uniforms.uOpacity.value = planetOp;
       realPlanets.uniforms.uPointScale.value = capturePointScale;
       if (zenithScene) realPlanets.uniforms.uZenithWorld.value.copy(zenithScene).normalize();
       realPlanets.uniforms.uAtmExtinction.value = spaceMode ? 0.0 : 1.0;
-      realPlanets.points.visible = true;
+      realPlanets.points.visible = planetOp > 0.008;
 
       // Subtle, realistic Milky Way & DSOs (never loud neon clouds! Faint naked-eye whisper at 1x, emerging gently in telescope)
       const mwStrength = deepNight * (0.052 + wideBoost * 0.032 + (spaceMode ? 0.035 : 0.0)) * THREE.MathUtils.clamp(Math.pow(2, starEv * 0.35), 0.4, 2.0);
@@ -343,6 +348,17 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     celestialSkyGroup.updateMatrixWorld(true);
 
     if (!lastPlanetsState.length) return [];
+
+    // Daytime Ground Mode realism: hide faint background 3D planets in broad daylight at wide naked-eye views!
+    if (
+      telescopeOpticsOverride &&
+      !telescopeOpticsOverride.spaceMode &&
+      (telescopeOpticsOverride.sunAltDeg ?? -30) > 0.5 &&
+      (telescopeOpticsOverride.magnification ?? 50) < 25
+    ) {
+      planetRigs3D.hideAll();
+      return [];
+    }
 
     cam.updateMatrixWorld();
     _projScreenMat.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);

@@ -20,6 +20,7 @@ import { createTelescopeCameraController } from './telescopeCamera.js';
 import { createSkyDomeView } from './skyDomeView.js';
 import { createISSTracker } from './issTracker.js';
 import { createTargetDetailRenderer } from './targetDetailRenderer.js';
+import { getErzurumHorizonElevDeg } from './horizonDome.js';
 import './style.css';
 
 // --- CONFIGURATION ---
@@ -1357,8 +1358,59 @@ function animate() {
       if (skyDomeView) skyDomeView.update(scopeFrame, simDate, now);
       if (!domeOpen) {
         telescopePost.render(activeScene, activeCam);
+
+        // Render the exact Main-Space-style photographic Sun & optical flare in Telescope Mode,
+        // physically eclipsed behind the real 16K Erzurum roofs & Palandöken peaks via our 360° horizon profile!
+        if (lensFlare && sunSystem) {
+          const isSpacePlat = scopeFrame.platformMode === 'space';
+          const telSunPos = _sunPos;
+          let sunAzDeg = 0;
+          let sunAltDeg = Number.isFinite(scopeFrame.telemetry?.sunAltitudeDeg)
+            ? scopeFrame.telemetry.sunAltitudeDeg
+            : -30;
+
+          if (isMoonTarget) {
+            sunSystem.getSunWorldPosition(telSunPos);
+            const topo = scopeFrame.telemetry;
+            const sDir = currentEphemeris?.sunFromEarthDirScene;
+            if (topo && sDir) {
+              const sE = sDir.dot(topo.eastTangentScene);
+              const sN = sDir.dot(topo.northTangentScene);
+              const sU = THREE.MathUtils.clamp(sDir.dot(topo.zenithScene), -1, 1);
+              sunAzDeg = (((Math.atan2(sE, sN) * 180) / Math.PI) % 360 + 360) % 360;
+              sunAltDeg = (Math.asin(sU) * 180) / Math.PI;
+            }
+          } else if (targetDetailRenderer && targetDetailRenderer.getSunWorldPosition) {
+            targetDetailRenderer.getSunWorldPosition(telSunPos);
+            const sh = targetDetailRenderer.getSunDirectionHoriz();
+            sunAzDeg = (((Math.atan2(sh.x, -sh.z) * 180) / Math.PI) % 360 + 360) % 360;
+            sunAltDeg = (Math.asin(THREE.MathUtils.clamp(sh.y, -1, 1)) * 180) / Math.PI;
+          }
+
+          let horizonVis = 1.0;
+          if (!isSpacePlat) {
+            const hElev = getErzurumHorizonElevDeg(sunAzDeg);
+            horizonVis = THREE.MathUtils.smoothstep(sunAltDeg, hElev - 0.32, hElev + 0.32);
+          }
+
+          const camProf = telescopeCamera ? telescopeCamera.getShaderProfile() : null;
+          const isCircularEyepiece = !isSpacePlat && !(camProf && camProf.enabled) && scopeFrame.magnification > 8.5;
+          const clipCircleRadiusPx = isCircularEyepiece
+            ? Math.min(window.innerWidth, window.innerHeight) * 0.4575
+            : 0;
+
+          activeCam.updateMatrixWorld();
+          lensFlare.update(activeCam, telSunPos, {
+            skipMoonMask: !isMoonTarget,
+            horizonVis,
+            clipCircleRadiusPx,
+          });
+        }
+
         if (telescopeHUD) telescopeHUD.updateTelemetry(scopeFrame, now);
         if (telescopeCamera) telescopeCamera.updateHistogram(scopeFrame, now);
+      } else if (lensFlare && lensFlare.clear) {
+        lensFlare.clear();
       }
       return;
     }

@@ -541,18 +541,42 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
   }
 
   // Shared optical renderer (draws onto either live viewport ctx or a native 4K crop capture canvas!)
-  function renderOptics(targetCtx, targetW, targetH, camera, sunWorldPos, cropRect = null) {
+  function renderOptics(targetCtx, targetW, targetH, camera, sunWorldPos, cropRect = null, opts = null) {
     drewLastRender = false;
-    const {
-      diskVis,
-      coronaPeek,
-      limbTouch,
-      hasLimbGeom,
-      moonAngR,
-      sunAngR,
-      sepAngle,
-      moonInFront,
-    } = computeAngularOcclusion(camera, sunWorldPos);
+    const skipMoonMask = Boolean(opts && opts.skipMoonMask);
+    const horizonVis = opts && Number.isFinite(opts.horizonVis)
+      ? THREE.MathUtils.clamp(opts.horizonVis, 0, 1)
+      : 1.0;
+    const clipCircleR = opts && Number.isFinite(opts.clipCircleRadiusPx) ? opts.clipCircleRadiusPx : 0;
+
+    if (horizonVis <= 0.001) {
+      if (!cropRect || cropRect.isLive) lastSunGlare = 0;
+      return 0;
+    }
+
+    let diskVis, coronaPeek, limbTouch, hasLimbGeom, moonAngR, sunAngR, sepAngle, moonInFront;
+    if (skipMoonMask) {
+      _camToSun.subVectors(sunWorldPos, camera.position).normalize();
+      _effSunDir.copy(_camToSun);
+      diskVis = horizonVis;
+      coronaPeek = 0.0;
+      limbTouch = 0.0;
+      hasLimbGeom = false;
+      moonAngR = 0.0;
+      sunAngR = THREE.MathUtils.degToRad(0.266);
+      sepAngle = Math.PI;
+      moonInFront = false;
+    } else {
+      const occ = computeAngularOcclusion(camera, sunWorldPos);
+      diskVis = occ.diskVis * horizonVis;
+      coronaPeek = occ.coronaPeek * horizonVis;
+      limbTouch = occ.limbTouch * horizonVis;
+      hasLimbGeom = occ.hasLimbGeom;
+      moonAngR = occ.moonAngR;
+      sunAngR = occ.sunAngR;
+      sepAngle = occ.sepAngle;
+      moonInFront = occ.moonInFront;
+    }
 
     _invCamQuat.copy(camera.quaternion).invert();
     _localDir.copy(_camToSun).applyQuaternion(_invCamQuat);
@@ -658,6 +682,12 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     const needsMoonMask = moonInFront && sepAngle < moonAngR + maxObjAngR + 0.06;
 
     targetCtx.save();
+    // Clip cleanly inside the circular telescope eyepiece field stop when zoomed in (>= 10x Ground Mode)
+    if (clipCircleR > 1 && !cropRect) {
+      targetCtx.beginPath();
+      targetCtx.arc(cx, cy, clipCircleR, 0, Math.PI * 2);
+      targetCtx.clip();
+    }
     // If rendering a 4K cropped sub-window, map full-viewport optical coordinates cleanly to 4K target canvas!
     if (cropRect) {
       targetCtx.scale(targetW / cropRect.rw, targetH / cropRect.rh);
@@ -1046,7 +1076,15 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     return lastSunGlare;
   }
 
-  function update(camera, sunWorldPos) {
+  function clear() {
+    if (!canvasIsClean) {
+      ctx.clearRect(0, 0, width, height);
+      canvasIsClean = true;
+    }
+    lastSunGlare = 0;
+  }
+
+  function update(camera, sunWorldPos, opts = null) {
     if (!canvasIsClean) {
       ctx.clearRect(0, 0, width, height);
       canvasIsClean = true;
@@ -1063,7 +1101,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
             isLive: true,
           }
         : null;
-    const glare = renderOptics(ctx, width, height, camera, sunWorldPos, liveViewRect);
+    const glare = renderOptics(ctx, width, height, camera, sunWorldPos, liveViewRect, opts);
     if (drewLastRender) {
       canvasIsClean = false;
     }
@@ -1080,6 +1118,7 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
 
   return {
     update,
+    clear,
     renderToContext: renderOptics,
     resize,
     setEnabled,
