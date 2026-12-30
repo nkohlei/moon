@@ -289,9 +289,10 @@ export function computeTopocentricObservation(
   const eqMoon = Astronomy.Equator(Astronomy.Body.Moon, time, observer, true, true);
   const horMoon = Astronomy.Horizon(time, observer, eqMoon.ra, eqMoon.dec, 'normal');
 
-  // Observer's local Sun altitude (drives realistic daytime blue sky / twilight / night sky in telescope!)
+  // Observer's local apparent refracted Sun coordinates (exact real trajectory for Erzurum/any GPS!)
   const eqSun = Astronomy.Equator(Astronomy.Body.Sun, time, observer, true, true);
   const horSun = Astronomy.Horizon(time, observer, eqSun.ra, eqSun.dec, 'normal');
+  const sunAngularRadiusRad = Math.asin(THREE.MathUtils.clamp(695700.0 / Math.max(1e6, eqSun.dist * AU_KM), 0, 1));
 
   const topocentricDistKm = eqMoon.dist * AU_KM;
   const angularDiameterDeg = 2 * Math.asin(THREE.MathUtils.clamp(MOON_RADIUS_KM / topocentricDistKm, 0, 1)) * RAD2DEG;
@@ -348,7 +349,9 @@ export function computeTopocentricObservation(
     lonDeg,
     azimuthDeg: horMoon.azimuth,
     altitudeDeg: horMoon.altitude,
+    sunAzimuthDeg: horSun.azimuth,
     sunAltitudeDeg: horSun.altitude,
+    sunAngularRadiusRad,
     topocentricDistKm,
     angularDiameterDeg,
     angularDiameterArcmin,

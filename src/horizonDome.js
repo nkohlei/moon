@@ -283,15 +283,33 @@ const SKY_FRAG = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 
-uniform vec3 uSunDirHoriz;     // unit Sun direction in true leveled horizontal frame (+X=E, +Y=Up, -Z=N)
-uniform float uSunAltDeg;      // real Sun altitude in degrees
+uniform vec3 uSunDirHoriz;     // unit apparent refracted Sun direction in true leveled horizontal frame (+X=E, +Y=Up, -Z=N)
+uniform float uSunAltDeg;      // real apparent Sun altitude in degrees
+uniform float uSunAngRad;      // exact apparent solar angular radius in radians (matched to Ground-Mode Moon scale!)
 uniform vec3 uMoonDirHoriz;    // unit Moon direction in local horizontal frame
+uniform float uMoonAngRad;     // exact apparent lunar angular radius in radians (for crisp Ground-Mode solar eclipses!)
 uniform float uMoonIllum;      // 0..1 lunar phase illumination
 uniform float uMoonAbove;      // smooth 0..1 when Moon is near/above horizon
 uniform float uLunarGlowScale; // 1.0 at 1x wide sky -> 0.0 in telescope eyepiece (>= 8x)
 uniform float uOpacity;        // 0 in Space Mode, 1 in Ground Mode
 
 varying vec3 vLocalDir;
+
+// Continuous Kasten-Young (1989) optical airmass scaled to Erzurum 2040m (P/P0 = 0.785)
+float erzurumAirmass(float altDeg) {
+  float a = max(0.0, altDeg);
+  float sinA = sin(radians(a));
+  float amSea = 1.0 / (sinA + 0.50572 * pow(a + 6.07995, -1.6364));
+  return min(34.0, amSea * 0.785);
+}
+
+// Smooth continuous Rayleigh + Ozone + Mie spectral solar transmittance (ZERO instant jumps!)
+vec3 solarSpectralTransmittance(float altDeg, float isSunset) {
+  float am = erzurumAirmass(altDeg);
+  // Subtle diurnal aerosol asymmetry: morning mountain air slightly clearer than warm evening boundary layer
+  vec3 tau = vec3(0.034, 0.088, 0.228) + vec3(0.012, 0.036, 0.082) * isSunset;
+  return exp(-am * tau);
+}
 
 void main() {
   #include <logdepthbuf_fragment>
@@ -304,21 +322,23 @@ void main() {
 
   float altPos = max(0.0, alt);
   float oneMinusAlt = max(0.0001, 1.0 - altPos);
-  float horizonBand = pow(oneMinusAlt, 6.2);
-  float lowMist = pow(oneMinusAlt, 15.0);
-
-  // Strictly normalized 4-phase solar envelopes (ZERO additive stacking blowouts!)
-  float wNight = 1.0 - smoothstep(-14.0, -5.0, uSunAltDeg);
-  float wTwi   = smoothstep(-14.0, -5.0, uSunAltDeg) * (1.0 - smoothstep(-1.5, 4.5, uSunAltDeg));
-  float wGold  = smoothstep(-1.5, 3.5, uSunAltDeg) * (1.0 - smoothstep(8.0, 18.0, uSunAltDeg));
-  float wDay   = smoothstep(8.0, 18.0, uSunAltDeg);
-  float wSum   = max(0.0001, wNight + wTwi + wGold + wDay);
+  float horizonBand = pow(oneMinusAlt, 5.8);
+  float lowMist = pow(oneMinusAlt, 14.0);
 
   vec3 sunDir = normalize(uSunDirHoriz);
-  float cosSun = max(0.0001, dot(d, sunDir));
+  float cosSunRaw = dot(d, sunDir);
+  float cosSun = max(0.0001, cosSunRaw);
   vec2 dHor = normalize(vec2(d.x, d.z) + vec2(1e-5, 0.0));
   vec2 sHor = normalize(vec2(sunDir.x, sunDir.z) + vec2(1e-5, 0.0));
   float azMatchSun = max(0.0001, dot(dHor, sHor));
+  float isSunset = smoothstep(0.35, -0.35, sunDir.x); // +X=East (sunrise 0) -> -X=West (sunset 1)
+
+  // Continuous, overlapping smooth solar altitude progression (ZERO abrupt jumps between Noon -> Golden -> Sunset -> Twilight -> Night!)
+  float dayF   = smoothstep(2.0, 22.0, uSunAltDeg);
+  float goldF  = smoothstep(-5.5, 2.5, uSunAltDeg) * (1.0 - smoothstep(6.0, 22.0, uSunAltDeg));
+  float twiF   = smoothstep(-14.5, -5.0, uSunAltDeg) * (1.0 - smoothstep(-2.5, 5.5, uSunAltDeg));
+  float nightF = 1.0 - smoothstep(-15.5, -5.5, uSunAltDeg);
+  float wSum   = max(0.0001, nightF + twiF + goldF + dayF);
 
   // Subtle realistic Erzurum city airglow dome strictly toward NNW city valley
   vec2 cityDir = normalize(vec2(-0.18, -0.98));
@@ -327,10 +347,10 @@ void main() {
   // Moon directional subtle aura (strictly gated by uLunarGlowScale -> zero fog in telescope eyepiece!)
   vec3 moonDir = normalize(uMoonDirHoriz);
   float cosMoon = max(0.0001, dot(d, moonDir));
-  float moonSkyFactor = uMoonIllum * uMoonIllum * uMoonAbove * (1.0 - wDay * 0.90) * uLunarGlowScale;
+  float moonSkyFactor = uMoonIllum * uMoonIllum * uMoonAbove * (1.0 - dayF * 0.92) * uLunarGlowScale;
 
-  // 1. Real Astronomical Night Sky (ALWAYS naturally brighter than unlit mountains/fields below it!)
-  float moonSkyLift = uMoonIllum * uMoonAbove * (1.0 - wDay) * 0.0068;
+  // 1. Real Astronomical Night Sky
+  float moonSkyLift = uMoonIllum * uMoonAbove * (1.0 - dayF) * 0.0068;
   vec3 nightZenith  = vec3(0.0032, 0.0054, 0.0115) + vec3(0.0016, 0.0026, 0.0048) * uMoonIllum * uMoonAbove;
   vec3 nightHorizon = vec3(0.0145, 0.0215, 0.0385) + vec3(moonSkyLift * 1.1, moonSkyLift * 1.5, moonSkyLift * 2.2);
   vec3 nightAirglow = vec3(0.0046, 0.0074, 0.0132) * lowMist;
@@ -344,19 +364,25 @@ void main() {
   vec3 moonGlowTint   = mix(vec3(0.80, 0.88, 1.00), vec3(1.00, 0.88, 0.70), moonLowWarm * 0.55);
   vec3 lunarAureole   = moonGlowTint * (moonInnerAura + moonSoftHalo) * moonSkyFactor;
 
-  // 2. Authentic Blue-Hour & Twilight Arch
-  vec3 twiZenith  = vec3(0.018, 0.044, 0.145);
-  vec3 twiAntiHor = vec3(0.088, 0.105, 0.195);
-  vec3 twiSunGlow = vec3(0.46, 0.18, 0.065) * pow(azMatchSun, 2.6) * pow(oneMinusAlt, 5.2);
-  vec3 twiAmber   = vec3(0.76, 0.30, 0.085) * pow(azMatchSun, 6.2) * lowMist;
+  // 2. Authentic Deep Twilight / Civil Sunset Afterglow & Belt of Venus (anti-solar pink-violet arch!)
+  vec3 twiZenith  = vec3(0.014, 0.036, 0.135);
+  vec3 twiAntiHor = vec3(0.115, 0.088, 0.175); // subtle violet-rose Belt of Venus opposite Sun
+  vec3 twiSunGlow = mix(vec3(0.54, 0.22, 0.08), vec3(0.68, 0.21, 0.075), isSunset) * pow(azMatchSun, 2.2) * pow(oneMinusAlt, 4.4);
+  vec3 twiAmber   = mix(vec3(0.88, 0.42, 0.13), vec3(1.05, 0.34, 0.085), isSunset) * pow(azMatchSun, 5.2) * pow(oneMinusAlt, 11.0);
   vec3 twiCol     = mix(twiZenith, twiAntiHor, horizonBand) + twiSunGlow + twiAmber;
 
-  // 3. Natural Sunrise / Morning / Sunset Golden-Hour Sky
-  vec3 goldZenith  = vec3(0.085, 0.205, 0.56);
-  vec3 goldAntiHor = vec3(0.26, 0.36, 0.62);
-  vec3 goldSunBand = vec3(0.72, 0.36, 0.14) * pow(azMatchSun, 2.8) * pow(oneMinusAlt, 5.2);
-  vec3 goldSunAure = vec3(0.85, 0.58, 0.30) * pow(cosSun, 28.0) * 0.42;
-  vec3 goldCol     = mix(goldZenith, goldAntiHor, pow(oneMinusAlt, 3.2)) + goldSunBand + goldSunAure;
+  // 3. Authentic Cinematic Golden-Hour & Sunset Sky (warm burnt-amber western glow + rich cobalt-indigo zenith + rose-peach mid-band!)
+  float sunsetDepth = 1.0 - smoothstep(-1.0, 10.0, uSunAltDeg);
+  vec3 goldZenith   = mix(vec3(0.095, 0.235, 0.62), vec3(0.048, 0.105, 0.34), sunsetDepth);
+  vec3 goldMidSky   = mix(vec3(0.24, 0.39, 0.68), vec3(0.24, 0.22, 0.38), sunsetDepth);
+  vec3 goldAntiHor  = mix(vec3(0.32, 0.40, 0.62), vec3(0.38, 0.24, 0.34), sunsetDepth);
+  vec3 goldBaseGrad = mix(mix(goldAntiHor, goldMidSky, smoothstep(0.03, 0.28, altPos)), goldZenith, smoothstep(0.24, 0.78, altPos));
+  vec3 goldSunWide  = mix(vec3(0.82, 0.46, 0.18), vec3(1.12, 0.42, 0.12), isSunset * 0.65 + sunsetDepth * 0.35)
+                    * pow(azMatchSun, 2.2) * pow(oneMinusAlt, 4.2);
+  vec3 goldSunCore  = mix(vec3(1.05, 0.68, 0.32), vec3(1.28, 0.56, 0.18), sunsetDepth)
+                    * pow(cosSun, 18.0) * (0.48 + 0.22 * sunsetDepth);
+  vec3 goldHorWarm  = mix(vec3(0.55, 0.32, 0.14), vec3(0.85, 0.32, 0.10), sunsetDepth) * pow(azMatchSun, 3.8) * lowMist;
+  vec3 goldCol      = goldBaseGrad + goldSunWide + goldSunCore + goldHorWarm;
 
   // 4. Crisp 2040m Erzurum Clear Daytime Sky (measured cloudless reference palette)
   vec3 dayHorizon = vec3(0.34, 0.76, 1.88);
@@ -365,13 +391,82 @@ void main() {
   float tLowToMid = smoothstep(0.03, 0.32, altPos);
   float tMidToTop = smoothstep(0.28, 0.82, altPos);
   vec3 dayGrad    = mix(mix(dayHorizon, dayMid, tLowToMid), dayZenith, tMidToTop);
-  vec3 daySunMie  = vec3(0.95, 0.90, 0.78) * pow(cosSun, 36.0) * 0.42
-                  + vec3(0.22, 0.26, 0.32) * pow(cosSun, 5.0) * 0.12;
+  vec3 daySunMie  = vec3(0.95, 0.90, 0.78) * pow(cosSun, 42.0) * 0.36
+                  + vec3(0.22, 0.26, 0.32) * pow(cosSun, 5.0) * 0.11;
   vec3 dayCol     = dayGrad + daySunMie;
 
   float horizMask = smoothstep(-0.14, -0.05, alt);
-  vec3 baseSky = (nightCol * wNight + twiCol * wTwi + goldCol * wGold + dayCol * wDay) / wSum;
-  vec3 col = (baseSky + lunarAureole) * horizMask * uOpacity;
+  vec3 baseSky = (nightCol * nightF + twiCol * twiF + goldCol * goldF + dayCol * dayF) / wSum;
+
+  // 5. TRUE-PHYSICS TERRAIN-OCCLUDED SOLAR PHOTOSPHERE DISC + MIE AUREOLE (strictly BEHIND 16K Erzurum terrain!)
+  //    - Exact angular size matched to Ground-Mode Moon scale (Sun ~1.03x Moon at EVERY zoom from 1x to 400x!)
+  //    - Continuous Kasten-Young spectral transmittance -> ZERO instant color jumps, ZERO toy red ball!
+  //    - Physical Eddington limb darkening + subtle horizon atmospheric refraction flattening!
+  //    - Cleanly eclipsed by the Moon's exact angular disc during real Solar Eclipses!
+  vec3 sunEmit = vec3(0.0);
+  float sunAboveGeom = smoothstep(-3.2, -0.35, uSunAltDeg);
+  if (sunAboveGeom > 0.001 && cosSunRaw > 0.85) {
+    // True angular separation between ray d and sunDir with subtle physical horizon refraction flattening (alt < 6 deg)
+    float angRad = max(0.0035, uSunAngRad);
+    vec3 sunUp = normalize(vec3(0.0, 1.0, 0.0) - sunDir * sunDir.y);
+    vec3 sunRight = normalize(cross(sunDir, sunUp));
+    vec3 dRel = d - sunDir * cosSunRaw;
+    float dxAng = dot(dRel, sunRight);
+    float dyAng = dot(dRel, sunUp);
+    float flatF = 1.0 - 0.14 * (1.0 - smoothstep(0.0, 6.5, max(0.0, uSunAltDeg)));
+    float rNorm = length(vec2(dxAng, dyAng / max(0.75, flatF))) / angRad;
+
+    // Continuous physical spectral transmittance at the exact solar ray altitude (smoothly reddens toward horizon!)
+    float rayAltDeg = degrees(asin(clamp(d.y, -1.0, 1.0)));
+    float effAltDeg = max(0.0, mix(max(0.0, uSunAltDeg), max(0.0, rayAltDeg), 0.35));
+    vec3 tr = solarSpectralTransmittance(effAltDeg, isSunset);
+    vec3 trNorm = tr / max(0.04, tr.r); // chromaticity normalized to red channel
+
+    // Physical solar photosphere disc: razor-crisp edge AA + Eddington limb darkening + subtle spectral limb reddening!
+    float aaWidth = max(0.025, fwidth(rNorm) * 1.15);
+    float discMask = 1.0 - smoothstep(1.0 - aaWidth, 1.0 + aaWidth, rNorm);
+
+    // Clip solar photosphere cleanly against the Moon's exact angular disc (real Solar Eclipses!)
+    float moonSepRad = acos(clamp(dot(d, moonDir), -1.0, 1.0));
+    float moonEclipseMask = uMoonAngRad > 0.001
+      ? smoothstep(uMoonAngRad * 0.985, uMoonAngRad * 1.015, moonSepRad)
+      : 1.0;
+
+    if (discMask > 0.001) {
+      float mu = sqrt(max(0.0, 1.0 - min(1.0, rNorm * rNorm)));
+      // Wavelength-dependent Eddington limb darkening (blue darkens faster near limb -> authentic golden edge!)
+      vec3 limbDark = vec3(
+        0.52 + 0.48 * pow(mu, 0.55),
+        0.42 + 0.58 * pow(mu, 0.70),
+        0.30 + 0.70 * pow(mu, 0.88)
+      );
+      // High-altitude photosphere core is incandescent near-white; low sunset disc stays warm luminous amber-gold (NEVER flat red!)
+      float lowSunW = 1.0 - smoothstep(0.0, 22.0, effAltDeg);
+      vec3 coreTint = mix(
+        vec3(1.0, 0.992, 0.972),
+        vec3(1.0, pow(clamp(trNorm.g, 0.30, 1.0), 0.72), pow(clamp(trNorm.b, 0.06, 1.0), 0.85)),
+        lowSunW
+      );
+      // Photosphere luminance scales realistically from blazing noon (4.8) down to calm viewable horizon sunset (1.65)
+      float discRad = mix(1.55, 4.80, smoothstep(0.0, 20.0, effAltDeg));
+      sunEmit += coreTint * limbDark * (discMask * discRad * moonEclipseMask);
+    }
+
+    // Tight, realistic atmospheric Mie solar aureole & inner corona (smooth exponential falloff, zero hard ring!)
+    float rGlow = max(0.0, rNorm - 0.85);
+    float innerCorona = exp(-rGlow * 2.1) * 0.62 + exp(-rGlow * 0.55) * 0.20;
+    float broadAureole = exp(-rGlow * 0.14) * 0.065;
+    vec3 aureoleTint = mix(
+      vec3(1.0, 0.96, 0.88),
+      vec3(1.0, clamp(trNorm.g * 0.88, 0.24, 0.92), clamp(trNorm.b * 0.62, 0.04, 0.78)),
+      1.0 - smoothstep(0.0, 24.0, effAltDeg)
+    );
+    float aureoleGain = mix(0.58, 1.15, smoothstep(0.0, 18.0, effAltDeg));
+    sunEmit += aureoleTint * ((innerCorona + broadAureole) * aureoleGain * moonEclipseMask);
+    sunEmit *= sunAboveGeom;
+  }
+
+  vec3 col = (baseSky + lunarAureole + sunEmit) * horizMask * uOpacity;
 
   gl_FragColor = vec4(col, 1.0);
 }
@@ -544,35 +639,45 @@ void main() {
     } else {
       hBlock = mix(shB.b, shB.a, clamp((sunAzDeg - 252.0) / 36.0, 0.0, 1.0));
     }
-    shadowVis = smoothstep(hBlock - 3.6, hBlock + 5.8, uSunAltDeg);
+    shadowVis = smoothstep(hBlock - 5.5, hBlock + 9.5, uSunAltDeg);
   }
 
   // -------------------------------------------------------------------------
   // 3. TRUE 3D PBR SUNLIGHT, HEMISPHERE SKY BOUNCE & 3D MOONLIGHT
+  //    Continuous physical Kasten-Young solar color + authentic Golden-Hour & Sunset warmth!
   // -------------------------------------------------------------------------
-  float goldFac  = smoothstep(-1.5, 4.0, uSunAltDeg) * (1.0 - smoothstep(10.0, 24.0, uSunAltDeg));
-  float dayFac   = smoothstep(10.0, 26.0, uSunAltDeg);
-  float twiFac   = smoothstep(-13.5, -4.5, uSunAltDeg) * (1.0 - smoothstep(-1.0, 5.0, uSunAltDeg));
-  float nightFac = 1.0 - smoothstep(-13.5, -4.5, uSunAltDeg);
+  float goldFac  = smoothstep(-3.0, 3.0, uSunAltDeg) * (1.0 - smoothstep(8.0, 22.0, uSunAltDeg));
+  float dayFac   = smoothstep(7.0, 24.0, uSunAltDeg);
+  float twiFac   = smoothstep(-14.0, -4.5, uSunAltDeg) * (1.0 - smoothstep(-1.5, 4.5, uSunAltDeg));
+  float nightFac = 1.0 - smoothstep(-14.5, -5.0, uSunAltDeg);
+  float isSunset = smoothstep(0.35, -0.35, sunDir.x);
 
-  // Physical 2040m Erzurum optical-airmass solar color: rich golden sunrise/sunset -> crisp DSLR noon (ZERO pale wash!)
-  float tWarm = smoothstep(0.0, 18.0, uSunAltDeg);
-  vec3 sunCol = mix(vec3(1.48, 0.72, 0.30), vec3(1.06, 1.02, 0.96), tWarm);
-  float sunIntensity = (0.54 + 0.72 * smoothstep(0.0, 42.0, uSunAltDeg)) * smoothstep(-1.2, 4.5, uSunAltDeg);
+  // Smooth continuous airmass solar color: deep fiery copper-amber at sunset -> warm honey-gold -> crisp DSLR noon (ZERO jumps!)
+  float altPosSun = max(0.0, uSunAltDeg);
+  float amSun = min(28.0, (1.0 / (sin(radians(altPosSun)) + 0.50572 * pow(altPosSun + 6.07995, -1.6364))) * 0.785);
+  vec3 trSun = exp(-amSun * (vec3(0.032, 0.082, 0.210) + vec3(0.010, 0.034, 0.075) * isSunset));
+  vec3 trSunNorm = trSun / max(0.06, trSun.r);
+  float tSunHigh = smoothstep(0.5, 24.0, uSunAltDeg);
+  vec3 lowSunCol = vec3(1.52, max(0.56, trSunNorm.g * 1.18), max(0.18, trSunNorm.b * 0.88));
+  vec3 sunCol = mix(lowSunCol, vec3(1.06, 1.02, 0.96), tSunHigh);
+  float sunIntensity = (0.44 + 0.82 * smoothstep(0.0, 38.0, uSunAltDeg)) * smoothstep(-1.5, 3.8, uSunAltDeg);
 
-  // 3D Lambert / matte Oren-Nayar diffuse term modulated by real-time 3D cast shadows!
+  // 3D Lambert / matte Oren-Nayar diffuse term modulated by silky atmospheric 3D cast shadows!
   float ndl = dot(N, sunDir);
-  float ndlSoft = clamp((ndl + 0.14) / 1.14, 0.0, 1.0) * smoothstep(-0.14, 0.06, ndl);
-  vec3 directSun = sunCol * (sunIntensity * ndlSoft * mix(0.28, 1.0, shadowVis));
+  float ndlSoft = clamp((ndl + 0.16) / 1.16, 0.0, 1.0) * smoothstep(-0.16, 0.08, ndl);
+  vec3 directSun = sunCol * (sunIntensity * ndlSoft * mix(0.52, 1.0, shadowVis));
 
-  // Dual-Hemisphere Sky Dome + Warm Ground Bounce Ambient (cool clear sky fills mountain shadows naturally!)
+  // Dual-Hemisphere Sky Dome + Warm Sunset/Ground Bounce Ambient (rich indigo-violet sunset shadows + warm golden horizon bounce!)
   float skyUp = 0.5 + 0.5 * N.y;
   vec3 daySkyAmb   = vec3(0.22, 0.33, 0.54) * (0.55 + 0.45 * skyUp) + vec3(0.15, 0.12, 0.09) * (1.0 - skyUp);
-  vec3 goldSkyAmb  = vec3(0.20, 0.26, 0.44) * skyUp + vec3(0.20, 0.13, 0.08) * (1.0 - skyUp);
-  vec3 twiSkyAmb   = vec3(0.036, 0.060, 0.135) * (0.55 + 0.45 * skyUp);
+  vec3 goldSkyAmb  = mix(vec3(0.16, 0.20, 0.42), vec3(0.19, 0.16, 0.36), isSunset) * skyUp
+                   + mix(vec3(0.30, 0.17, 0.09), vec3(0.38, 0.16, 0.07), isSunset) * (1.0 - skyUp);
+  vec3 twiSkyAmb   = vec3(0.040, 0.056, 0.138) * (0.52 + 0.48 * skyUp)
+                   + vec3(0.068, 0.032, 0.022) * (1.0 - skyUp) * smoothstep(-7.0, -0.5, uSunAltDeg);
   vec3 nightSkyAmb = vec3(0.0052, 0.0074, 0.0124) * (0.60 + 0.40 * skyUp);
 
-  vec3 ambientLin = (daySkyAmb * dayFac + goldSkyAmb * (goldFac * 1.18) + twiSkyAmb * twiFac + nightSkyAmb * nightFac) * ao;
+  float envSum = max(0.0001, dayFac + goldFac + twiFac + nightFac);
+  vec3 ambientLin = ((daySkyAmb * dayFac + goldSkyAmb * (goldFac * 1.15) + twiSkyAmb * twiFac + nightSkyAmb * nightFac) / envSum) * ao;
 
   // Real 3D Directional Moonlight (silver directional relief across Palandöken slopes & roofs!)
   float moonNdl = max(0.0, dot(N, moonDir));
@@ -581,31 +686,32 @@ void main() {
 
   // Gentle scotopic desaturation strictly at twilight & night (human rod vision)
   float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-  float desat = nightFac * 0.46 + twiFac * 0.22;
+  float desat = nightFac * 0.46 + twiFac * 0.18;
   vec3 effAlbedo = mix(albedo, vec3(luma), desat);
 
   vec3 litCol = effAlbedo * (directSun + ambientLin + moonLin);
 
   // -------------------------------------------------------------------------
   // 4. METRIC-DISTANCE BEER-LAMBERT AERIAL PERSPECTIVE (Crystal-clear 2040m Erzurum air!)
-  //    Near buildings (< 200m) stay 99%+ crisp & saturated; distant Palandöken (3-12km) gets true depth!
+  //    Near buildings (< 200m) stay 99%+ crisp & saturated; distant Palandöken (3-12km) gets true golden sunset depth!
   // -------------------------------------------------------------------------
-  float betaKm = 0.036 * dayFac + 0.052 * goldFac + 0.042 * twiFac + 0.028 * nightFac;
-  float hazeT = (1.0 - exp(-betaKm * (distMeters * 0.001))) * 0.65;
-  vec3 fogCol = vec3(0.36, 0.54, 0.88) * dayFac
-              + vec3(0.42, 0.28, 0.22) * goldFac
-              + vec3(0.055, 0.078, 0.145) * twiFac
-              + vec3(0.0065, 0.0098, 0.0175) * nightFac;
+  float betaKm = (0.034 * dayFac + 0.056 * goldFac + 0.044 * twiFac + 0.028 * nightFac) / envSum;
+  float hazeT = (1.0 - exp(-betaKm * (distMeters * 0.001))) * 0.62;
+  vec3 fogGold = mix(vec3(0.46, 0.30, 0.24), vec3(0.56, 0.28, 0.19), isSunset);
+  vec3 fogCol = (vec3(0.36, 0.54, 0.88) * dayFac
+              + fogGold * goldFac
+              + vec3(0.068, 0.072, 0.145) * twiFac
+              + vec3(0.0065, 0.0098, 0.0175) * nightFac) / envSum;
   litCol = mix(litCol, fogCol, hazeT);
 
   // -------------------------------------------------------------------------
   // 5. 3D RAY-TRACED REAL-POLE STREETLAMPS + 100% ALL-BUILDINGS 16K WINDOWS (DYNAMIC NIGHT RHYTHM!)
   // -------------------------------------------------------------------------
   if (uIsNadir < 0.5 && lightsOn > 0.004) {
-    // A) Offline 3D Ray-Traced Streetlamp Radiance (3D aimed pools + upward spotlights + zero 0° seam!)
+    // A) Offline 3D Ray-Traced Streetlamp Radiance (10.0 HDR dynamic range so bright 4000K White LEDs NEVER clip!)
     if (uHasStreet > 0.5) {
       vec3 sEnc = texture2D(uStreetTex, uvTex).rgb;
-      vec3 streetIrrad = (sEnc * sEnc) * 2.5;
+      vec3 streetIrrad = (sEnc * sEnc) * 10.0;
       litCol += albedo * streetIrrad * (lightsOn * 0.52);
     }
 
@@ -640,7 +746,9 @@ export function createGroundHorizonDome({
   const skyUniforms = {
     uSunDirHoriz: { value: new THREE.Vector3(0, -1, 0) },
     uSunAltDeg: { value: -30.0 },
+    uSunAngRad: { value: THREE.MathUtils.degToRad(0.2666) },
     uMoonDirHoriz: { value: new THREE.Vector3(0, -1, 0) },
+    uMoonAngRad: { value: THREE.MathUtils.degToRad(0.259) },
     uMoonIllum: { value: 0.0 },
     uMoonAbove: { value: 0.0 },
     uLunarGlowScale: { value: 0.0 },
@@ -798,7 +906,9 @@ export function createGroundHorizonDome({
     visible = false,
     sunDirHoriz = null,
     sunAltDeg = -30.0,
+    sunAngRad = THREE.MathUtils.degToRad(0.2666),
     moonDirHoriz = null,
+    moonAngRad = THREE.MathUtils.degToRad(0.259),
     moonIllum = 0.0,
     moonAbove = 0.0,
     lunarGlowScale = 0.0,
@@ -821,6 +931,8 @@ export function createGroundHorizonDome({
 
     skyUniforms.uSunAltDeg.value = safeSunAlt;
     sharedEnvUniforms.uSunAltDeg.value = safeSunAlt;
+    skyUniforms.uSunAngRad.value = Number.isFinite(sunAngRad) ? Math.max(0.003, sunAngRad) : THREE.MathUtils.degToRad(0.2666);
+    skyUniforms.uMoonAngRad.value = Number.isFinite(moonAngRad) ? Math.max(0.0, moonAngRad) : THREE.MathUtils.degToRad(0.259);
     skyUniforms.uMoonIllum.value = safeIllum;
     sharedEnvUniforms.uMoonIllum.value = safeIllum;
     skyUniforms.uMoonAbove.value = safeAbove;

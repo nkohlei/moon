@@ -930,38 +930,37 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
       }
 
       if (directI > 0.005) {
-        const spaceMistI = directI * mistBehindSplit;
-        const spaceHaloR = isPartialLimb ? haloR * (0.86 + 0.14 * Math.pow(diskVis, 0.45)) : haloR;
+        if (!atmTintActive) {
+          const spaceMistI = directI * mistBehindSplit;
+          const spaceHaloR = isPartialLimb ? haloR * (0.86 + 0.14 * Math.pow(diskVis, 0.45)) : haloR;
 
-        targetCtx.save();
-        targetCtx.translate(sx, sy);
-        targetCtx.rotate(radialAngle);
-        targetCtx.scale(comaStretch, comaSquash);
+          targetCtx.save();
+          targetCtx.translate(sx, sy);
+          targetCtx.rotate(radialAngle);
+          targetCtx.scale(comaStretch, comaSquash);
 
-        const mistSpace = targetCtx.createRadialGradient(comaOffset, 0, 0, comaOffset, 0, spaceHaloR);
-        mistSpace.addColorStop(0.00, `rgba(${atmCoreR}, ${atmCoreG}, ${atmCoreB}, ${Math.min(1, 0.78 * spaceMistI)})`);
-        mistSpace.addColorStop(0.15, `rgba(${atmMidR}, ${atmMidG}, ${atmMidB}, ${0.42 * spaceMistI})`);
-        mistSpace.addColorStop(0.38, `rgba(${atmHaloR}, ${atmHaloG}, ${atmHaloB}, ${0.16 * spaceMistI})`);
-        mistSpace.addColorStop(0.70, `rgba(${atmOuterR}, ${atmOuterG}, ${atmOuterB}, ${0.042 * spaceMistI})`);
-        mistSpace.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
-        targetCtx.fillStyle = mistSpace;
-        targetCtx.beginPath();
-        targetCtx.arc(comaOffset, 0, spaceHaloR, 0, Math.PI * 2);
-        targetCtx.fill();
-        targetCtx.restore();
+          const mistSpace = targetCtx.createRadialGradient(comaOffset, 0, 0, comaOffset, 0, spaceHaloR);
+          mistSpace.addColorStop(0.00, `rgba(${atmCoreR}, ${atmCoreG}, ${atmCoreB}, ${Math.min(1, 0.78 * spaceMistI)})`);
+          mistSpace.addColorStop(0.15, `rgba(${atmMidR}, ${atmMidG}, ${atmMidB}, ${0.42 * spaceMistI})`);
+          mistSpace.addColorStop(0.38, `rgba(${atmHaloR}, ${atmHaloG}, ${atmHaloB}, ${0.16 * spaceMistI})`);
+          mistSpace.addColorStop(0.70, `rgba(${atmOuterR}, ${atmOuterG}, ${atmOuterB}, ${0.042 * spaceMistI})`);
+          mistSpace.addColorStop(1.00, 'rgba(0, 0, 0, 0)');
+          targetCtx.fillStyle = mistSpace;
+          targetCtx.beginPath();
+          targetCtx.arc(comaOffset, 0, spaceHaloR, 0, Math.PI * 2);
+          targetCtx.fill();
+          targetCtx.restore();
 
-        // Organic blazing irregular solar corona (compact & physically proportioned in Ground Mode!)
-        const irregScale = isPartialLimb ? (0.58 + 0.42 * Math.pow(diskVis, 0.40)) : 1.0;
-        const irregSize = atmTintActive
-          ? Math.max(coreR * 5.2, minDim * 0.14) * expSizeMul * atmHaloRadiusMul
-          : minDim * (reflectionsEnabled ? 0.34 : 0.42) * expSizeMul * irregScale * atmHaloRadiusMul;
-        const coronaImg = atmTintActive ? getTintedStamp(irregularCoronaStamp, atmMidR, atmMidG, atmMidB) : irregularCoronaStamp;
-        targetCtx.save();
-        targetCtx.translate(sx, sy);
-        targetCtx.rotate(viewAngle * 0.08);
-        targetCtx.globalAlpha = Math.min(1, directI * (reflectionsEnabled ? 0.65 : 0.96) * (atmTintActive ? (0.45 + 0.55 * atmSpikeScale) : 1.0));
-        targetCtx.drawImage(coronaImg, -irregSize * 0.5, -irregSize * 0.5, irregSize, irregSize);
-        targetCtx.restore();
+          // Organic blazing irregular solar corona (Space Mode only; Ground Mode uses terrain-occluded SKY_FRAG Mie aureole!)
+          const irregScale = isPartialLimb ? (0.58 + 0.42 * Math.pow(diskVis, 0.40)) : 1.0;
+          const irregSize = minDim * (reflectionsEnabled ? 0.34 : 0.42) * expSizeMul * irregScale * atmHaloRadiusMul;
+          targetCtx.save();
+          targetCtx.translate(sx, sy);
+          targetCtx.rotate(viewAngle * 0.08);
+          targetCtx.globalAlpha = Math.min(1, directI * (reflectionsEnabled ? 0.65 : 0.96));
+          targetCtx.drawImage(irregularCoronaStamp, -irregSize * 0.5, -irregSize * 0.5, irregSize, irregSize);
+          targetCtx.restore();
+        }
 
         // Primary space-side starburst rays (attenuated & spectrally tinted in Ground Mode!)
         if (directStarI > 0.005) {
@@ -988,41 +987,26 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
           }
         }
 
-        // Physical solar photosphere core (with oblate horizon atmospheric refraction squashing & true
-        // limb-darkened orange-red disc in Ground Mode when low so additive glow never clips to flat white!)
-        targetCtx.save();
-        targetCtx.translate(sx, sy);
-        if (atmRefractSquashY < 0.999) {
-          targetCtx.scale(1.0, atmRefractSquashY);
-        }
-        if (atmTintActive && groundAtm.sunAltDeg < 16.0) {
-          // Physical limb-darkened atmospheric solar disc painted softly in 'source-over' right at the photosphere
-          const discWeight = (1.0 - THREE.MathUtils.smoothstep(groundAtm.sunAltDeg, 0.0, 16.0)) * Math.min(1, directCoreI);
-          targetCtx.globalCompositeOperation = 'source-over';
-          const discG = targetCtx.createRadialGradient(0, 0, 0, 0, 0, coreR * 0.92);
-          discG.addColorStop(0.00, `rgba(${atmCoreR}, ${atmCoreG}, ${atmCoreB}, ${0.96 * discWeight})`);
-          discG.addColorStop(0.58, `rgba(${atmMidR}, ${atmMidG}, ${atmMidB}, ${0.92 * discWeight})`);
-          discG.addColorStop(0.84, `rgba(${atmHaloR}, ${atmHaloG}, ${atmHaloB}, ${0.68 * discWeight})`);
-          discG.addColorStop(1.00, `rgba(${atmOuterR}, ${atmOuterG}, ${atmOuterB}, 0)`);
-          targetCtx.fillStyle = discG;
+        // Physical solar photosphere core:
+        //  - Main Space Mode (atmTintActive === false): 100% bit-identical dazzling space photosphere core!
+        //  - Ground Mode (atmTintActive === true): the true-angular-size limb-darkened Sun photosphere
+        //    renders inside horizonDome.js SKY_FRAG STRICTLY BEHIND the native 16K Erzurum terrain cutout
+        //    (so the Sun slices pixel-by-pixel behind every roof & Palandöken peak — NEVER a 2D ball floating
+        //    on top of houses!). Here we only add ultra-subtle high-altitude camera-lens forward glare!
+        if (!atmTintActive) {
+          targetCtx.save();
+          targetCtx.translate(sx, sy);
+          const coreG = targetCtx.createRadialGradient(0, 0, 0, 0, 0, coreR);
+          coreG.addColorStop(0.00, `rgba(${atmCoreR}, ${atmCoreG}, ${atmCoreB}, ${Math.min(1, directCoreI)})`);
+          coreG.addColorStop(0.45, `rgba(${atmCoreR}, ${atmCoreG}, ${atmCoreB}, ${Math.min(1, 0.98 * directCoreI)})`);
+          coreG.addColorStop(0.72, `rgba(${atmMidR}, ${atmMidG}, ${atmMidB}, ${0.72 * directCoreI})`);
+          coreG.addColorStop(1.00, `rgba(${atmHaloR}, ${atmHaloG}, ${atmHaloB}, 0)`);
+          targetCtx.fillStyle = coreG;
           targetCtx.beginPath();
-          targetCtx.arc(0, 0, coreR * 0.92, 0, Math.PI * 2);
+          targetCtx.arc(0, 0, coreR, 0, Math.PI * 2);
           targetCtx.fill();
-          targetCtx.globalCompositeOperation = 'lighter';
+          targetCtx.restore();
         }
-        const coreGlowAlpha = atmTintActive && groundAtm.sunAltDeg < 14.0
-          ? directCoreI * THREE.MathUtils.lerp(0.35, 1.0, THREE.MathUtils.smoothstep(groundAtm.sunAltDeg, 0.0, 14.0))
-          : directCoreI;
-        const coreG = targetCtx.createRadialGradient(0, 0, 0, 0, 0, coreR);
-        coreG.addColorStop(0.00, `rgba(${atmCoreR}, ${atmCoreG}, ${atmCoreB}, ${Math.min(1, coreGlowAlpha)})`);
-        coreG.addColorStop(0.45, `rgba(${atmCoreR}, ${atmCoreG}, ${atmCoreB}, ${Math.min(1, 0.98 * coreGlowAlpha)})`);
-        coreG.addColorStop(0.72, `rgba(${atmMidR}, ${atmMidG}, ${atmMidB}, ${0.72 * coreGlowAlpha})`);
-        coreG.addColorStop(1.00, `rgba(${atmHaloR}, ${atmHaloG}, ${atmHaloB}, 0)`);
-        targetCtx.fillStyle = coreG;
-        targetCtx.beginPath();
-        targetCtx.arc(0, 0, coreR, 0, Math.PI * 2);
-        targetCtx.fill();
-        targetCtx.restore();
       }
 
       targetCtx.restore();

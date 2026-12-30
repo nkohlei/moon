@@ -269,7 +269,13 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
     _horizBasisMat.makeBasis(topo.eastTangentScene, topo.zenithScene, _southSceneVec);
     groundHorizon.group.quaternion.setFromRotationMatrix(_horizBasisMat);
 
-    if (sunFromEarthDirScene) {
+    // Exact apparent refracted solar horizontal vector (+X=East, +Y=Up, -Z=North) matching real Erzurum sky!
+    if (Number.isFinite(topo.sunAzimuthDeg) && Number.isFinite(topo.sunAltitudeDeg)) {
+      const sAz = THREE.MathUtils.degToRad(topo.sunAzimuthDeg);
+      const sAlt = THREE.MathUtils.degToRad(topo.sunAltitudeDeg);
+      const cAlt = Math.cos(sAlt);
+      _sunHorizVec.set(cAlt * Math.sin(sAz), Math.sin(sAlt), -cAlt * Math.cos(sAz)).normalize();
+    } else if (sunFromEarthDirScene) {
       _sunHorizVec
         .set(
           sunFromEarthDirScene.dot(topo.eastTangentScene),
@@ -293,6 +299,16 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       _moonHorizVec.set(0, -1, 0);
     }
 
+    // Match Sun & Moon apparent Ground-Mode perceptual scale monotonically (Sun ~1.03x Moon at EVERY zoom 1x..400x!)
+    const mNow = Math.max(1.0, magnification);
+    const groundPercepScale = mNow < 12.0 ? Math.pow(12.0 / mNow, 0.455) : 1.0;
+    const exactSunAngRad = Number.isFinite(topo.sunAngularRadiusRad)
+      ? topo.sunAngularRadiusRad
+      : THREE.MathUtils.degToRad(0.2666);
+    const exactMoonAngRad = Number.isFinite(topo.angularDiameterDeg)
+      ? THREE.MathUtils.degToRad(topo.angularDiameterDeg * 0.5)
+      : THREE.MathUtils.degToRad(0.259);
+
     const moonAbove = THREE.MathUtils.smoothstep(topo.altitudeDeg, -2.5, 5.0);
     // Lunar aura ONLY at wide naked-eye views (1x-5x); strictly ZERO in telescope eyepiece (>= 8x -> crystal clear black sky!)
     const lunarGlowScale = 1.0 - THREE.MathUtils.smoothstep(magnification, 2.0, 7.5);
@@ -301,7 +317,9 @@ export function createSpaceEnvironment(scene, initialEphemeris = null, renderer 
       visible: true,
       sunDirHoriz: _sunHorizVec,
       sunAltDeg: topo.sunAltitudeDeg,
+      sunAngRad: exactSunAngRad * groundPercepScale,
       moonDirHoriz: _moonHorizVec,
+      moonAngRad: exactMoonAngRad * groundPercepScale,
       moonIllum: THREE.MathUtils.clamp(illumination, 0, 1),
       moonAbove,
       lunarGlowScale,

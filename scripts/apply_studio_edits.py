@@ -651,7 +651,7 @@ def bake_studio_project(bake_mode: str = "fast"):
         is_w = (mat_id[ys, xs] == 2)
         ndl = np.where(is_w, np.maximum(0.26, ndl_raw * 0.7 + 0.32), np.maximum(0.0, ndl_raw))
         if is_mountain or allow_upward:
-            ndl = np.maximum(ndl, 0.42)
+            ndl = np.maximum(ndl, 0.58 if is_mountain else 0.42)
 
         if aim_dir is not None:
             aE, aN, aZ = aim_dir
@@ -661,36 +661,43 @@ def bake_studio_project(bake_mode: str = "fast"):
             cos_down = np.clip((uZ + (0.28 if not is_mountain else 0.16)) / 1.28, 0.0, 1.0)
             ies = np.power(cos_down, cone_pow)
 
-        r0 = 7.5 if not is_mountain else 22.0
+        r0 = 7.5 if not is_mountain else 18.0
         window = np.clip(1.0 - (dist / max_r) ** 2, 0.0, 1.0) ** 2
         # Strict linear respect for user wallSpill (0.0 -> 0 wall light, 0.10 -> subtle, 0.34 -> default!)
         mw = np.where(is_w, pix_mat_w[ys, xs] * wall_mul, pix_mat_w[ys, xs])
+        if is_mountain:
+            # Ensure Palandoken mountain highway & roadside slopes shine visibly & continuously under highway lamps!
+            m_loc = mat_id[ys, xs]
+            mw = np.where(m_loc == 1, np.maximum(mw, 0.92), np.where(m_loc == 5, np.maximum(mw, 0.52), mw))
+        if bounds:
+            # When the user explicitly boxed a lamp's target zone (e.g. 4000K White LED courtyard/highway lamps),
+            # ensure ground/sidewalk/foliage/slope pixels inside the box respond linearly & brightly to `intensity`!
+            m_loc = mat_id[ys, xs]
+            mw = np.where(m_loc == 3, np.maximum(mw, 0.36), np.where(m_loc == 4, np.maximum(mw, 0.42), np.where(m_loc == 5, np.maximum(mw, 0.62), mw)))
         if allow_upward:
             mw = np.maximum(mw, np.where((mat_id[ys, xs] == 2) | (mat_id[ys, xs] == 3) | (mat_id[ys, xs] == 5), 0.72 * max(0.25, wall_mul), 0.22))
         att = (intensity / (dist * dist + r0 * r0)) * window * ndl * ies * mw
 
-        # Physical downward reflector-hood cutoff: a downward streetlamp CANNOT flood upper building floors
-        # or trees located ABOVE its own pole head (`py16 < head_y16`)! Fixes North (003.6° K) & SW (223.9° GB) upper-wall glow!
+        # Soft physical downward reflector-hood cutoff: prevents downward streetlamps from flooding
+        # upper building floors ABOVE their own pole head, with silky 18px rolloff (zero artificial dark band!)
         if (not allow_upward) and (head_y16 is not None):
             py16_h = ys.astype(np.float32) * 4.0
             above_px = np.maximum(0.0, float(head_y16) - py16_h)
-            hood_vis = np.exp(-((above_px / 11.0) ** 2))
-            # Apply hood cutoff cleanly to buildings & trees (keeps ground/road/mountain slopes natural)
-            is_vert = (mat_id[ys, xs] == 2) | (mat_id[ys, xs] == 3)
-            att = np.where(is_vert, att * hood_vis, att)
+            hood_vis = np.exp(-((above_px / 18.0) ** 2))
+            att = np.where(is_w, att * hood_vis, att)
 
         # Enforce user-defined visual Max-Reach Boundary Box (bounds: left/right/top/bottom in 16K px!)
+        # Adaptive feather <= 32% of narrowest half-extent so tight 15px bounds stay 100% full-bright at center!
         if bounds:
             px16 = xs.astype(np.float32) * 4.0
             py16 = ys.astype(np.float32) * 4.0
-            # Shortest signed 360°-wrapped horizontal offset from bound_cx
             dx16 = ((px16 - bound_cx + W16 * 0.5) % W16) - W16 * 0.5
             dy16 = py16 - bound_cy
-            b_l = max(12.0, float(bounds.get("left", 300.0)))
-            b_r = max(12.0, float(bounds.get("right", 300.0)))
-            b_t = max(12.0, float(bounds.get("top", 200.0)))
-            b_b = max(12.0, float(bounds.get("bottom", 200.0)))
-            fe = 16.0
+            b_l = max(8.0, float(bounds.get("left", 300.0)))
+            b_r = max(8.0, float(bounds.get("right", 300.0)))
+            b_t = max(8.0, float(bounds.get("top", 200.0)))
+            b_b = max(8.0, float(bounds.get("bottom", 200.0)))
+            fe = max(2.0, min(6.0, 0.32 * min(b_l, b_r, b_t, b_b)))
             m_l = np.clip((dx16 + b_l) / fe, 0.0, 1.0)
             m_r = np.clip((b_r - dx16) / fe, 0.0, 1.0)
             m_t = np.clip((dy16 + b_t) / fe, 0.0, 1.0)
@@ -700,14 +707,14 @@ def bake_studio_project(bake_mode: str = "fast"):
         vis = np.ones_like(att)
         if (not is_mountain) and (not allow_upward) and abs(eL) < HALF - 10 and abs(nL) < HALF - 10:
             pE0, pN0, pZ0 = hitE[ys, xs], hitN[ys, xs], hitZ[ys, xs] + 0.7
-            for t in (0.20, 0.38, 0.56, 0.74):
+            for t in (0.22, 0.44, 0.68):
                 qE = pE0 + (eL - pE0) * t
                 qN = pN0 + (nL - pN0) * t
                 qZ = pZ0 + (zL - pZ0) * t
                 in_g = (np.abs(qE) < HALF - 4) & (np.abs(qN) < HALF - 4)
                 px = np.clip(((qE + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 0, N_SZ - 1)
                 py = np.clip(((qN + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 0, N_SZ - 1)
-                vis = np.where(in_g & (dsm_z[py, px] > qZ + 1.0), vis * 0.22, vis)
+                vis = np.where(in_g & (dsm_z[py, px] > qZ + 1.4), vis * 0.50, vis)
 
         contrib = att * vis
         irrad[ys, xs, 0] += contrib * col[0]
@@ -761,8 +768,8 @@ def bake_studio_project(bake_mode: str = "fast"):
                 mat_t = 5
 
         d_cur = d_tgt
-        # STRICT mountain flag: ONLY true distant mountain terrain (MatID==5 & d > 850m) — NEVER 450m SW Villas or North Apts!
-        is_mtn = (mat_t == 5 and d_cur > 850.0)
+        # Mountain/highway flag: true distant mountain terrain OR Palandoken highway (d > 850m) — NEVER 450m SW Villas!
+        is_mtn = (mat_t in (1, 5) and d_cur > 850.0)
 
         if is_upward:
             eL, nL, zL = lookup_3d_xy(hx, hy, 1.5, clamp_to_terrain=False)
@@ -795,9 +802,10 @@ def bake_studio_project(bake_mode: str = "fast"):
                 vlen = max(1e-4, math.sqrt(vE * vE + vN * vN + vZ * vZ))
                 eL, nL = eL_s, nL_s
                 aim_dir = (vE / vlen, vN / vlen, vZ / vlen)
-            # Linear, 100% slider-responsive intensity & radius (ZERO forced overrides on SW Villas or White LEDs!)
-            int_use = inten * (2.4 if is_mtn else 1.0)
-            rad_use = rad_m * (1.8 if is_mtn else 1.0)
+            # Linear, 100% slider-responsive intensity & radius (boost distant >1.4km highway slope visibility evenly!)
+            mtn_gain = 3.6 if (is_mtn and d_cur > 1400.0) else (2.4 if is_mtn else 1.0)
+            int_use = inten * mtn_gain
+            rad_use = rad_m * (2.1 if (is_mtn and d_cur > 1400.0) else (1.8 if is_mtn else 1.0))
             trace_lamp(
                 eL, nL, zL, col, int_use, rad_use, cpow,
                 wall_mul=w_mul, is_mountain=is_mtn, aim_dir=aim_dir,
@@ -815,8 +823,9 @@ def bake_studio_project(bake_mode: str = "fast"):
             eL, nL, zL = lookup_3d_xy(az_to_x16(m_az), m_y - Y_TOP, 12.0)
             trace_lamp(eL, nL, zL, m_col, m_int, m_rad, 1.3, is_mountain=True)
 
-    enc = np.sqrt(np.clip(irrad, 0.0, 2.5) / 2.5)
-    enc_u8 = wrap_blur_u8(np.clip(enc * 255.0, 0, 255).astype(np.uint8), 1.6)
+    # 10.0 HDR dynamic range (matches horizonDome.js `(sEnc * sEnc) * 10.0`) so bright 4000K White LEDs NEVER saturate flat!
+    enc = np.sqrt(np.clip(irrad, 0.0, 10.0) / 10.0)
+    enc_u8 = wrap_blur_u8(np.clip(enc * 255.0, 0, 255).astype(np.uint8), 2.2)
     street_8k = np.asarray(Image.fromarray(enc_u8, mode="RGB").resize((8192, 2048), Image.Resampling.BILINEAR), dtype=np.uint8)
 
     # 4. Native 16K Emissive Lights (Optional Auto Windows + ALL User Rectangular Windows + Lamp Heads!)
@@ -859,7 +868,7 @@ def bake_studio_project(bake_mode: str = "fast"):
         aim_len = max(14.0, math.hypot(dx_a, dy_a))
 
         # 1) Subtle atmospheric volumetric light beam (Tyndall cone) from head -> target (scaled by intensity + clipped to bounds!)
-        int_scale = float(np.clip(float(lp.get("intensity", 340.0)) / 340.0, 0.30, 2.40))
+        int_scale = float(np.clip(float(lp.get("intensity", 340.0)) / 340.0, 0.18, 4.70))
         beam_op = float(np.clip(lp.get("beamOpacity", 0.20), 0.0, 0.85))
         beam_sp = float(np.clip(lp.get("beamSpread", 0.32), 0.08, 0.90))
         beam_ln = float(np.clip(lp.get("beamLength", 1.0), 0.25, 2.2))
@@ -884,39 +893,40 @@ def bake_studio_project(bake_mode: str = "fast"):
                 half_w = 2.5 + np.maximum(0.0, along) * beam_sp
                 cross_f = np.exp(-1.85 * (perp / np.maximum(1.5, half_w)) ** 2)
                 long_f = np.clip(along / 6.0, 0.0, 1.0) * np.clip(1.0 - t_a, 0.0, 1.0) ** 1.35 * (1.0 / (1.0 + 1.8 * np.maximum(0.0, t_a)))
-                beam_val = cross_f * long_f * (beam_op * 0.62 * math.sqrt(int_scale))
+                beam_val = cross_f * long_f * (beam_op * 0.62 * (int_scale ** 0.65))
                 if lp_bounds:
-                    b_l = max(12.0, float(lp_bounds.get("left", 300.0)))
-                    b_r = max(12.0, float(lp_bounds.get("right", 300.0)))
-                    b_t = max(12.0, float(lp_bounds.get("top", 200.0)))
-                    b_b = max(12.0, float(lp_bounds.get("bottom", 200.0)))
+                    b_l = max(8.0, float(lp_bounds.get("left", 300.0)))
+                    b_r = max(8.0, float(lp_bounds.get("right", 300.0)))
+                    b_t = max(8.0, float(lp_bounds.get("top", 200.0)))
+                    b_b = max(8.0, float(lp_bounds.get("bottom", 200.0)))
+                    fe_b = max(2.0, min(6.0, 0.32 * min(b_l, b_r, b_t, b_b)))
                     dx_g = xx_b - gx
                     dy_g = yy_b - gy
                     bm = (
-                        np.clip((dx_g + b_l) / 14.0, 0.0, 1.0)
-                        * np.clip((b_r - dx_g) / 14.0, 0.0, 1.0)
-                        * np.clip((dy_g + b_t) / 14.0, 0.0, 1.0)
-                        * np.clip((b_b - dy_g) / 14.0, 0.0, 1.0)
+                        np.clip((dx_g + b_l) / fe_b, 0.0, 1.0)
+                        * np.clip((b_r - dx_g) / fe_b, 0.0, 1.0)
+                        * np.clip((dy_g + b_t) / fe_b, 0.0, 1.0)
+                        * np.clip((b_b - dy_g) / fe_b, 0.0, 1.0)
                     )
                     beam_val = beam_val * bm
                 active_b = (along > 0.5) & (t_a < 1.0) & (beam_val > 0.004)
                 if active_b.any():
                     for c in range(3):
-                        em_rgb[by0:by1, bx0:bx1, c] = np.clip(em_rgb[by0:by1, bx0:bx1, c] + np.where(active_b, beam_val * col[c], 0.0), 0.0, 1.2)
+                        em_rgb[by0:by1, bx0:bx1, c] = np.clip(em_rgb[by0:by1, bx0:bx1, c] + np.where(active_b, beam_val * col[c], 0.0), 0.0, 1.35)
                     sched_a[by0:by1, bx0:bx1] = np.where(active_b, 1.0, sched_a[by0:by1, bx0:bx1])
                     lamp_beam_mask[by0:by1, bx0:bx1] |= active_b
 
-        # 2) Crisp lamp head emitter (scales visibly with user intensity!)
+        # 2) Crisp lamp head emitter (scales visibly with user intensity across full 60..1600 range!)
         if not lp.get("showHead", True):
             continue
-        rx = float(np.clip((aim_len / 72.0) * (0.85 + 0.25 * math.sqrt(int_scale)), 2.0, 6.2))
+        rx = float(np.clip((aim_len / 72.0) * (0.80 + 0.28 * math.sqrt(int_scale)), 2.0, 7.2))
         ry = rx * 0.74
         x0, x1 = max(0, int(hx - rx * 3.5)), min(W16, int(hx + rx * 3.5) + 1)
         y0, y1 = max(0, int(hy - ry * 3.5)), min(BAND_H, int(hy + ry * 3.5) + 1)
         if x1 > x0 and y1 > y0:
             yy, xx = np.mgrid[y0:y1, x0:x1]
             r2 = ((xx - hx) / max(0.8, rx)) ** 2 + ((yy - hy) / max(0.8, ry)) ** 2
-            h_pow = float(np.clip(0.55 + 0.42 * int_scale, 0.35, 1.35))
+            h_pow = float(np.clip(0.45 + 0.45 * (int_scale ** 0.75), 0.25, 1.45))
             val = np.exp(-1.15 * r2) * h_pow + np.exp(-0.18 * r2) * (h_pow * 0.24)
             for c in range(3):
                 em_rgb[y0:y1, x0:x1, c] = np.maximum(em_rgb[y0:y1, x0:x1, c], val * col[c])

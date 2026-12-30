@@ -632,24 +632,39 @@ export function createTargetDetailRenderer(renderer = null) {
       planetRigs.updateCompanionMoon(null);
     }
 
-    // 4b. Real Physical 3D Sun (visible during 360° free panning, Mercury/Venus transits, & Solar Eclipses!)
-    if (!Number.isFinite(lastSunCoarseSimMs) || Math.abs(simMs - lastSunCoarseSimMs) > 15000) {
-      lastSunCoarseSimMs = simMs;
-      const aTimeS = Astronomy.MakeTime(simDate);
-      const gs = Astronomy.GeoVector(Astronomy.Body.Sun, aTimeS, true);
-      const gsLen = Math.max(1e-5, Math.hypot(gs.x, gs.y, gs.z));
-      _sunEqj.set(gs.x / gsLen, gs.y / gsLen, gs.z / gsLen);
-      cachedSunAngHalfRad = Math.asin(THREE.MathUtils.clamp(SUN_RADIUS_KM / (gsLen * AU_KM), 0, 1));
-    }
-    _sunDirHoriz.copy(_sunEqj).applyQuaternion(_skyQuat).normalize();
-    const sunSep = Math.acos(THREE.MathUtils.clamp(_sunDirHoriz.dot(lookDirHoriz), -1, 1));
-    if (sunSep <= fovMarginRad + cachedSunAngHalfRad * 4.5 + THREE.MathUtils.degToRad(0.5)) {
-      const rSunSafe = D_SUN * Math.sin(cachedSunAngHalfRad);
-      sunTargetGroup.visible = true;
-      sunTargetGroup.position.copy(_sunDirHoriz).multiplyScalar(D_SUN);
-      sunTargetGroup.scale.setScalar(rSunSafe);
-    } else {
+    // 4b. Real Physical 3D Sun (exact apparent refracted trajectory in Ground Mode + Space Mode!)
+    const aTimeS = Astronomy.MakeTime(simDate);
+    if (!spaceMode) {
+      const obsS = new Astronomy.Observer(latDeg, lonDeg, elevMeters);
+      const eqS = Astronomy.Equator(Astronomy.Body.Sun, aTimeS, obsS, true, true);
+      const horS = Astronomy.Horizon(aTimeS, obsS, eqS.ra, eqS.dec, 'normal');
+      cachedSunAngHalfRad = Math.asin(THREE.MathUtils.clamp(SUN_RADIUS_KM / Math.max(1e6, eqS.dist * AU_KM), 0, 1));
+      const sAzR = horS.azimuth * DEG2RAD;
+      const sAltR = horS.altitude * DEG2RAD;
+      const cAltS = Math.cos(sAltR);
+      _sunDirHoriz.set(cAltS * Math.sin(sAzR), Math.sin(sAltR), -cAltS * Math.cos(sAzR)).normalize();
+      // Ground Mode renders the terrain-occluded physical Sun photosphere directly inside horizonDome SKY_FRAG
+      // (strictly behind the 16K Erzurum roofs & Palandöken peaks!), so hide the vacuum 3D sphere here!
       sunTargetGroup.visible = false;
+      sunTargetGroup.position.copy(_sunDirHoriz).multiplyScalar(D_SUN);
+    } else {
+      if (!Number.isFinite(lastSunCoarseSimMs) || Math.abs(simMs - lastSunCoarseSimMs) > 15000) {
+        lastSunCoarseSimMs = simMs;
+        const gs = Astronomy.GeoVector(Astronomy.Body.Sun, aTimeS, true);
+        const gsLen = Math.max(1e-5, Math.hypot(gs.x, gs.y, gs.z));
+        _sunEqj.set(gs.x / gsLen, gs.y / gsLen, gs.z / gsLen);
+        cachedSunAngHalfRad = Math.asin(THREE.MathUtils.clamp(SUN_RADIUS_KM / (gsLen * AU_KM), 0, 1));
+      }
+      _sunDirHoriz.copy(_sunEqj).applyQuaternion(_skyQuat).normalize();
+      const sunSep = Math.acos(THREE.MathUtils.clamp(_sunDirHoriz.dot(lookDirHoriz), -1, 1));
+      if (sunSep <= fovMarginRad + cachedSunAngHalfRad * 4.5 + THREE.MathUtils.degToRad(0.5)) {
+        const rSunSafe = D_SUN * Math.sin(cachedSunAngHalfRad);
+        sunTargetGroup.visible = true;
+        sunTargetGroup.position.copy(_sunDirHoriz).multiplyScalar(D_SUN);
+        sunTargetGroup.scale.setScalar(rSunSafe);
+      } else {
+        sunTargetGroup.visible = false;
+      }
     }
 
     // 5. Unified Photometric Starfield + Planets (ZERO stars & ZERO planets in bright daylight Ground Mode!
@@ -716,11 +731,16 @@ export function createTargetDetailRenderer(renderer = null) {
       const moonAltDeg = Math.asin(THREE.MathUtils.clamp(_moonDirHoriz.y, -1, 1)) * RAD2DEG;
       const moonAbove = THREE.MathUtils.smoothstep(moonAltDeg, -2.5, 5.0);
       const lunarGlowScale = 1.0 - THREE.MathUtils.smoothstep(magnification, 2.0, 7.5);
+      const mNowG = Math.max(1.0, magnification);
+      const groundPercepScale = mNowG < 12.0 ? Math.pow(12.0 / mNowG, 0.455) : 1.0;
+      const sunAltRealDeg = Math.asin(THREE.MathUtils.clamp(_sunDirHoriz.y, -1, 1)) * RAD2DEG;
       groundHorizon.update({
         visible: true,
         sunDirHoriz: _sunDirHoriz,
-        sunAltDeg,
+        sunAltDeg: sunAltRealDeg,
+        sunAngRad: cachedSunAngHalfRad * groundPercepScale,
         moonDirHoriz: _moonDirHoriz,
+        moonAngRad: moonHalfRad * groundPercepScale,
         moonIllum: cachedMoonIllum,
         moonAbove,
         lunarGlowScale,

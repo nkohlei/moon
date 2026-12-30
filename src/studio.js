@@ -611,8 +611,9 @@ function drawLampSet(lamps, isAutoLayer = false) {
 
     const bnds = lp.bounds || null;
     if (isNight) {
-      const radPx = Math.max(18, (lp.radiusM || 50) * (isAutoLayer ? 1.15 : 1.65) * cam.zoom);
-      const spillAlpha = Math.min(0.88, ((lp.intensity || 300) / 520) * (isAutoLayer ? 0.34 : 0.52));
+      const intNorm = Math.max(0.15, (lp.intensity || 340) / 340);
+      const radPx = Math.max(18, (lp.radiusM || 50) * (isAutoLayer ? 1.15 : 1.65) * (0.80 + 0.24 * Math.sqrt(intNorm)) * cam.zoom);
+      const spillAlpha = Math.min(0.96, 0.36 * Math.pow(intNorm, 0.85) * (isAutoLayer ? 0.65 : 1.0));
       ctx.save();
       if (bnds) {
         // Visually clip live light pool & wall spill STRICTLY inside the user's max-reach boundary box!
@@ -628,15 +629,27 @@ function drawLampSet(lamps, isAutoLayer = false) {
       ctx.scale(1.6, 0.55);
       const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, radPx);
       gr.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, ${spillAlpha})`);
-      gr.addColorStop(0.42, `rgba(${r}, ${g}, ${b}, ${spillAlpha * 0.36})`);
+      gr.addColorStop(0.42, `rgba(${r}, ${g}, ${b}, ${spillAlpha * 0.38})`);
       gr.addColorStop(1.0, 'rgba(0,0,0,0)');
       ctx.fillStyle = gr;
       ctx.beginPath(); ctx.arc(0, 0, radPx, 0, Math.PI * 2); ctx.fill();
+
+      // HDR high-intensity core pass (> 350 intensity) so 4000K White LEDs stay dramatically responsive up to 1600!
+      if (!isAutoLayer && intNorm > 1.05) {
+        const hdrAlpha = Math.min(0.92, (intNorm - 1.0) * 0.32);
+        const hdrR = radPx * Math.min(0.88, 0.34 + (intNorm - 1.0) * 0.16);
+        const hgr = ctx.createRadialGradient(0, 0, 0, 0, 0, hdrR);
+        hgr.addColorStop(0.0, `rgba(255, 255, 255, ${hdrAlpha})`);
+        hgr.addColorStop(0.50, `rgba(${r}, ${g}, ${b}, ${hdrAlpha * 0.55})`);
+        hgr.addColorStop(1.0, 'rgba(0,0,0,0)');
+        ctx.fillStyle = hgr;
+        ctx.beginPath(); ctx.arc(0, 0, hdrR, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.restore();
 
       if (!isAutoLayer && (lp.wallSpill ?? 0.34) > 0.04) {
         const wr = radPx * 0.65;
-        const wa = spillAlpha * Math.min(1, (lp.wallSpill ?? 0.34) * 1.3) * 0.45;
+        const wa = Math.min(0.92, spillAlpha * Math.min(1.4, (lp.wallSpill ?? 0.34) * 1.4) * 0.48);
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         const wg = ctx.createRadialGradient(gp.x, gp.y - wr * 0.35, 0, gp.x, gp.y - wr * 0.35, wr);
@@ -647,8 +660,9 @@ function drawLampSet(lamps, isAutoLayer = false) {
         ctx.restore();
       }
 
-      // Live subtle Volumetric Light Beam ("Işık Hüzmesi") along exact head -> target aim vector!
-      const beamOp = lp.beamOpacity ?? (isAutoLayer ? 0.14 : 0.20);
+      // Live subtle Volumetric Light Beam ("Işık Hüzmesi") scaled cleanly with lamp intensity!
+      const beamBaseOp = lp.beamOpacity ?? (isAutoLayer ? 0.14 : 0.20);
+      const beamOp = Math.min(0.85, beamBaseOp * Math.min(2.2, Math.max(0.32, Math.pow(intNorm, 0.72))));
       const beamSp = lp.beamSpread ?? 0.32;
       const beamLn = lp.beamLength ?? 1.0;
       if (beamOp > 0.01) {
@@ -662,8 +676,8 @@ function drawLampSet(lamps, isAutoLayer = false) {
         ctx.translate(hp.x, hp.y);
         ctx.rotate(angS);
         const bg = ctx.createLinearGradient(0, 0, lenS, 0);
-        bg.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, ${Math.min(0.65, beamOp * 0.92)})`);
-        bg.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, ${beamOp * 0.34})`);
+        bg.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, ${Math.min(0.80, beamOp * 0.95)})`);
+        bg.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, ${beamOp * 0.38})`);
         bg.addColorStop(1.0, 'rgba(0,0,0,0)');
         ctx.fillStyle = bg;
         ctx.beginPath();
@@ -680,14 +694,14 @@ function drawLampSet(lamps, isAutoLayer = false) {
       if (lp.showHead !== false) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
-        const intMul = Math.min(1.8, Math.max(0.45, (lp.intensity || 340) / 340));
-        const hr = Math.max(2.0, Math.min(16, (isAutoLayer ? 3.5 : 5.5) * Math.sqrt(intMul) * cam.zoom));
-        const hg = ctx.createRadialGradient(hp.x, hp.y, 0, hp.x, hp.y, hr * 2.6);
+        const headScale = Math.min(2.4, Math.max(0.42, Math.pow(intNorm, 0.65)));
+        const hr = Math.max(2.0, Math.min(20, (isAutoLayer ? 3.5 : 5.5) * headScale * cam.zoom));
+        const hg = ctx.createRadialGradient(hp.x, hp.y, 0, hp.x, hp.y, hr * 2.8);
         hg.addColorStop(0.0, '#fff');
-        hg.addColorStop(0.32, `rgba(${r}, ${g}, ${b}, 0.92)`);
+        hg.addColorStop(0.32, `rgba(${r}, ${g}, ${b}, ${Math.min(1.0, 0.72 + 0.25 * Math.min(1.2, intNorm))})`);
         hg.addColorStop(1.0, 'rgba(0,0,0,0)');
         ctx.fillStyle = hg;
-        ctx.beginPath(); ctx.arc(hp.x, hp.y, hr * 2.6, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(hp.x, hp.y, hr * 2.8, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
     }

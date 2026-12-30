@@ -65,6 +65,30 @@ SHADOW_AZS_A = [65.0, 95.0, 125.0, 155.0]
 SHADOW_AZS_B = [185.0, 218.0, 252.0, 288.0]
 
 
+def gaussian_blur_f32(arr: np.ndarray, sigma: float, wrap_x: bool = False) -> np.ndarray:
+    """Fast exact float32 separable 2D Gaussian blur (optional 360° horizontal wrap, zero 8-bit quantization!)."""
+    if sigma <= 0.1:
+        return arr.astype(np.float32, copy=True)
+    rad = max(1, int(math.ceil(sigma * 3.0)))
+    xs = np.arange(-rad, rad + 1, dtype=np.float32)
+    k = np.exp(-0.5 * (xs / float(sigma)) ** 2)
+    k /= k.sum()
+    # Horizontal pass
+    a = arr.astype(np.float32, copy=False)
+    pad_x = np.pad(a, ((0, 0), (rad, rad)), mode="wrap" if wrap_x else "edge")
+    tmp = np.zeros_like(a)
+    w = a.shape[1]
+    for i, wt in enumerate(k):
+        tmp += wt * pad_x[:, i:i + w]
+    # Vertical pass
+    pad_y = np.pad(tmp, ((rad, rad), (0, 0)), mode="edge")
+    out = np.zeros_like(a)
+    h = a.shape[0]
+    for i, wt in enumerate(k):
+        out += wt * pad_y[i:i + h, :]
+    return out
+
+
 def sample_dem_vec(ge, gn, gz, e, n):
     e0, e1 = float(ge[0]), float(ge[-1])
     n0, n1 = float(gn[0]), float(gn[-1])
@@ -179,21 +203,22 @@ BUILDING_BASE_SEGMENTS = [
     ("N_apts",       [(0.0, 4100, 3456), (6.5, 4096, 3456), (12.2, 4092, 3456), (18.0, 4108, 3456), (26.2, 4122, 3456)], 14.0, 20.0),
     ("Yellow_Blue",  [(28.4, 4150, 3456), (34.5, 4168, 3456), (43.5, 4156, 3456), (48.0, 4156, 3456), (54.4, 4158, 3456)], 10.5, 9.5),
     # East houses sit IN FRONT of East/SE hills & Palandoken foothills -> strict roof ceiling keeps ALL hills pure MatID=5!
-    ("East_houses",  [(54.4, 4158, 3925), (68.0, 4180, 3955), (84.0, 4188, 3965), (102.0, 4188, 3975), (120.0, 4196, 4005), (136.5, 4208, 4035)], 11.0, 10.5),
+    ("East_houses",  [(54.4, 4158, 3960), (68.0, 4180, 3990), (84.0, 4188, 4005), (102.0, 4188, 4020), (120.0, 4196, 4048), (136.5, 4208, 4072)], 10.0, 9.0),
     # Polat Renaissance & Sway Hotel sit RIGHT AT THE FOOT OF PALANDOKEN -> strict ceiling y=3922 keeps the ENTIRE mountain pure MatID=5!
     ("Polat_Sway",   [(194.6, 4018, 3922), (198.5, 4016, 3924), (202.8, 4012, 3930)], 26.0, 28.0),
     # Hillside White Hotel (211.5..214.8), Pink House (205..208.2), and SW Villas (216.2..236) split cleanly
-    # with ZERO bridge over empty hillside gaps -> ZERO black arches at noon!
+    # with ZERO bridge over empty hillside gaps -> ZERO black arches at noon & Palandoken Highway stays 100% MatID=1!
     ("Pink_house",   [(205.0, 4128, 4058), (208.2, 4118, 4052)], 10.0, 10.0),
     ("White_hotel",  [(211.5, 4018, 3934), (214.8, 4016, 3936)], 18.0, 22.0),
-    ("SW_villas",    [(216.2, 4096, 3982), (224.0, 4088, 3976), (236.0, 4050, 3948)], 12.0, 14.0),
+    ("SW_villas",    [(216.2, 4096, 4012), (224.0, 4088, 4004), (236.0, 4050, 3972)], 11.0, 11.0),
     # Western Neighborhood & Twin-Minaret Mosque sit IN FRONT of distant Kop mountains -> strict ceiling keeps distant mountain pure MatID=5!
-    ("West_mosque",  [(236.0, 4050, 3942), (248.0, 4032, 3928), (260.0, 4012, 3908), (267.0, 3960, 3882), (269.0, 3960, 3882), (275.4, 3955, 3892)], 13.0, 16.0),
+    ("West_mosque",  [(236.0, 4050, 3955), (248.0, 4032, 3935), (260.0, 4012, 3915), (267.0, 3960, 3882), (269.0, 3960, 3882), (275.4, 3955, 3892)], 13.0, 16.0),
     ("West_ave_apt", [(276.4, 3948, 3456), (280.5, 3998, 3456), (285.5, 4044, 3456), (290.2, 4052, 3456)], 15.0, 21.0),
     ("Bus_apt_L",    [(290.2, 4052, 3456), (299.5, 4050, 3456), (306.8, 4048, 3456)], 15.0, 21.0),
     ("White_block_L",[(306.8, 4148, 3456), (310.2, 4150, 3456)], 14.0, 19.0),
-    ("Dispatch_hut", [(310.2, 4152, 3456), (315.4, 4195, 3456), (319.0, 4155, 3456), (325.6, 4146, 3868)], 7.5, 4.4),
-    ("NW_apts",      [(325.6, 4142, 3456), (329.6, 4014, 3456), (342.0, 4008, 3456), (354.5, 4018, 3456), (360.0, 4100, 3456)], 15.0, 20.0),
+    ("Dispatch_hut", [(310.2, 4152, 3456), (315.4, 4195, 3456), (319.0, 4155, 3456), (325.6, 4146, 3890)], 6.0, 3.6),
+    ("NW_low_bldg",  [(325.6, 4038, 3456), (328.4, 4032, 3456)], 12.0, 12.0),
+    ("NW_apts",      [(328.4, 4026, 3456), (331.0, 4014, 3456), (342.0, 4008, 3456), (354.5, 4018, 3456), (360.0, 4100, 3456)], 14.0, 18.0),
 ]
 
 
@@ -421,7 +446,8 @@ def raymarch_3d_world(dE, dU, dS, alpha_g, alpha_16k, dem, road_grid, HALF, RES,
     ge, gn, gz = dem["grid_e"], dem["grid_n"], dem["grid_z"]
     N_SZ = road_grid.shape[0]
 
-    # Smooth Copernicus 30m terrain normal grid
+    # Bicubic-smooth Copernicus 30m DEM before raymarching & normals -> ZERO 30m grid-cell staircase blocks on Palandöken!
+    gz = gaussian_blur_f32(dem["grid_z"], sigma=2.2, wrap_x=False)
     de_step = float(ge[1] - ge[0])
     dn_step = float(gn[1] - gn[0])
     dz_de = np.gradient(gz, de_step, axis=1)
@@ -431,10 +457,11 @@ def raymarch_3d_world(dE, dU, dS, alpha_g, alpha_16k, dem, road_grid, HALF, RES,
     terr_nU = (1.0 / tn_len).astype(np.float32)
     terr_nN = (-dz_dn / tn_len).astype(np.float32)
 
+    # Dense 160-step raymarch across mountains (Eliminates 150m depth-jump staircases along Palandöken ridges!)
     dists = np.concatenate([
         np.geomspace(2.0, 160.0, 34),
-        np.geomspace(165.0, 1400.0, 30),
-        np.geomspace(1450.0, 16800.0, 36),
+        np.geomspace(165.0, 1400.0, 42),
+        np.geomspace(1430.0, 16800.0, 88),
     ]).astype(np.float32)
 
     def march_block(bE, bU, bN, bSolid):
@@ -643,23 +670,30 @@ def refine_normals_coherent_facades(rgb_g, alpha_g, alpha_16k, hit_dist, nE, nU,
     nS = nS * (1.0 - 0.55 * roof_f)
     nU = nU * (1.0 - roof_f) + 0.88 * roof_f
 
-    # Subtle rock-ridge micro-normal relief STRICTLY on continuous interior Palandoken slopes!
-    # NEVER apply Sobel bump across overlapping ridge depth discontinuities (fixes Image 5 white stepped outline!)
+    # Smooth mountain normals across 30m DEM ridge depth transitions (eliminates sharp vertical/diagonal zigzag cliffs at 211° & 226°!)
+    is_mtn_all = (mat_id == 5) & (alpha_g > 30)
+    nE_sm = gaussian_blur_f32(nE, sigma=6.0, wrap_x=True)
+    nU_sm = gaussian_blur_f32(nU, sigma=6.0, wrap_x=True)
+    nS_sm = gaussian_blur_f32(nS, sigma=6.0, wrap_x=True)
+    nE = np.where(is_mtn_all, nE_sm, nE)
+    nU = np.where(is_mtn_all, nU_sm, nU)
+    nS = np.where(is_mtn_all, nS_sm, nS)
+
+    # Subtle rock-ridge micro-normal relief STRICTLY on smooth interior Palandoken slopes!
     log_d_loc = np.log(np.maximum(2.0, hit_dist))
     d_jump = np.abs(np.gradient(log_d_loc, axis=0)) + np.abs(np.gradient(log_d_loc, axis=1))
-    # Dilate depth-jump exclusion zone by 4px so ridge silhouettes stay 100% clean & silky smooth!
     edge_excl = np.asarray(
-        Image.fromarray(((d_jump > 0.014) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(9)),
+        Image.fromarray(((d_jump > 0.012) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(13)),
         dtype=np.uint8
     ) > 127
     mtn_mask = (mat_id == 5) & (alpha_g > 220) & (~edge_excl)
-    l_blur2 = box_blur(l1, 3)
-    gx_m = np.clip(np.gradient(l_blur2, axis=1), -0.06, 0.06)
-    gy_m = np.clip(np.gradient(l_blur2, axis=0), -0.06, 0.06)
+    l_blur2 = box_blur(l1, 4)
+    gx_m = np.clip(np.gradient(l_blur2, axis=1), -0.045, 0.045)
+    gy_m = np.clip(np.gradient(l_blur2, axis=0), -0.045, 0.045)
     tE = np.cos(view_az); tS = np.sin(view_az)
-    nE = np.where(mtn_mask, nE - gx_m * tE * 0.75, nE)
-    nS = np.where(mtn_mask, nS - gx_m * tS * 0.75, nS)
-    nU = np.where(mtn_mask, nU + gy_m * 0.55, nU)
+    nE = np.where(mtn_mask, nE - gx_m * tE * 0.60, nE)
+    nS = np.where(mtn_mask, nS - gx_m * tS * 0.60, nS)
+    nU = np.where(mtn_mask, nU + gy_m * 0.45, nU)
 
     nlen = np.sqrt(nE * nE + nU * nU + nS * nS) + 1e-6
     nE /= nlen; nU /= nlen; nS /= nlen
@@ -681,8 +715,11 @@ def refine_normals_coherent_facades(rgb_g, alpha_g, alpha_16k, hit_dist, nE, nU,
     lr_dr.polygon([rpt(236.0, 4035), rpt(275.5, 3950), rpt(275.5, 3995), rpt(236.0, 4088)], fill=255)
     # SW Villa Lanes (211°..236° directly along villa driveways/streets!)
     lr_dr.polygon([rpt(211.0, 4015), rpt(236.0, 4035), rpt(236.0, 4095), rpt(211.0, 4118)], fill=255)
-    # Palandoken 200° Resort Boulevard & Mountain Road (187°..216°)
-    lr_dr.polygon([rpt(187.0, 4005), rpt(216.0, 4002), rpt(216.0, 4048), rpt(187.0, 4044)], fill=255)
+    # Palandoken 200° Resort Boulevard & Mountain Highway (187°..234° — continuous across ALL SW highway lamps!)
+    lr_dr.polygon([
+        rpt(187.0, 4005), rpt(208.0, 3992), rpt(220.0, 3966), rpt(234.0, 3956),
+        rpt(234.0, 3990), rpt(220.0, 4002), rpt(208.0, 4035), rpt(187.0, 4044),
+    ], fill=255)
     # East Curved Asphalt Road & Neighborhood Street along East Houses (54°..137°)
     lr_dr.polygon([
         rpt(104.0, 4168), rpt(108.8, 4168), rpt(114.5, 4240), rpt(124.5, 4445),
@@ -751,25 +788,26 @@ def bake_8az_3d_shadows_and_ao(hitE, hitN, hitZ, nE, nS, mat_id, alpha_g, dem, d
     origN = np.where(is_wall, sN + snN * 2.4, sN)
     origZ = np.where(is_mtn, sZ + 4.5, np.where(is_roof, sZ + 2.0, np.where(is_wall, sZ + 1.0, sZ + 0.75)))
 
-    # Smooth 30m Copernicus DEM slightly (3x3) for silky shadow horizons on Palandöken!
-    pad_g = np.pad(gz, 1, mode="edge")
-    gz_h = (pad_g[:, 0:-2] + 2.0 * pad_g[:, 1:-1] + pad_g[:, 2:]) * 0.25
-    gz_soft = (gz_h[0:-2, :] + 2.0 * gz_h[1:-1, :] + gz_h[2:, :]) * 0.25
+    # Smooth 30m Copernicus DEM thoroughly (Gaussian sigma=2.5) for 100% staircase-free mountain shadows!
+    gz_soft = gaussian_blur_f32(gz, sigma=2.5, wrap_x=False)
 
     sh_dists = np.concatenate([
-        np.array([2.2, 4.0, 6.5, 9.5, 13.5, 18.5, 25.0, 34.0, 46.0, 62.0, 84.0, 115.0], dtype=np.float32),
-        np.geomspace(155.0, 1300.0, 10).astype(np.float32),
-        np.geomspace(1550.0, 9500.0, 11).astype(np.float32),
+        np.array([2.5, 4.5, 7.5, 11.5, 16.5, 23.0, 32.0, 44.0, 60.0, 82.0, 112.0], dtype=np.float32),
+        np.geomspace(150.0, 1300.0, 14).astype(np.float32),
+        np.geomspace(1500.0, 9500.0, 18).astype(np.float32),
     ])
 
-    # Gentle 3x3 separable blur on 1.5m DSM
-    pad_d = np.pad(dsm_z, 1, mode="edge")
-    dsm_h = (pad_d[:, 0:-2] + 2.0 * pad_d[:, 1:-1] + pad_d[:, 2:]) * 0.25
-    dsm_soft = (dsm_h[0:-2, :] + 2.0 * dsm_h[1:-1, :] + dsm_h[2:, :]) * 0.25
+    # Smooth 1.5m DSM so building ground-shadow silhouettes wrap softly without hard polygonal triangles!
+    dsm_soft = gaussian_blur_f32(dsm_z, sigma=3.5, wrap_x=False)
+
+    def wrap_blur_u8_sh(arr_u8, rad):
+        pad = max(12, int(math.ceil(rad * 3)))
+        p = np.pad(arr_u8, ((0, 0), (pad, pad)), mode="wrap")
+        b = np.asarray(Image.fromarray(p, mode="L").filter(ImageFilter.GaussianBlur(radius=rad)), dtype=np.uint8)
+        return b[:, pad:-pad]
 
     def bake_4ch(az_list):
         out_rgba = np.zeros((HS, WS, 4), dtype=np.uint8)
-        # Only rows 0..640 need detailed horizon shadow marching; lower flat foreground tarmac is fast!
         for ch, az_s in enumerate(az_list):
             rad = math.radians(az_s)
             dirE = math.sin(rad)
@@ -777,11 +815,13 @@ def bake_8az_3d_shadows_and_ao(hitE, hitN, hitZ, nE, nS, mat_id, alpha_g, dem, d
             max_elev = np.zeros((H_sh, W_sh), dtype=np.float32)
 
             for d in sh_dists:
-                # Mountains only check far mountain self-occlusion (d >= 150m -> never hit foreground building DSM!)
-                active = sSolid & ((~is_wall) | (d >= 60.0)) & ((~is_roof) | (d >= 24.0)) & ((~is_mtn) | (d >= 150.0))
+                # Building walls & roofs ONLY receive real mountain/terrain horizon shadows (d >= 180m) —
+                # NEVER fake diagonal polygon shadows from approximate extruded neighbor boxes (fixes 327° KB & 119° GD roofs!).
+                # Mountains ONLY check smooth far mountain occlusion (d >= 220m)!
+                active = sSolid & ((~is_wall) | (d >= 180.0)) & ((~is_roof) | (d >= 180.0)) & ((~is_mtn) | (d >= 220.0))
                 qE = origE + dirE * d
                 qN = origN + dirN * d
-                in_dsm = (~is_mtn) & (np.abs(qE) < HALF - 3.0) & (np.abs(qN) < HALF - 3.0)
+                in_dsm = (~is_mtn) & (~is_wall) & (~is_roof) & (np.abs(qE) < HALF - 3.0) & (np.abs(qN) < HALF - 3.0)
                 px = np.clip(((qE + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 0, N_SZ - 1)
                 py = np.clip(((qN + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 0, N_SZ - 1)
                 z_far = sample_dem_vec(ge, gn, gz_soft, qE, qN)
@@ -791,9 +831,10 @@ def bake_8az_3d_shadows_and_ao(hitE, hitN, hitZ, nE, nS, mat_id, alpha_g, dem, d
                 max_elev = np.where(active, np.maximum(max_elev, el_deg), max_elev)
 
             u8_s = np.clip(32.0 + (np.clip(max_elev, 0.0, 48.0) / 48.0) * 223.0, 32.0, 255.0).astype(np.uint8)
-            # Silky 2.2px optical penumbra directly at native 4096x1024 -> ZERO jagged staircases!
-            u8_ch = np.asarray(Image.fromarray(u8_s).filter(ImageFilter.GaussianBlur(radius=2.2)), dtype=np.uint8)
-            out_rgba[:, :, ch] = u8_ch
+            # Silky 360°-wrapped penumbra: 7.5px on distant mountain ridges (ZERO zigzags!) & 4.5px on ground/buildings!
+            u8_gnd = wrap_blur_u8_sh(u8_s, 4.5)
+            u8_mtn = wrap_blur_u8_sh(u8_s, 7.5)
+            out_rgba[:, :, ch] = np.where(is_mtn, u8_mtn, u8_gnd)
         return out_rgba
 
     shadowA = bake_4ch(SHADOW_AZS_A)

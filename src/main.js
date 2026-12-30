@@ -56,6 +56,7 @@ const _moonHitSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), MOON_RADIUS)
 const _moonHitPoint = new THREE.Vector3();
 let lastReadoutMs = 0;
 let lastScopeEphMs = 0;
+let lastScopeSimMs = NaN;
 let lastMouseMoveMs = 0;
 
 // --- LIGHTBOX PAN/ZOOM STATE ---
@@ -1241,11 +1242,13 @@ function animate() {
   if (telescopeController && telescopeController.isEngaged()) {
     const tickRes = timeController ? timeController.tick(now) : { date: new Date(), isFast: false };
     const simDate = tickRes.date;
+    const simMsNow = simDate.getTime();
     const isMoonActiveTarget = telescopeController.getTargetId() === 'moon';
     const domeOpenNow = Boolean(skyDomeView && skyDomeView.isOpen());
-    // Compute exact per-frame lunar ephemeris whenever Moon is active, Sky-Dome is open,
-    // or fast-forwarding; otherwise throttle lunar scene ephemeris to 2 Hz for silky 120 FPS!
-    if (isMoonActiveTarget || domeOpenNow || tickRes.isFast || now - lastScopeEphMs > 500) {
+    // Compute exact per-frame lunar ephemeris whenever simDate changes (scrub/jump/pause-edit),
+    // Moon is active, Sky-Dome is open, or fast-forwarding -> Moon lit limb stays 100% locked to Sun!
+    if (isMoonActiveTarget || domeOpenNow || tickRes.isFast || simMsNow !== lastScopeSimMs || now - lastScopeEphMs > 500) {
+      lastScopeSimMs = simMsNow;
       currentEphemeris = computeRealTimeEphemeris(simDate, MOON_RADIUS);
       sunSystem.update(currentEphemeris);
       if (lunarSurface) lunarSurface.updateLighting(currentEphemeris);
@@ -1312,10 +1315,14 @@ function animate() {
               : { visible: false }
           );
         }
-        // Anchor the 3D Sun to the Earth observer's true topocentric sightline (eliminates 3.4° parallax
-        // in Moon Telescope Mode so Solar Eclipses & 360° sky panning align to 0.000°!)
-        if (sunSystem && sunSystem.syncForTelescopeObserver && currentEphemeris.sunFromEarthDirScene) {
-          sunSystem.syncForTelescopeObserver(camera, currentEphemeris.sunFromEarthDirScene, MOON_RADIUS);
+        // In Ground Mode, the pixel-exact terrain-occluded physical Sun renders inside horizonDome SKY_FRAG
+        // (strictly BEHIND 16K Erzurum roofs & Palandöken peaks!), so hide the vacuum 3D Sun sphere!
+        // In Space Telescope Mode, keep the 3D vacuum Sun anchored to exact topocentric sightline!
+        if (sunSystem) {
+          if (sunSystem.sunGroup) sunSystem.sunGroup.visible = scopeFrame.platformMode === 'space';
+          if (sunSystem.syncForTelescopeObserver && currentEphemeris.sunFromEarthDirScene) {
+            sunSystem.syncForTelescopeObserver(camera, currentEphemeris.sunFromEarthDirScene, MOON_RADIUS);
+          }
         }
         if (moonQuadtree) moonQuadtree.update(camera);
       } else if (targetDetailRenderer) {
@@ -1370,15 +1377,32 @@ function animate() {
             : -30;
 
           if (isMoonTarget) {
-            sunSystem.getSunWorldPosition(telSunPos);
             const topo = scopeFrame.telemetry;
-            const sDir = currentEphemeris?.sunFromEarthDirScene;
-            if (topo && sDir) {
-              const sE = sDir.dot(topo.eastTangentScene);
-              const sN = sDir.dot(topo.northTangentScene);
-              const sU = THREE.MathUtils.clamp(sDir.dot(topo.zenithScene), -1, 1);
-              sunAzDeg = (((Math.atan2(sE, sN) * 180) / Math.PI) % 360 + 360) % 360;
-              sunAltDeg = (Math.asin(sU) * 180) / Math.PI;
+            if (!isSpacePlat && topo && Number.isFinite(topo.sunAzimuthDeg) && Number.isFinite(topo.sunAltitudeDeg)) {
+              // Exact apparent refracted solar position in Lunar Scene Frame (matches SKY_FRAG Sun to 0.000°!)
+              sunAzDeg = topo.sunAzimuthDeg;
+              sunAltDeg = topo.sunAltitudeDeg;
+              const sAzR = THREE.MathUtils.degToRad(sunAzDeg);
+              const sAltR = THREE.MathUtils.degToRad(sunAltDeg);
+              const cAlt = Math.cos(sAltR);
+              telSunPos
+                .set(0, 0, 0)
+                .addScaledVector(topo.eastTangentScene, cAlt * Math.sin(sAzR))
+                .addScaledVector(topo.northTangentScene, cAlt * Math.cos(sAzR))
+                .addScaledVector(topo.zenithScene, Math.sin(sAltR))
+                .normalize()
+                .multiplyScalar(18500)
+                .add(camera.position);
+            } else {
+              sunSystem.getSunWorldPosition(telSunPos);
+              const sDir = currentEphemeris?.sunFromEarthDirScene;
+              if (topo && sDir) {
+                const sE = sDir.dot(topo.eastTangentScene);
+                const sN = sDir.dot(topo.northTangentScene);
+                const sU = THREE.MathUtils.clamp(sDir.dot(topo.zenithScene), -1, 1);
+                sunAzDeg = (((Math.atan2(sE, sN) * 180) / Math.PI) % 360 + 360) % 360;
+                sunAltDeg = (Math.asin(sU) * 180) / Math.PI;
+              }
             }
           } else if (targetDetailRenderer && targetDetailRenderer.getSunWorldPosition) {
             targetDetailRenderer.getSunWorldPosition(telSunPos);
@@ -1390,7 +1414,10 @@ function animate() {
           let horizonVis = 1.0;
           if (!isSpacePlat) {
             const hElev = getErzurumHorizonElevDeg(sunAzDeg);
-            horizonVis = THREE.MathUtils.smoothstep(sunAltDeg, hElev - 0.32, hElev + 0.32);
+            // Strictly fade camera-lens diffraction & glare to 0 as soon as the Sun touches the real Erzurum skyline
+            // (so 2D lens optics NEVER paint a red/orange glare over mountains or house roofs!)
+            horizonVis = THREE.MathUtils.smoothstep(sunAltDeg, hElev + 0.05, hElev + 1.8)
+                       * THREE.MathUtils.smoothstep(sunAltDeg, 1.5, 10.0);
           }
 
           const camProf = telescopeCamera ? telescopeCamera.getShaderProfile() : null;
@@ -1418,7 +1445,10 @@ function animate() {
 
     // Just finished smooth exit back to free space: restore distant Earth, Moon 1:1 scale, selenocentric planets, Sun & normal shading!
     if (moon) moon.scale.setScalar(1.0);
-    if (sunSystem && sunSystem.restoreSpacePosition) sunSystem.restoreSpacePosition();
+    if (sunSystem) {
+      if (sunSystem.sunGroup) sunSystem.sunGroup.visible = true;
+      if (sunSystem.restoreSpacePosition) sunSystem.restoreSpacePosition();
+    }
     if (spaceEnv) {
       if (spaceEnv.setTelescopeSkyOptics) spaceEnv.setTelescopeSkyOptics(null);
       if (spaceEnv.updateGroundHorizon) spaceEnv.updateGroundHorizon({ visible: false });
@@ -1594,7 +1624,10 @@ function init() {
           if (moonQuadtree) moonQuadtree.setPhotoMode(true); // Always use zero-shadow physical LRO albedo & live shadows!
         } else if (state.mode === 'inactive') {
           if (moon) moon.scale.setScalar(1.0);
-          if (sunSystem && sunSystem.restoreSpacePosition) sunSystem.restoreSpacePosition();
+          if (sunSystem) {
+            if (sunSystem.sunGroup) sunSystem.sunGroup.visible = true;
+            if (sunSystem.restoreSpacePosition) sunSystem.restoreSpacePosition();
+          }
           if (spaceEnv) {
             if (spaceEnv.setTelescopeSkyOptics) spaceEnv.setTelescopeSkyOptics(null);
             if (spaceEnv.updateGroundHorizon) spaceEnv.updateGroundHorizon({ visible: false });

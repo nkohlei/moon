@@ -241135,8 +241135,8 @@
       "w": 3,
       "h": 4,
       "color": "warm_led",
-      "intensity": 0.5,
-      "persistence": 0.85,
+      "intensity": 0.75,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241148,7 +241148,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241160,7 +241160,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241172,7 +241172,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241184,7 +241184,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241196,7 +241196,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241208,7 +241208,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241220,7 +241220,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241232,7 +241232,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241244,7 +241244,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241256,7 +241256,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241268,7 +241268,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241280,7 +241280,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241292,7 +241292,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241304,7 +241304,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241316,7 +241316,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241328,7 +241328,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241340,7 +241340,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241352,7 +241352,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241364,7 +241364,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241376,7 +241376,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241388,31 +241388,31 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
     {
       "id": "win_mya67hu6",
-      "x": 9716,
+      "x": 9717,
       "y": 526,
       "w": 3,
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
     {
       "id": "win_mya67hu7",
-      "x": 9717,
+      "x": 9718,
       "y": 533,
       "w": 3,
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241424,7 +241424,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241436,7 +241436,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241448,7 +241448,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241460,7 +241460,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241472,7 +241472,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -241801,7 +241801,25 @@
       "intensity": 0.55,
       "persistence": 0.85,
       "mullion": true,
-      "angle": 2.3
+      "angle": 2.3,
+      "corners": [
+        [
+          0,
+          -0.4
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          -0.3
+        ]
+      ]
     },
     {
       "id": "win_mya67hwu",
@@ -241849,7 +241867,25 @@
       "intensity": 0.4,
       "persistence": 0.85,
       "mullion": true,
-      "angle": 1.4
+      "angle": 1.4,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ]
     },
     {
       "id": "win_mya67hwz",
@@ -241909,7 +241945,25 @@
       "intensity": 0.55,
       "persistence": 0.85,
       "mullion": true,
-      "angle": 7.4
+      "angle": 7.4,
+      "corners": [
+        [
+          1.7,
+          -2.5
+        ],
+        [
+          0,
+          -1
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1.6,
+          0.4
+        ]
+      ]
     },
     {
       "id": "win_mya67hx4",
@@ -241921,7 +241975,25 @@
       "intensity": 0.55,
       "persistence": 0.85,
       "mullion": true,
-      "angle": 7.3
+      "angle": 7.3,
+      "corners": [
+        [
+          0.4,
+          -3.2
+        ],
+        [
+          -1,
+          -1.4
+        ],
+        [
+          -0.7,
+          0.8
+        ],
+        [
+          0.6,
+          0.4
+        ]
+      ]
     },
     {
       "id": "win_mya67hx5",
@@ -241933,19 +242005,55 @@
       "intensity": 0.55,
       "persistence": 0.85,
       "mullion": true,
-      "angle": 5.8
+      "angle": 5.8,
+      "corners": [
+        [
+          1,
+          -2.3
+        ],
+        [
+          0.8,
+          -0.3
+        ],
+        [
+          0,
+          2.1
+        ],
+        [
+          0,
+          2.1
+        ]
+      ]
     },
     {
       "id": "win_mya67hx6",
-      "x": 2320,
-      "y": 643,
+      "x": 2323,
+      "y": 642,
       "w": 29,
       "h": 47,
       "color": "warm_led",
       "intensity": 0.55,
       "persistence": 0.85,
       "mullion": true,
-      "angle": 5.1
+      "angle": 5.1,
+      "corners": [
+        [
+          0,
+          1.4
+        ],
+        [
+          -0.2,
+          3.6
+        ],
+        [
+          -1.9,
+          4
+        ],
+        [
+          -1.9,
+          3.6
+        ]
+      ]
     },
     {
       "id": "win_mya67hx7",
@@ -241969,7 +242077,25 @@
       "intensity": 0.55,
       "persistence": 0.85,
       "mullion": true,
-      "angle": 5.1
+      "angle": 5.1,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          -0.2,
+          0.7
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0.1,
+          -0.7
+        ]
+      ]
     },
     {
       "id": "win_mya67hx9",
@@ -241981,7 +242107,25 @@
       "intensity": 0.55,
       "persistence": 0.85,
       "mullion": true,
-      "angle": 4
+      "angle": 4,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          -0.8
+        ]
+      ]
     },
     {
       "id": "win_mya67hxa",
@@ -241993,19 +242137,55 @@
       "intensity": 0.55,
       "persistence": 0.85,
       "mullion": true,
-      "angle": 4.6
+      "angle": 4.6,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          0.1,
+          1
+        ],
+        [
+          -0.1,
+          0.5
+        ],
+        [
+          0,
+          0
+        ]
+      ]
     },
     {
       "id": "win_mya67hxb",
       "x": 2531,
-      "y": 670,
+      "y": 669,
       "w": 11,
       "h": 25,
       "color": "soft_white",
       "intensity": 0.55,
       "persistence": 0.85,
       "mullion": true,
-      "angle": 4
+      "angle": 4,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          0.8,
+          0.7
+        ],
+        [
+          0.8,
+          0.4
+        ],
+        [
+          0,
+          0
+        ]
+      ]
     },
     {
       "id": "win_mya67hxc",
@@ -243441,7 +243621,25 @@
       "color": "soft_white",
       "intensity": 0.55,
       "persistence": 0.53,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0.4
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ]
     },
     {
       "id": "win_myabevef",
@@ -243453,7 +243651,25 @@
       "color": "soft_white",
       "intensity": 0.63,
       "persistence": 0.83,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          0.1,
+          0.4
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ]
     },
     {
       "id": "win_myabeveg",
@@ -243513,7 +243729,25 @@
       "color": "tv_cool",
       "intensity": 0.86,
       "persistence": 0.72,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          -0.1,
+          0.9
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ]
     },
     {
       "id": "win_myabevet",
@@ -243525,7 +243759,25 @@
       "color": "tungsten",
       "intensity": 0.83,
       "persistence": 0.57,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0,
+          0.8
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0.1,
+          -0.1
+        ],
+        [
+          0.1,
+          0.3
+        ]
+      ]
     },
     {
       "id": "win_myabeveu",
@@ -243537,7 +243789,25 @@
       "color": "soft_white",
       "intensity": 0.65,
       "persistence": 0.97,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0.6,
+          0.5
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0.5,
+          0.1
+        ]
+      ]
     },
     {
       "id": "win_myabevev",
@@ -243561,7 +243831,25 @@
       "color": "tungsten",
       "intensity": 0.49,
       "persistence": 0.8,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          -0.1,
+          0.3
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0.2
+        ]
+      ]
     },
     {
       "id": "win_myabevf7",
@@ -243596,7 +243884,7 @@
       "angle": -7,
       "color": "warm_led",
       "intensity": 0.71,
-      "persistence": 0.99,
+      "persistence": 1,
       "mullion": true
     },
     {
@@ -243608,7 +243896,7 @@
       "angle": -7,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.86,
+      "persistence": 1,
       "mullion": true
     },
     {
@@ -243620,7 +243908,7 @@
       "angle": -7,
       "color": "warm_led",
       "intensity": 0.7,
-      "persistence": 0.94,
+      "persistence": 1,
       "mullion": true
     },
     {
@@ -244641,7 +244929,25 @@
       "color": "soft_white",
       "intensity": 0.6,
       "persistence": 0.55,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          -1.9,
+          -0.2
+        ],
+        [
+          -1.1,
+          -0.1
+        ],
+        [
+          0.8,
+          -0.6
+        ]
+      ]
     },
     {
       "id": "win_myabevkc",
@@ -244701,7 +245007,25 @@
       "color": "tv_cool",
       "intensity": 0.55,
       "persistence": 0.48,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          -0.2,
+          0.2
+        ],
+        [
+          -0.1,
+          0.4
+        ],
+        [
+          0,
+          0
+        ]
+      ]
     },
     {
       "id": "win_myabevki",
@@ -244728,18 +245052,6 @@
       "mullion": true
     },
     {
-      "id": "win_myabevkl",
-      "x": 15443,
-      "y": 384,
-      "w": 11,
-      "h": 12,
-      "angle": 0,
-      "color": "tungsten",
-      "intensity": 0.53,
-      "persistence": 0.65,
-      "mullion": true
-    },
-    {
       "id": "win_myabevkn",
       "x": 15998,
       "y": 466,
@@ -244761,7 +245073,25 @@
       "color": "tv_cool",
       "intensity": 0.87,
       "persistence": 0.37,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0,
+          -0.2
+        ],
+        [
+          -2.3,
+          -0.5
+        ],
+        [
+          -2.4,
+          0.4
+        ],
+        [
+          0.2,
+          1
+        ]
+      ]
     },
     {
       "id": "win_myabevkr",
@@ -244773,7 +245103,25 @@
       "color": "tv_cool",
       "intensity": 0.79,
       "persistence": 0.48,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0.2,
+          0.5
+        ],
+        [
+          -0.1,
+          0.8
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0.2,
+          -0.6
+        ]
+      ]
     },
     {
       "id": "win_myabevkt",
@@ -245133,7 +245481,25 @@
       "color": "tungsten",
       "intensity": 0.55,
       "persistence": 0.48,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          -0.1,
+          0.4
+        ],
+        [
+          -0.1,
+          0.6
+        ],
+        [
+          0,
+          0
+        ]
+      ]
     },
     {
       "id": "win_myabevls",
@@ -245145,7 +245511,25 @@
       "color": "soft_white",
       "intensity": 0.5,
       "persistence": 0.85,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0.6,
+          0.5
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0.4,
+          -0.2
+        ]
+      ]
     },
     {
       "id": "win_myabevlt",
@@ -245445,7 +245829,25 @@
       "color": "soft_white",
       "intensity": 0.6,
       "persistence": 0.91,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0.1,
+          -1.4
+        ],
+        [
+          0,
+          0.2
+        ],
+        [
+          0.8,
+          -1.3
+        ],
+        [
+          1.1,
+          -3
+        ]
+      ]
     },
     {
       "id": "win_myabevmi",
@@ -245457,7 +245859,25 @@
       "color": "warm_led",
       "intensity": 0.6,
       "persistence": 0.54,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          -0.4,
+          0.8
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0.4,
+          -1.3
+        ]
+      ]
     },
     {
       "id": "win_myabevmj",
@@ -245469,7 +245889,25 @@
       "color": "warm_led",
       "intensity": 0.6,
       "persistence": 0.54,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          -0.1,
+          0.4
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          -0.7
+        ]
+      ]
     },
     {
       "id": "win_myabevmk",
@@ -245481,19 +245919,55 @@
       "color": "soft_white",
       "intensity": 0.63,
       "persistence": 0.52,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0.3,
+          -1
+        ]
+      ]
     },
     {
       "id": "win_myabevml",
-      "x": 15514,
-      "y": 353,
+      "x": 15513,
+      "y": 354,
       "w": 10,
       "h": 19,
       "angle": 2.7,
       "color": "soft_white",
       "intensity": 0.63,
       "persistence": 0.52,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0.3,
+          -0.1
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          -0.4
+        ]
+      ]
     },
     {
       "id": "win_myabevmm",
@@ -245505,7 +245979,25 @@
       "color": "tv_cool",
       "intensity": 0.6,
       "persistence": 0.91,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          -0.2,
+          0.6
+        ],
+        [
+          -0.2,
+          1.1
+        ],
+        [
+          0.4,
+          -0.6
+        ],
+        [
+          0.4,
+          -1.9
+        ]
+      ]
     },
     {
       "id": "win_myabevmn",
@@ -245637,7 +246129,25 @@
       "color": "soft_white",
       "intensity": 0.6,
       "persistence": 0.41,
-      "mullion": true
+      "mullion": true,
+      "corners": [
+        [
+          0,
+          0
+        ],
+        [
+          -0.3,
+          0
+        ],
+        [
+          -0.5,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ]
     },
     {
       "id": "win_myabevmy",
@@ -245671,7 +246181,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -245683,7 +246193,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -245695,7 +246205,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -245707,7 +246217,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -245719,7 +246229,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -245731,7 +246241,7 @@
       "h": 4,
       "color": "warm_led",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true,
       "angle": -7
     },
@@ -245792,7 +246302,7 @@
       "angle": -2,
       "color": "tungsten",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true
     },
     {
@@ -245804,7 +246314,7 @@
       "angle": -2,
       "color": "tungsten",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true
     },
     {
@@ -245816,7 +246326,7 @@
       "angle": -2,
       "color": "tungsten",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true
     },
     {
@@ -245828,7 +246338,7 @@
       "angle": -2,
       "color": "tungsten",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true
     },
     {
@@ -245840,7 +246350,7 @@
       "angle": -2,
       "color": "tungsten",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true
     },
     {
@@ -245852,7 +246362,7 @@
       "angle": -2,
       "color": "tungsten",
       "intensity": 0.8,
-      "persistence": 0.85,
+      "persistence": 1,
       "mullion": true
     }
   ],
@@ -245870,7 +246380,13 @@
       "radiusM": 50,
       "conePow": 1.45,
       "wallSpill": 0.1,
-      "showHead": true
+      "showHead": true,
+      "bounds": {
+        "left": 51,
+        "right": 160,
+        "top": 15,
+        "bottom": 22
+      }
     },
     {
       "id": "lamp_2",
@@ -246530,14 +247046,20 @@
       "radiusM": 50,
       "conePow": 1.45,
       "wallSpill": 0.1,
-      "showHead": true
+      "showHead": true,
+      "bounds": {
+        "left": 88,
+        "right": 124,
+        "top": 17,
+        "bottom": 19
+      }
     },
     {
       "id": "lamp_mya67hsd",
       "name": "Kullanıcı Lambası #53",
       "headX": 213,
       "headY": 561,
-      "groundX": 256,
+      "groundX": 254,
       "groundY": 615,
       "lampHeightM": 8.5,
       "color": "led",
@@ -246545,7 +247067,13 @@
       "radiusM": 50,
       "conePow": 1.45,
       "wallSpill": 0.1,
-      "showHead": true
+      "showHead": true,
+      "bounds": {
+        "left": 130,
+        "right": 83,
+        "top": 30,
+        "bottom": 17
+      }
     },
     {
       "id": "lamp_mya67hsf",
@@ -246627,60 +247155,84 @@
       "name": "Kullanıcı Lambası #56",
       "headX": 8926,
       "headY": 553,
-      "groundX": 8922,
-      "groundY": 543,
+      "groundX": 8923,
+      "groundY": 542,
       "lampHeightM": 8.5,
       "color": "sodium",
-      "intensity": 250,
+      "intensity": 300,
       "radiusM": 30,
       "conePow": 1.45,
       "wallSpill": 0.34,
-      "showHead": false
+      "showHead": false,
+      "bounds": {
+        "left": 36,
+        "right": 78,
+        "top": 45,
+        "bottom": 15
+      }
     },
     {
       "id": "lamp_mya67hzg",
       "name": "Kullanıcı Lambası #57",
-      "headX": 8953,
+      "headX": 8954,
       "headY": 553,
-      "groundX": 8950,
-      "groundY": 532,
+      "groundX": 8952,
+      "groundY": 528,
       "lampHeightM": 8.5,
       "color": "sodium",
-      "intensity": 250,
+      "intensity": 300,
       "radiusM": 40,
       "conePow": 1.45,
       "wallSpill": 0.34,
-      "showHead": false
+      "showHead": false,
+      "bounds": {
+        "left": 46,
+        "right": 79,
+        "top": 31,
+        "bottom": 25
+      }
     },
     {
       "id": "lamp_mya67hzh",
       "name": "Kullanıcı Lambası #58",
-      "headX": 8983,
+      "headX": 8984,
       "headY": 552,
       "groundX": 8985,
-      "groundY": 532,
+      "groundY": 528,
       "lampHeightM": 8.5,
       "color": "sodium",
-      "intensity": 250,
+      "intensity": 300,
       "radiusM": 40,
       "conePow": 1.45,
       "wallSpill": 0.34,
-      "showHead": false
+      "showHead": false,
+      "bounds": {
+        "left": 81,
+        "right": 45,
+        "top": 31,
+        "bottom": 27
+      }
     },
     {
       "id": "lamp_mya67hzi",
       "name": "Kullanıcı Lambası #59",
       "headX": 9004,
       "headY": 551,
-      "groundX": 9008,
-      "groundY": 537,
+      "groundX": 9007,
+      "groundY": 535,
       "lampHeightM": 8.5,
       "color": "sodium",
-      "intensity": 250,
+      "intensity": 300,
       "radiusM": 30,
       "conePow": 1.45,
       "wallSpill": 0.34,
-      "showHead": false
+      "showHead": false,
+      "bounds": {
+        "left": 78,
+        "right": 23,
+        "top": 38,
+        "bottom": 20
+      }
     },
     {
       "id": "lamp_myahgtbr",
@@ -246927,31 +247479,43 @@
       "source": "palandoken",
       "headX": 10197,
       "headY": 506,
-      "groundX": 10197,
-      "groundY": 508,
+      "groundX": 10198,
+      "groundY": 518,
       "lampHeightM": 12,
       "color": "led",
-      "intensity": 750,
+      "intensity": 300,
       "radiusM": 60,
       "conePow": 1.3,
       "wallSpill": 0.34,
-      "showHead": false
+      "showHead": false,
+      "bounds": {
+        "left": 15,
+        "right": 40,
+        "top": 16,
+        "bottom": 15
+      }
     },
     {
       "id": "lamp_myahgtcy",
       "name": "Oto Palandöken #16 (Kopya) (Kopya) (Kopya) (Kopya) (Kopya) (Kopya)",
       "source": "palandoken",
       "headX": 10225,
-      "headY": 505,
-      "groundX": 10225,
-      "groundY": 506,
+      "headY": 504,
+      "groundX": 10223,
+      "groundY": 517,
       "lampHeightM": 12,
       "color": "led",
-      "intensity": 750,
+      "intensity": 300,
       "radiusM": 60,
       "conePow": 1.3,
       "wallSpill": 0.34,
-      "showHead": false
+      "showHead": false,
+      "bounds": {
+        "left": 41,
+        "right": 15,
+        "top": 15,
+        "bottom": 15
+      }
     },
     {
       "id": "lamp_myahgtcz",
@@ -247196,62 +247760,86 @@
     {
       "id": "lamp_myahgtde",
       "name": "Kullanıcı Lambası #88",
-      "headX": 9056,
-      "headY": 560,
+      "headX": 9057,
+      "headY": 563,
       "groundX": 9056,
       "groundY": 551,
       "lampHeightM": 8.5,
       "color": "sodium",
-      "intensity": 220,
-      "radiusM": 52,
+      "intensity": 260,
+      "radiusM": 60,
       "conePow": 1.45,
       "wallSpill": 0.34,
-      "showHead": false
+      "showHead": false,
+      "bounds": {
+        "left": 27,
+        "right": 131,
+        "top": 44,
+        "bottom": 24
+      }
     },
     {
       "id": "lamp_myahgtdf",
       "name": "Kullanıcı Lambası #88 (Kopya)",
       "headX": 9094,
-      "headY": 557,
+      "headY": 561,
       "groundX": 9093,
       "groundY": 547,
       "lampHeightM": 8.5,
       "color": "sodium",
-      "intensity": 220,
-      "radiusM": 52,
+      "intensity": 260,
+      "radiusM": 60,
       "conePow": 1.45,
       "wallSpill": 0.34,
-      "showHead": false
+      "showHead": false,
+      "bounds": {
+        "left": 64,
+        "right": 95,
+        "top": 39,
+        "bottom": 28
+      }
     },
     {
       "id": "lamp_myahgtdi",
       "name": "Kullanıcı Lambası #92",
       "headX": 9132,
-      "headY": 554,
+      "headY": 557,
       "groundX": 9131,
       "groundY": 545,
       "lampHeightM": 8.5,
       "color": "sodium",
-      "intensity": 220,
-      "radiusM": 52,
+      "intensity": 260,
+      "radiusM": 60,
       "conePow": 1.45,
       "wallSpill": 0.34,
-      "showHead": false
+      "showHead": false,
+      "bounds": {
+        "left": 98,
+        "right": 55,
+        "top": 37,
+        "bottom": 27
+      }
     },
     {
       "id": "lamp_myahgtdj",
       "name": "Kullanıcı Lambası #93",
       "headX": 9170,
-      "headY": 551,
+      "headY": 553,
       "groundX": 9169,
       "groundY": 542,
       "lampHeightM": 8.5,
       "color": "sodium",
-      "intensity": 220,
-      "radiusM": 52,
+      "intensity": 260,
+      "radiusM": 60,
       "conePow": 1.45,
       "wallSpill": 0.34,
-      "showHead": false
+      "showHead": false,
+      "bounds": {
+        "left": 138,
+        "right": 18,
+        "top": 36,
+        "bottom": 38
+      }
     }
   ]
 }
