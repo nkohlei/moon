@@ -20,7 +20,11 @@ import { createTelescopeCameraController } from './telescopeCamera.js';
 import { createSkyDomeView } from './skyDomeView.js';
 import { createISSTracker } from './issTracker.js';
 import { createTargetDetailRenderer } from './targetDetailRenderer.js';
-import { getErzurumHorizonElevDeg } from './horizonDome.js';
+import {
+  getErzurumHorizonElevDeg,
+  getErzurumLoadProgress,
+  preloadErzurum16KAssets,
+} from './horizonDome.js';
 import './style.css';
 
 // --- CONFIGURATION ---
@@ -88,6 +92,31 @@ function syncMobileChrome() {
   document.body.classList.toggle('has-mobile-pill', showPill);
 }
 
+// --- FLOATING LIVE ASSET LOADING INDICATOR (16K ERZURUM / NASA ISS 3D) ---
+const sceneLoadPillEl = document.getElementById('scene-load-pill');
+const sceneLoadLabelEl = document.getElementById('scene-load-label');
+const sceneLoadPctEl = document.getElementById('scene-load-pct');
+const sceneLoadFillEl = document.getElementById('scene-load-fill');
+let lastLoadPillKey = '';
+
+function updateSceneLoadPill(show, label = '', pct = 0) {
+  if (!sceneLoadPillEl) return;
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  const key = show ? `1|${label}|${clamped}` : '0';
+  if (key === lastLoadPillKey) return;
+  lastLoadPillKey = key;
+  if (show) {
+    if (sceneLoadLabelEl) sceneLoadLabelEl.textContent = label;
+    if (sceneLoadPctEl) sceneLoadPctEl.textContent = `${clamped}%`;
+    if (sceneLoadFillEl) sceneLoadFillEl.style.width = `${Math.max(4, clamped)}%`;
+    sceneLoadPillEl.classList.add('visible');
+    sceneLoadPillEl.setAttribute('aria-hidden', 'false');
+  } else {
+    sceneLoadPillEl.classList.remove('visible');
+    sceneLoadPillEl.setAttribute('aria-hidden', 'true');
+  }
+}
+
 // --- LOADING FAILSAFE ---
 const hideLoading = () => {
   const overlay = document.getElementById('loading-overlay');
@@ -153,8 +182,16 @@ function loadMoon() {
       ultraMaps.init(sitesWithPositions);
 
       hideLoading();
+      // Gently pre-warm Erzurum 16K Digital Twin tiles in background once Space Moon finishes loading!
+      setTimeout(() => preloadErzurum16KAssets(maxAniso), 1400);
     },
-    undefined,
+    (xhr) => {
+      const sub = document.getElementById('loading-sub');
+      if (sub && xhr && xhr.lengthComputable && xhr.total > 0) {
+        const pct = Math.min(100, Math.round((xhr.loaded / xhr.total) * 100));
+        sub.textContent = `NASA LROC 8K Harita · ${pct}%`;
+      }
+    },
     (err) => {
       console.error('Moon texture error:', err);
       hideLoading();
@@ -1363,6 +1400,24 @@ function animate() {
       });
       const domeOpen = Boolean(skyDomeView && skyDomeView.isOpen());
       if (skyDomeView) skyDomeView.update(scopeFrame, simDate, now);
+
+      // Drive live floating Observatory loading animation while 16K Erzurum or ISS 3D assets stream!
+      const isGroundScope = scopeFrame.platformMode === 'ground' && !domeOpen;
+      const erzProg = isGroundScope ? getErzurumLoadProgress() : null;
+      const issProg = scopeFrame.targetId === 'iss' && targetDetailRenderer && targetDetailRenderer.getIssLoadProgress
+        ? targetDetailRenderer.getIssLoadProgress()
+        : null;
+      if (erzProg && !erzProg.ready) {
+        const stageLbl = erzProg.stage
+          ? `${erzProg.stage} (${erzProg.loaded}/${erzProg.total})`
+          : `16K Erzurum Ortamı Yükleniyor (${erzProg.loaded}/${erzProg.total})`;
+        updateSceneLoadPill(true, stageLbl, erzProg.pct);
+      } else if (issProg && issProg.status === 'loading') {
+        updateSceneLoadPill(true, 'NASA 3B ISS Modeli Yükleniyor...', issProg.pct || 18);
+      } else {
+        updateSceneLoadPill(false);
+      }
+
       if (!domeOpen) {
         telescopePost.render(activeScene, activeCam);
 
@@ -1444,6 +1499,7 @@ function animate() {
     }
 
     // Just finished smooth exit back to free space: restore distant Earth, Moon 1:1 scale, selenocentric planets, Sun & normal shading!
+    updateSceneLoadPill(false);
     if (moon) moon.scale.setScalar(1.0);
     if (sunSystem) {
       if (sunSystem.sunGroup) sunSystem.sunGroup.visible = true;

@@ -920,10 +920,26 @@
             </div>
         </div>
 
-        <!-- Minimal Loading Curtain -->
+        <!-- Live Floating Observatory Asset Streaming Indicator (16K Erzurum, ISS 3D, LROC Tiles) -->
+        <div class="scene-load-pill" id="scene-load-pill" aria-live="polite" aria-hidden="true">
+            <span class="scene-load-orbit" aria-hidden="true"></span>
+            <div class="scene-load-body">
+                <div class="scene-load-top">
+                    <span class="scene-load-label" id="scene-load-label">16K Erzurum Ortamı Yükleniyor...</span>
+                    <span class="scene-load-pct mono" id="scene-load-pct">0%</span>
+                </div>
+                <div class="scene-load-track">
+                    <div class="scene-load-fill" id="scene-load-fill"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Minimal Startup Loading Curtain -->
         <div class="loading-overlay" id="loading-overlay">
+            <div class="loader-orbit-ring" aria-hidden="true"></div>
             <div class="loader-line"></div>
             <p data-i18n="loadingText">NASA LROC Selenografik Harita Verileri Yükleniyor</p>
+            <span class="loader-sub mono" id="loading-sub">8K Albedo · Hipparcos 118K Yıldız Kataloğu</span>
         </div>
     </div>
     <script type="module" src="/src/main.js"></script>

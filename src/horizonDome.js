@@ -59,8 +59,33 @@ const LEVEL_TILT_RAD  = THREE.MathUtils.degToRad(6.76879);
 const LEVEL_YAW_RAD   = THREE.MathUtils.degToRad(1.0);
 
 let shared16k = null;
+let shared16kStarted = false;
 let horizonProfile360 = null;
 let horizonProfileLoading = false;
+const progressListeners = new Set();
+const loadProgressState = { loaded: 0, total: 25, pct: 0, ready: false, active: false, stage: '' };
+
+function emitLoadProgress(stageText = '') {
+  loadProgressState.pct = Math.min(100, Math.round((loadProgressState.loaded / Math.max(1, loadProgressState.total)) * 100));
+  loadProgressState.ready = loadProgressState.loaded >= loadProgressState.total;
+  if (stageText) loadProgressState.stage = stageText;
+  for (const cb of progressListeners) cb({ ...loadProgressState });
+}
+
+export function getErzurumLoadProgress() {
+  return { ...loadProgressState };
+}
+
+export function subscribeErzurumLoadProgress(cb) {
+  progressListeners.add(cb);
+  cb({ ...loadProgressState });
+  return () => progressListeners.delete(cb);
+}
+
+export function preloadErzurum16KAssets(maxAnisotropy = 16) {
+  const st = getShared16KAssets(maxAnisotropy);
+  startShared16KDownloads(st);
+}
 
 let verPromise = null;
 function resolveStudioVersion() {
@@ -154,115 +179,169 @@ function getShared16KAssets(maxAnisotropy = 16) {
   const notify = () => {
     for (const cb of state.listeners) cb(state);
   };
+  state.notify = notify;
+
+  shared16k = state;
+  return state;
+}
+
+function startShared16KDownloads(state) {
+  if (!state || shared16kStarted) return;
+  shared16kStarted = true;
+  loadProgressState.active = true;
+  emitLoadProgress('16K Erzurum dokuları bağlanıyor...');
 
   const loader = new THREE.TextureLoader();
+  const markDone = (stageLabel) => {
+    loadProgressState.loaded = Math.min(loadProgressState.total, loadProgressState.loaded + 1);
+    emitLoadProgress(stageLabel);
+  };
 
   resolveStudioVersion().then((urls) => {
+    // Priority Stage 1: Primary 16K Albedo + Nadir + Night Lights + Street Lightmaps (visual scene ready fast!)
     for (let q = 0; q < 4; q++) {
-      // 1. Native 16K Albedo + Sub-Pixel Alpha (sRGB)
-      loader.load(urls.pano[q], (tex) => {
+      loader.load(
+        urls.pano[q],
+        (tex) => {
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.wrapS = THREE.ClampToEdgeWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.generateMipmaps = true;
+          tex.minFilter = THREE.LinearMipmapLinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          tex.anisotropy = state.aniso;
+          tex.needsUpdate = true;
+          state.panoTex[q] = tex;
+          state.panoReady[q] = true;
+          state.notify();
+          markDone(`16K Erzurum Ortamı (${q + 1}/4)`);
+        },
+        undefined,
+        () => markDone(`16K Erzurum Ortamı (${q + 1}/4)`)
+      );
+
+      loader.load(
+        urls.light[q],
+        (tex) => {
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.wrapS = THREE.ClampToEdgeWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.generateMipmaps = false;
+          tex.minFilter = THREE.LinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          tex.anisotropy = 1;
+          tex.needsUpdate = true;
+          state.lightTex[q] = tex;
+          state.lightReady[q] = true;
+          state.notify();
+          markDone('16K Gece Işıkları');
+        },
+        undefined,
+        () => markDone('16K Gece Işıkları')
+      );
+
+      loader.load(
+        urls.street[q],
+        (tex) => {
+          tex.colorSpace = THREE.NoColorSpace;
+          tex.wrapS = THREE.ClampToEdgeWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.generateMipmaps = true;
+          tex.minFilter = THREE.LinearMipmapLinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          tex.needsUpdate = true;
+          state.streetTex[q] = tex;
+          state.streetReady[q] = true;
+          state.notify();
+          markDone('3B Sokak Aydınlatması');
+        },
+        undefined,
+        () => markDone('3B Sokak Aydınlatması')
+      );
+    }
+
+    loader.load(
+      urls.nadir,
+      (tex) => {
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.ClampToEdgeWrapping;
         tex.generateMipmaps = true;
         tex.minFilter = THREE.LinearMipmapLinearFilter;
         tex.magFilter = THREE.LinearFilter;
         tex.anisotropy = state.aniso;
         tex.needsUpdate = true;
-        state.panoTex[q] = tex;
-        state.panoReady[q] = true;
-        notify();
-      });
+        state.nadirTex = tex;
+        state.nadirReady = true;
+        state.notify();
+        markDone('Zemin Dokusu');
+      },
+      undefined,
+      () => markDone('Zemin Dokusu')
+    );
 
-      // 2. Native 16K Building Windows + Lamp Heads + Volumetric Beams + Night Schedule (sRGB)
-      //    Disable mipmaps so alpha-encoded per-room persistence NEVER collapses at 1x zoom!
-      //    Fragment shader runs a 4-tap dFdx/dFdy supersample directly on native 16K MIP-0.
-      loader.load(urls.light[q], (tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.wrapS = THREE.ClampToEdgeWrapping;
-        tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.generateMipmaps = false;
-        tex.minFilter = THREE.LinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.anisotropy = 1;
-        tex.needsUpdate = true;
-        state.lightTex[q] = tex;
-        state.lightReady[q] = true;
-        notify();
-      });
+    // Priority Stage 2: 3D Normals & 8-Azimuth Cast-Shadow Horizon Maps (short stagger avoids GPU upload stutter!)
+    setTimeout(() => {
+      for (let q = 0; q < 4; q++) {
+        loader.load(
+          urls.normDepth[q],
+          (tex) => {
+            tex.colorSpace = THREE.NoColorSpace;
+            tex.wrapS = THREE.ClampToEdgeWrapping;
+            tex.wrapT = THREE.ClampToEdgeWrapping;
+            tex.generateMipmaps = false;
+            tex.minFilter = THREE.LinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            tex.needsUpdate = true;
+            state.normDepthTex[q] = tex;
+            state.normDepthReady[q] = true;
+            state.notify();
+            markDone('3B Arazi Normalleri');
+          },
+          undefined,
+          () => markDone('3B Arazi Normalleri')
+        );
 
-      // 3. Invisible 3D World Normal + Log Metric Depth + 3D AO (STRICTLY LINEAR!)
-      loader.load(urls.normDepth[q], (tex) => {
-        tex.colorSpace = THREE.NoColorSpace;
-        tex.wrapS = THREE.ClampToEdgeWrapping;
-        tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.generateMipmaps = false;
-        tex.minFilter = THREE.LinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.needsUpdate = true;
-        state.normDepthTex[q] = tex;
-        state.normDepthReady[q] = true;
-        notify();
-      });
+        loader.load(
+          urls.shadowA[q],
+          (tex) => {
+            tex.colorSpace = THREE.NoColorSpace;
+            tex.wrapS = THREE.ClampToEdgeWrapping;
+            tex.wrapT = THREE.ClampToEdgeWrapping;
+            tex.generateMipmaps = false;
+            tex.minFilter = THREE.LinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            tex.needsUpdate = true;
+            state.shadowATex[q] = tex;
+            state.shadowAReady[q] = true;
+            state.notify();
+            markDone('3B Gölge Haritası');
+          },
+          undefined,
+          () => markDone('3B Gölge Haritası')
+        );
 
-      // 4A & 4B. Invisible 8-Azimuth 3D Cast-Shadow Horizon Maps (STRICTLY LINEAR!)
-      loader.load(urls.shadowA[q], (tex) => {
-        tex.colorSpace = THREE.NoColorSpace;
-        tex.wrapS = THREE.ClampToEdgeWrapping;
-        tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.generateMipmaps = false;
-        tex.minFilter = THREE.LinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.needsUpdate = true;
-        state.shadowATex[q] = tex;
-        state.shadowAReady[q] = true;
-        notify();
-      });
-      loader.load(urls.shadowB[q], (tex) => {
-        tex.colorSpace = THREE.NoColorSpace;
-        tex.wrapS = THREE.ClampToEdgeWrapping;
-        tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.generateMipmaps = false;
-        tex.minFilter = THREE.LinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.needsUpdate = true;
-        state.shadowBTex[q] = tex;
-        state.shadowBReady[q] = true;
-        notify();
-      });
-
-      // 5. Offline 3D Ray-Traced Streetlamp Irradiance Map (STRICTLY LINEAR HDR sqrt-encoded!)
-      loader.load(urls.street[q], (tex) => {
-        tex.colorSpace = THREE.NoColorSpace;
-        tex.wrapS = THREE.ClampToEdgeWrapping;
-        tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.generateMipmaps = true;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.needsUpdate = true;
-        state.streetTex[q] = tex;
-        state.streetReady[q] = true;
-        notify();
-      });
-    }
-
-    loader.load(urls.nadir, (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.generateMipmaps = true;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.anisotropy = state.aniso;
-      tex.needsUpdate = true;
-      state.nadirTex = tex;
-      state.nadirReady = true;
-      notify();
-    });
+        loader.load(
+          urls.shadowB[q],
+          (tex) => {
+            tex.colorSpace = THREE.NoColorSpace;
+            tex.wrapS = THREE.ClampToEdgeWrapping;
+            tex.wrapT = THREE.ClampToEdgeWrapping;
+            tex.generateMipmaps = false;
+            tex.minFilter = THREE.LinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            tex.needsUpdate = true;
+            state.shadowBTex[q] = tex;
+            state.shadowBReady[q] = true;
+            state.notify();
+            markDone('3B Gölge Haritası');
+          },
+          undefined,
+          () => markDone('3B Gölge Haritası')
+        );
+      }
+    }, 120);
   });
-
-  shared16k = state;
-  return state;
 }
 
 const SKY_VERT = /* glsl */ `
@@ -917,6 +996,7 @@ export function createGroundHorizonDome({
   } = {}) {
     group.visible = Boolean(visible);
     if (!group.visible) return;
+    startShared16KDownloads(assets);
     if (sunDirHoriz) {
       skyUniforms.uSunDirHoriz.value.copy(sunDirHoriz).normalize();
       sharedEnvUniforms.uSunDirHoriz.value.copy(sunDirHoriz).normalize();

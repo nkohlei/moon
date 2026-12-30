@@ -591,9 +591,9 @@ def bake_studio_project(bake_mode: str = "fast"):
             y_bot_w = float(ys_w[-1])
             h_px = max(6.0, y_bot_w - y_top_w)
             h_frac = np.clip((y_bot_w - ys_w.astype(np.float32)) / h_px, 0.0, 1.0)
-            # Gentle realistic lower-wall curb bounce: 0.13 at sidewalk -> 0.025 at mid-wall -> 0.006 near roof!
-            # Prevents streetlamps from flooding entire SW Villas (223° GB) or North Apartments (3.6° K) like daylight!
-            wall_spill[ys_w, cx_w] = 0.006 + 0.124 * np.exp(-h_frac * 4.2)
+            # Natural lower-wall curb bounce: 0.22 at sidewalk (scales with user wallSpill!) -> 0.04 mid-wall -> 0.006 at roof!
+            # Keeps upper walls dark while letting East lamps with high wallSpill (68-70%) wrap warmly up ground-floor facades!
+            wall_spill[ys_w, cx_w] = 0.006 + 0.214 * np.exp(-h_frac * 3.6)
 
     def wrap_blur_u8(arr_u8, radius):
         """360°-periodic horizontal Gaussian blur -> ZERO seam at Az = 0° (q3 <-> q0)!"""
@@ -606,11 +606,11 @@ def bake_studio_project(bake_mode: str = "fast"):
         b = np.asarray(Image.fromarray(p, mode="L").filter(ImageFilter.GaussianBlur(radius=radius)), dtype=np.uint8)
         return b[:, pad:-pad]
 
-    mat_resp = np.array([0.040, 1.000, 0.130, 0.020, 0.065, 0.280], dtype=np.float32)
+    mat_resp = np.array([0.040, 1.000, 0.220, 0.020, 0.065, 0.280], dtype=np.float32)
     raw_mat_w = np.where(mat_id == 2, wall_spill, mat_resp[np.clip(mat_id, 0, 5)]) * (alpha4 > 30).astype(np.float32)
     pix_mat_w = wrap_blur_u8(np.clip(raw_mat_w * 255.0, 0, 255).astype(np.uint8), 5.0).astype(np.float32) / 255.0
-    # Soft 2.5px wall-edge feather -> ZERO razor-sharp vertical brightness cliffs at SW Villas (216°) or North Apts (3°)!
-    wall_spill_soft = wrap_blur_u8(np.clip(wall_spill * 255.0, 0, 255).astype(np.uint8), 2.5).astype(np.float32) / 255.0
+    # Soft 3.8px wall-edge feather -> seamless curb-to-wall wrap with ZERO horizontal or vertical brightness cliffs!
+    wall_spill_soft = wrap_blur_u8(np.clip(wall_spill * 255.0, 0, 255).astype(np.uint8), 3.8).astype(np.float32) / 255.0
     pix_mat_w = np.where(mat_id == 2, wall_spill_soft * (alpha4 > 30), pix_mat_w)
     pix_mat_w = np.where(mat_id == 3, np.minimum(pix_mat_w, 0.025), pix_mat_w)
 
@@ -635,7 +635,7 @@ def bake_studio_project(bake_mode: str = "fast"):
     def trace_lamp(
         eL, nL, zL, col, intensity, max_r, cone_pow,
         wall_mul=1.0, is_mountain=False, aim_dir=None, allow_upward=False,
-        bounds=None, bound_cx=0.0, bound_cy=0.0, head_y16=None,
+        bounds=None, bound_cx=0.0, bound_cy=0.0, head_y16=None, target_mat=None,
     ):
         dE = eL - hitE; dN = nL - hitN; dZ = zL - hitZ
         d2 = dE * dE + dN * dN + dZ * dZ
@@ -669,6 +669,11 @@ def bake_studio_project(bake_mode: str = "fast"):
             # Ensure Palandoken mountain highway & roadside slopes shine visibly & continuously under highway lamps!
             m_loc = mat_id[ys, xs]
             mw = np.where(m_loc == 1, np.maximum(mw, 0.92), np.where(m_loc == 5, np.maximum(mw, 0.52), mw))
+        if target_mat == 4 and not is_mountain:
+            # When the user explicitly places a streetlamp targeting dirt/gravel roadside (e.g. East 116°..137°),
+            # illuminate that dirt road realistically instead of crushing 93% of light with bare-field 0.065!
+            m_loc = mat_id[ys, xs]
+            mw = np.where(m_loc == 4, np.maximum(mw, 0.62), mw)
         if bounds:
             # When the user explicitly boxed a lamp's target zone (e.g. 4000K White LED courtyard/highway lamps),
             # ensure ground/sidewalk/foliage/slope pixels inside the box respond linearly & brightly to `intensity`!
@@ -750,19 +755,19 @@ def bake_studio_project(bake_mode: str = "fast"):
         d_head = math.hypot(eH, nH)
         d_tgt = math.hypot(eT, nT)
 
-        # CRITICAL ANTI-TELEPORT FIX:
-        # When a distant mountain-road lamp's head sits on Palandoken (MatID==5, d > 1000m) — or within 12px below
-        # the hillside road — and its ground target dips onto a CLOSER foreground villa/tree silhouette (d < 700m),
-        # keep the lamp anchored ON THE MOUNTAIN ROAD instead of teleporting it 1.5km forward onto the SW Villas!
+        # CRITICAL ANTI-TELEPORT FIX (STRICTLY for short distant mountain poles `dy <= 36px`!):
+        # Never triggers on tall foreground streetlamps (e.g. East 67°/77°/137° poles `dy = 107..194px`) whose
+        # lamp head happens to project in front of a distant mountain!
         if not is_upward:
+            dy_pole = abs(gy - hy)
             y4_up = max(0, y4_h - 3)
             mat_up = int(mat_id[y4_up, x4_h])
             d_up = math.hypot(float(hitE[y4_up, x4_h]), float(hitN[y4_up, x4_h]))
-            if (mat_h == 5 and d_head > 950.0 and d_tgt < d_head - 250.0):
+            if (dy_pole <= 36.0 and mat_h == 5 and d_head > 950.0 and d_tgt < d_head - 250.0 and mat_t in (2, 3, 4)):
                 eT, nT, zT = eH, nH, zH
                 d_tgt = d_head
                 mat_t = mat_h
-            elif (abs(gy - hy) < 28.0 and mat_up == 5 and d_up > 1100.0 and d_tgt < 700.0 and mat_t in (2, 3, 4)):
+            elif (dy_pole < 28.0 and mat_up == 5 and d_up > 1100.0 and d_tgt < 700.0 and mat_t in (2, 3, 4)):
                 eT, nT, zT = lookup_3d_xy(hx, max(0.0, hy - 12.0), 0.0, clamp_to_terrain=True)
                 d_tgt = math.hypot(eT, nT)
                 mat_t = 5
@@ -809,7 +814,7 @@ def bake_studio_project(bake_mode: str = "fast"):
             trace_lamp(
                 eL, nL, zL, col, int_use, rad_use, cpow,
                 wall_mul=w_mul, is_mountain=is_mtn, aim_dir=aim_dir,
-                bounds=bounds, bound_cx=gx, bound_cy=gy, head_y16=hy,
+                bounds=bounds, bound_cx=gx, bound_cy=gy, head_y16=hy, target_mat=mat_t,
             )
 
     if project.get("includeAutoStreets", True):

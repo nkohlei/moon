@@ -207,6 +207,7 @@ export function createTargetDetailRenderer(renderer = null) {
   targetScene.add(issGroup);
 
   let issModelStatus = 'idle'; // 'idle' | 'loading' | 'loaded' | 'error'
+  let issLoadPct = 0;
 
   function ensureISSModelLoaded() {
     if (issModelStatus !== 'idle') return;
@@ -296,9 +297,14 @@ export function createTargetDetailRenderer(renderer = null) {
         wrapper.scale.setScalar(normScale);
         issGroup.add(wrapper);
         issModelStatus = 'loaded';
+        issLoadPct = 100;
         dracoLoader.dispose();
       },
-      undefined,
+      (xhr) => {
+        if (xhr && xhr.lengthComputable && xhr.total > 0) {
+          issLoadPct = Math.min(99, Math.round((xhr.loaded / xhr.total) * 100));
+        }
+      },
       (err) => {
         issModelStatus = 'error';
         console.error(
@@ -843,5 +849,6 @@ export function createTargetDetailRenderer(renderer = null) {
     getSunWorldPosition,
     getSunDirectionHoriz,
     getISSModelStatus: () => issModelStatus,
+    getIssLoadProgress: () => ({ status: issModelStatus, pct: issLoadPct }),
   };
 }
