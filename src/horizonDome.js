@@ -184,7 +184,7 @@ function getShared16KAssets(maxAnisotropy = 16) {
         tex.generateMipmaps = false;
         tex.minFilter = THREE.LinearFilter;
         tex.magFilter = THREE.LinearFilter;
-        tex.anisotropy = Math.min(8, state.aniso);
+        tex.anisotropy = 1;
         tex.needsUpdate = true;
         state.lightTex[q] = tex;
         state.lightReady[q] = true;
@@ -444,6 +444,10 @@ void main() {
     uvTex = clamp(uvTex, vec2(0.000122), vec2(0.999878));
   }
 
+  // Unconditional top-level derivatives (100% WebGL/ANGLE/DirectX safe — never inside a branch!)
+  vec2 du = clamp(dFdx(uvTex) * 0.25, vec2(-0.00060), vec2(0.00060));
+  vec2 dv = clamp(dFdy(uvTex) * 0.25, vec2(-0.00060), vec2(0.00060));
+
   vec4 pano = texture2D(uPanoTex, uvTex);
   float alpha = uIsNadir > 0.5 ? 1.0 : pano.a;
   float lightsOn = 1.0 - smoothstep(-5.5, 1.0, uSunAltDeg);
@@ -453,13 +457,10 @@ void main() {
   // exact proportional size & crisp visibility even at 1x wide view!
   vec3 sampledEmissive = vec3(0.0);
   if (uIsNadir < 0.5 && uHasLights > 0.5 && lightsOn > 0.004) {
-    // Smooth real solar night clock: Evening (~92% lit) -> Midnight (~46% lit) -> 02:30-04:00 (~18-22% lit)
+    // Smooth real solar night clock: Evening (~95% lit) -> 23:00 (~75% lit) -> Midnight (~55% lit) -> 03:00 (~22% lit)
     // Streetlamp heads & volumetric beams encode pers = 1.0 so they stay 100% ON all night!
     float lateNight = smoothstep(-0.62, 0.48, uSunDirHoriz.x) * (1.0 - smoothstep(-14.0, -3.5, uSunAltDeg));
-    float winThresh = 0.05 + 0.74 * lateNight;
-
-    vec2 du = clamp(dFdx(uvTex) * 0.25, vec2(-0.00075), vec2(0.00075));
-    vec2 dv = clamp(dFdy(uvTex) * 0.25, vec2(-0.00075), vec2(0.00075));
+    float winThresh = 0.05 + 0.72 * lateNight;
 
     vec2 o0 = clamp(uvTex - du - dv, vec2(0.000122), vec2(0.999878));
     vec2 o1 = clamp(uvTex + du - dv, vec2(0.000122), vec2(0.999878));
@@ -484,7 +485,7 @@ void main() {
     vec3 avgEm = (e0 + e1 + e2 + e3) * 0.25;
     vec3 maxEm = max(max(e0, e1), max(e2, e3));
     // Proportional sub-pixel energy preservation: keeps small 1x windows faithfully crisp without bloating!
-    sampledEmissive = mix(avgEm, maxEm, 0.28);
+    sampledEmissive = mix(avgEm, maxEm, 0.32);
   }
 
   // Allow night-only upward lamp beams & pole heads to glow subtly in dark sky air (100% invisible by day!)

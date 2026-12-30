@@ -431,7 +431,7 @@ def paint_user_windows_16k(em_rgb: np.ndarray, sched_a: np.ndarray, clean_rgb: n
             val = pane * grad * inten
             for ch in range(3):
                 em_rgb[ya:yb, xa:xb, ch] = np.maximum(em_rgb[ya:yb, xa:xb, ch], val * col[ch])
-            sched_a[ya:yb, xa:xb] = np.where(pane > 0.15, np.maximum(sched_a[ya:yb, xa:xb], pers), sched_a[ya:yb, xa:xb])
+            sched_a[ya:yb, xa:xb] = np.where(pane > 0.04, np.maximum(sched_a[ya:yb, xa:xb], pers), sched_a[ya:yb, xa:xb])
         else:
             # Exact sub-pixel anti-aliased arbitrary 4-corner perspective quad rasterizer!
             q = compute_window_quad(w_item)
@@ -493,7 +493,7 @@ def paint_user_windows_16k(em_rgb: np.ndarray, sched_a: np.ndarray, clean_rgb: n
             val = pane * grad * inten
             for ch in range(3):
                 em_rgb[ya:yb, xa:xb, ch] = np.maximum(em_rgb[ya:yb, xa:xb, ch], val * col[ch])
-            sched_a[ya:yb, xa:xb] = np.where(pane > 0.18, np.maximum(sched_a[ya:yb, xa:xb], pers), sched_a[ya:yb, xa:xb])
+            sched_a[ya:yb, xa:xb] = np.where(pane > 0.04, np.maximum(sched_a[ya:yb, xa:xb], pers), sched_a[ya:yb, xa:xb])
 
 
 def bake_studio_project(bake_mode: str = "fast"):
@@ -826,17 +826,23 @@ def bake_studio_project(bake_mode: str = "fast"):
     em_rgb[sky_mask] = 0.0
     sched_a[sky_mask] = 0.0
 
-    has_em = (em_rgb.max(axis=2) > 0.008)
-    a_enc = np.where(has_em, 0.32 + 0.68 * np.clip(sched_a, 0.0, 1.0), 0.0)
+    # CRITICAL FIX: Dilate `sched_a` outward by 2px (MaxFilter(5)) WITHOUT bloating `em_rgb`!
+    # Guarantees WebGL LinearFilter on tiny 2x4 / 3x4 windows NEVER averages window alpha with 0.0 neighbors!
+    has_em = (em_rgb.max(axis=2) > 0.004)
+    sched_u8 = np.clip(np.where(has_em, 0.32 + 0.68 * np.clip(sched_a, 0.0, 1.0), 0.0) * 255.0, 0, 255).astype(np.uint8)
+    sched_dil_u8 = np.asarray(Image.fromarray(sched_u8, mode="L").filter(ImageFilter.MaxFilter(5)), dtype=np.uint8)
+
     lights_16k = np.zeros((BAND_H, W16, 4), dtype=np.uint8)
     lights_16k[:, :, :3] = np.clip(em_rgb * 255.0, 0, 255).astype(np.uint8)
-    lights_16k[:, :, 3] = np.clip(a_enc * 255.0, 0, 255).astype(np.uint8)
+    lights_16k[:, :, 3] = sched_dil_u8
 
-    # 5. Write 4 quadrants cleanly to public/ + refresh Studio base previews + bump cache-buster version!
-    print("[STUDIO BAKE] Writing final 16K WebP quadrants to public/ ...", flush=True)
+    # 5. Write 4 quadrants cleanly to public/ — LOSSLESS WebP on lights so ZERO small windows lose their alpha!
+    print("[STUDIO BAKE] Writing final 16K WebP quadrants (lossless lights!) to public/ ...", flush=True)
     for q in range(4):
         xa16, xb16 = q * TILE_W, (q + 1) * TILE_W
-        Image.fromarray(lights_16k[:, xa16:xb16], mode="RGBA").save(OUT_PUBLIC / f"erzurum_lights_q{q}.webp", format="WEBP", quality=92, method=4)
+        Image.fromarray(lights_16k[:, xa16:xb16], mode="RGBA").save(
+            OUT_PUBLIC / f"erzurum_lights_q{q}.webp", format="WEBP", lossless=True, exact=True, method=4
+        )
         xa8, xb8 = q * 2048, (q + 1) * 2048
         Image.fromarray(street_8k[:, xa8:xb8], mode="RGB").save(OUT_PUBLIC / f"erzurum_street_q{q}.webp", format="WEBP", quality=92, method=4)
 
