@@ -76,6 +76,19 @@ function erzurumStudioPlugin() {
           return;
         }
 
+        // 1B. GET /api/studio/auto-windows -> list of currently auto-detected rectangular windows (visible & importable!)
+        if (req.method === 'GET' && urlPath === '/api/studio/auto-windows') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          const awPath = path.join(STUDIO_CACHE, 'auto_windows.json');
+          if (!fs.existsSync(awPath)) {
+            res.end('[]');
+            return;
+          }
+          res.end(fs.readFileSync(awPath, 'utf-8'));
+          return;
+        }
+
         // 2. GET /api/studio/state -> load studio/project.json
         if (req.method === 'GET' && urlPath === '/api/studio/state') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');

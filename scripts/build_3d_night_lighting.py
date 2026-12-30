@@ -355,6 +355,16 @@ def build_clean_rectangular_16k_windows(clean_rgb_16k: np.ndarray, clean_alpha_1
     rng = np.random.default_rng(20261230)
     em_rgb = np.zeros((BAND_H, W16, 3), dtype=np.float32)
     sched_a = np.zeros((BAND_H, W16), dtype=np.float32)
+    exported_windows = []
+
+    def col_to_key(col_arr):
+        if float(col_arr[2]) > 0.90:
+            return "tv_cool"
+        if float(col_arr[2]) > 0.75:
+            return "soft_white"
+        if float(col_arr[1]) > 0.78:
+            return "warm_led"
+        return "tungsten"
 
     # Upsample MatID == 2 (verified building walls ONLY!) cleanly to 16K and ERODE 3px inward
     # so NO window can EVER touch a roofline, ground curb, tree, garden, or sky!
@@ -418,6 +428,18 @@ def build_clean_rectangular_16k_windows(clean_rgb_16k: np.ndarray, clean_alpha_1
         for ch in range(3):
             em_rgb[ya:yb, xa:xb, ch] = np.maximum(em_rgb[ya:yb, xa:xb, ch], w * col[ch])
         sched_a[ya:yb, xa:xb] = np.where(pane > 0.15, np.maximum(sched_a[ya:yb, xa:xb], persistence), sched_a[ya:yb, xa:xb])
+        exported_windows.append({
+            "id": f"auto_{len(exported_windows) + 1}",
+            "x": int(xa),
+            "y": int(ya),
+            "w": int(bw),
+            "h": int(bh),
+            "angle": 0,
+            "color": col_to_key(col),
+            "intensity": round(float(intensity), 2),
+            "persistence": round(float(persistence), 2),
+            "mullion": bool(preserve_pvc),
+        })
 
     def paint_exact_close_window(az0, y0, az1, y1, col, intensity, persistence=0.80, dark_thresh=148.0):
         xa, xb = az_to_x16(az0), az_to_x16(az1)
@@ -629,6 +651,9 @@ def build_clean_rectangular_16k_windows(clean_rgb_16k: np.ndarray, clean_alpha_1
     total_win += detect_and_paint_rectangular_windows(325.6, 359.95, 3755, 4012, lit_prob=0.68, blur_r=8.0, contrast_thresh=14.5, min_w=4, max_w=28, min_h=5, max_h=36, min_fill=0.50, max_luma=188.0, nms_pad=3)
 
     print(f"[FIX #4 CRISP WINDOWS] Detected & rendered {total_win} orderly rectangular 16K windows (ZERO roof/tree/mountain leaks!)", flush=True)
+    studio_cache_dir = CACHE_DIR / "studio"
+    studio_cache_dir.mkdir(parents=True, exist_ok=True)
+    (studio_cache_dir / "auto_windows.json").write_text(json.dumps(exported_windows), encoding="utf-8")
 
     # =========================================================================
     # 2. CRISP PHYSICAL STREETLAMP HEADS (ONLY WHERE UNOCCLUDED BY BUILDINGS/ROOFS!)

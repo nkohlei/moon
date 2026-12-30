@@ -1,6 +1,7 @@
 /**
- * ERZURUM 16K DIGITAL TWIN STUDIO — Interactive Native 16K Cutout, Clone,
- * Rectangular Window, Apartment Grid, 3D Streetlamp & 3D Material Editor!
+ * ERZURUM 16K DIGITAL TWIN STUDIO V2 — Interactive Native 16K Cutout, Clone,
+ * Rotatable Architectural Windows, Tilted Apartment Grids, Live Visible Auto-Windows,
+ * 3D Streetlamps, 3D Material Zones, Duplicate/Nudge Shortcuts & 360° Interactive Minimap!
  */
 
 const W16 = 16384;
@@ -22,12 +23,12 @@ const LAMP_COLOR_CSS = {
 };
 
 const MAT_DEFS = [
-  { id: 2, name: 'Bina Duvarı',         color: 'rgba(48, 215, 245, 0.55)',  hex: '#30d7f5' },
-  { id: 3, name: 'Çatı',                color: 'rgba(235, 72, 62, 0.55)',   hex: '#eb483e' },
-  { id: 1, name: 'Aydınlatmalı Sokak',  color: 'rgba(250, 200, 40, 0.55)',  hex: '#fac828' },
-  { id: 0, name: 'Karanlık Gözlemci Yolu', color: 'rgba(75, 80, 96, 0.65)', hex: '#4b5060' },
-  { id: 4, name: 'Bahçe / Ağaç / Tarla', color: 'rgba(85, 155, 75, 0.50)',  hex: '#559b4b' },
-  { id: 5, name: 'Palandöken Dağı',     color: 'rgba(155, 105, 210, 0.50)', hex: '#9b69d2' },
+  { id: 2, name: 'Bina Duvarı',            color: 'rgba(48, 215, 245, 0.55)',  hex: '#30d7f5' },
+  { id: 3, name: 'Çatı',                   color: 'rgba(235, 72, 62, 0.55)',   hex: '#eb483e' },
+  { id: 1, name: 'Aydınlatmalı Sokak',     color: 'rgba(250, 200, 40, 0.55)',  hex: '#fac828' },
+  { id: 0, name: 'Karanlık Gözlemci Yolu', color: 'rgba(75, 80, 96, 0.65)',    hex: '#4b5060' },
+  { id: 4, name: 'Bahçe / Ağaç / Tarla',   color: 'rgba(85, 155, 75, 0.50)',   hex: '#559b4b' },
+  { id: 5, name: 'Palandöken Dağı',        color: 'rgba(155, 105, 210, 0.50)', hex: '#9b69d2' },
 ];
 
 // =============================================================================
@@ -36,32 +37,33 @@ const MAT_DEFS = [
 const canvas = document.getElementById('studio-canvas');
 const ctx = canvas.getContext('2d');
 const wrapEl = document.getElementById('viewport-wrap');
+const miniCanvas = document.getElementById('minimap-canvas');
+const miniCtx = miniCanvas ? miniCanvas.getContext('2d') : null;
+let miniThumbCanvas = null;
 
 let viewW = 1200;
 let viewH = 700;
 let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-// Camera in native 16K pixel space (x in [0..16384], y in [0..1200])
-const cam = {
-  x: 13800, // Start right around NW Apartments & Dispatch Hut (~303°)
-  y: 520,
-  zoom: 0.65,
-};
+const cam = { x: 13800, y: 520, zoom: 0.65 };
 
 let viewMode = 'day'; // day | magenta | evening | night | mat3d
-let activeTool = 'select'; // select | erase | restore | poly | clone | window | grid | lamp | matpoly
+let activeTool = 'select';
 let showGuides = true;
 let matOverlayOpacity = 0.58;
+let nightPreviewBright = 0.16;
+let isDirty = false;
 
-// Native 16K offscreen canvases (4 quadrants of 4096x1200!)
-const baseQuads = [null, null, null, null]; // pristine bus-removed base Image
-const rawQuads  = [null, null, null, null]; // pristine uncropped RAW1 Image
-const editQuads = [null, null, null, null]; // live composited 16K canvas with user alpha/clone strokes
+const baseQuads = [null, null, null, null];
+const rawQuads  = [null, null, null, null];
+const editQuads = [null, null, null, null];
 const editCtxs  = [null, null, null, null];
 let matPreviewImg = null;
 let assetsLoaded = false;
 
-// Editable Project JSON (persisted to studio/project.json)
+// Live visible auto-detected windows from backend (can be previewed & imported into editable windows!)
+let autoWindows = [];
+
 let project = {
   version: 1,
   includeAutoWindows: true,
@@ -74,29 +76,29 @@ let project = {
   streetlamps: [],
 };
 
-// Undo / Redo Stacks (snapshot JSON strings — instant & bulletproof!)
 const undoStack = [];
 const redoStack = [];
-const MAX_HISTORY = 45;
+const MAX_HISTORY = 50;
 
-// Tool Parameters
 const params = {
   brushRadius: 18,
   brushSoftness: 2,
-  polyMode: 'erase', // erase | restore
+  polyMode: 'erase',
   cloneRadius: 24,
   cloneSoftness: 8,
   cloneOpacity: 1.0,
-  cloneSrc: null, // { x, y }
+  cloneSrc: null,
   winColor: 'warm_led',
   winIntensity: 0.80,
   winPersistence: 0.85,
   winMullion: true,
+  winAngle: 0,
   gridRows: 5,
   gridCols: 4,
   gridFillRatio: 0.52,
   gridLitPct: 68,
   gridMixColors: true,
+  gridAngle: 0,
   lampColor: 'sodium',
   lampIntensity: 340,
   lampRadiusM: 52,
@@ -105,29 +107,28 @@ const params = {
   matId: 2,
 };
 
-// Interactive transient gesture state
 let isSpaceDown = false;
 let isPanning = false;
 let panStart = null;
+let isDraggingMinimap = false;
 let pointerWorld = { x: 0, y: 0 };
 let pointerScreen = { x: 0, y: 0 };
 let pointerInside = false;
 
 let activeStroke = null;
 let activePolyPts = [];
-let dragRect = null; // { x0, y0, x1, y1 } for window / grid
-let pendingGrid = null; // { rect, items: [...] }
-let dragLamp = null; // { headX, headY, groundX, groundY }
+let dragRect = null;
+let pendingGrid = null;
+let dragLamp = null;
 
-// Selection state
 let selected = null; // { kind: 'window' | 'lamp', id: string }
-let dragMoveObj = null; // { kind, id, part, startWX, startWY, orig }
+let dragMoveObj = null;
 
 let uidCounter = Date.now();
 const nextId = (p) => `${p}_${(++uidCounter).toString(36)}`;
 
 // =============================================================================
-// HELPERS: COORDINATES & COMPASS
+// COORDINATES, ROTATION & HELPERS
 // =============================================================================
 function screenToWorld(sx, sy) {
   return {
@@ -155,6 +156,14 @@ function azCompassLabel(az) {
   return `${(((az % 360) + 360) % 360).toFixed(2)}° ${dirs[idx]}`;
 }
 
+function setDirty(flag) {
+  isDirty = flag;
+  const btn = document.getElementById('btn-save');
+  if (!btn) return;
+  btn.classList.toggle('dirty', flag);
+  btn.textContent = flag ? '💾 Kaydet *' : '💾 Kaydet';
+}
+
 function showToast(msg, ms = 2400) {
   const el = document.getElementById('toast');
   el.textContent = msg;
@@ -170,6 +179,7 @@ function pushUndo() {
   undoStack.push(JSON.stringify(project));
   if (undoStack.length > MAX_HISTORY) undoStack.shift();
   redoStack.length = 0;
+  setDirty(true);
   updateStats();
 }
 
@@ -182,6 +192,7 @@ function doUndo() {
   hideFloatingAction();
   rebuildAllEditQuads();
   syncTogglesFromProject();
+  setDirty(true);
   updateStats();
   renderSelectionPanel();
   showToast('Geri alındı');
@@ -194,6 +205,7 @@ function doRedo() {
   selected = null;
   rebuildAllEditQuads();
   syncTogglesFromProject();
+  setDirty(true);
   updateStats();
   renderSelectionPanel();
   showToast('Yinelendi');
@@ -201,9 +213,10 @@ function doRedo() {
 
 function updateStats() {
   document.getElementById('st-win').textContent = project.windows.length;
+  const awEl = document.getElementById('st-autowin');
+  if (awEl) awEl.textContent = project.includeAutoWindows ? autoWindows.length : 0;
   document.getElementById('st-lamp').textContent = project.streetlamps.length;
-  document.getElementById('st-alpha').textContent = project.alphaStrokes.length;
-  document.getElementById('st-clone').textContent = project.cloneStrokes.length;
+  document.getElementById('st-alpha').textContent = `${project.alphaStrokes.length}/${project.cloneStrokes.length}`;
 }
 
 function syncTogglesFromProject() {
@@ -212,7 +225,7 @@ function syncTogglesFromProject() {
 }
 
 // =============================================================================
-// NATIVE 16K QUADRANT COMPOSITING (Live Alpha Erase, RAW1 Restore & Clone Stamp!)
+// NATIVE 16K QUADRANT COMPOSITING
 // =============================================================================
 function applyAlphaStrokeToQuads(st) {
   const pts = st.pts;
@@ -268,8 +281,6 @@ function applyAlphaStrokeToQuads(st) {
         c.stroke();
       }
     } else {
-      // RESTORE directly from uncropped 16K RAW1!
-      // Clip to brush/polygon path and draw pristine rawQuads[q] directly onto editQuads[q]!
       c.filter = 'none';
       c.globalCompositeOperation = 'source-over';
       if (isPoly) {
@@ -277,7 +288,6 @@ function applyAlphaStrokeToQuads(st) {
         c.clip();
         c.drawImage(rawQuads[q], 0, 0);
       } else {
-        // Draw circular/stroked raw1 stamps along path
         const drawStamp = (cx, cy) => {
           c.save();
           c.beginPath();
@@ -286,9 +296,8 @@ function applyAlphaStrokeToQuads(st) {
           c.drawImage(rawQuads[q], 0, 0);
           c.restore();
         };
-        if (pts.length === 1) {
-          drawStamp(pts[0][0], pts[0][1]);
-        } else {
+        if (pts.length === 1) drawStamp(pts[0][0], pts[0][1]);
+        else {
           for (let i = 1; i < pts.length; i++) {
             const [ax, ay] = pts[i - 1];
             const [bx, by] = pts[i];
@@ -314,7 +323,6 @@ function applyCloneStrokeToQuads(st) {
   const dy = st.offsetY || 0;
   const opac = Math.max(0.05, Math.min(1, st.opacity ?? 1.0));
 
-  // Snapshot affected source strip from current editQuads for crisp cloning
   const stamp = (cx, cy) => {
     const sx = ((cx + dx) % W16 + W16) % W16;
     const sy = Math.max(0, Math.min(STUDIO_H - 1, cy + dy));
@@ -322,7 +330,6 @@ function applyCloneStrokeToQuads(st) {
     const dq = Math.floor((((cx % W16) + W16) % W16) / TILE_W) % 4;
     const c = editCtxs[dq];
     if (!c || !editQuads[sq]) return;
-
     const lx = cx - dq * TILE_W;
     const lsx = sx - sq * TILE_W;
     c.save();
@@ -334,9 +341,8 @@ function applyCloneStrokeToQuads(st) {
     c.restore();
   };
 
-  if (pts.length === 1) {
-    stamp(pts[0][0], pts[0][1]);
-  } else {
+  if (pts.length === 1) stamp(pts[0][0], pts[0][1]);
+  else {
     for (let i = 1; i < pts.length; i++) {
       const [ax, ay] = pts[i - 1];
       const [bx, by] = pts[i];
@@ -350,6 +356,19 @@ function applyCloneStrokeToQuads(st) {
   }
 }
 
+function buildMinimapThumb() {
+  if (!assetsLoaded) return;
+  miniThumbCanvas = document.createElement('canvas');
+  miniThumbCanvas.width = 480;
+  miniThumbCanvas.height = 38;
+  const mc = miniThumbCanvas.getContext('2d');
+  mc.fillStyle = '#0f172a';
+  mc.fillRect(0, 0, 480, 38);
+  for (let q = 0; q < 4; q++) {
+    mc.drawImage(editQuads[q], q * 120, 0, 120, 38);
+  }
+}
+
 function rebuildAllEditQuads() {
   if (!assetsLoaded) return;
   for (let q = 0; q < 4; q++) {
@@ -359,10 +378,11 @@ function rebuildAllEditQuads() {
   }
   for (const st of project.alphaStrokes) applyAlphaStrokeToQuads(st);
   for (const st of project.cloneStrokes) applyCloneStrokeToQuads(st);
+  buildMinimapThumb();
 }
 
 // =============================================================================
-// LOAD STUDIO ASSETS & PROJECT STATE
+// LOAD STUDIO ASSETS, STATE & AUTO-DETECTED WINDOWS
 // =============================================================================
 function loadImage(url) {
   return new Promise((resolve, reject) => {
@@ -379,7 +399,6 @@ async function initStudio() {
   const subEl = document.getElementById('loading-sub');
 
   try {
-    // 1. Fetch studio/project.json — if not prepared yet, trigger --prepare automatically!
     let stateResp = await fetch('/api/studio/state');
     if (stateResp.status === 404) {
       titleEl.textContent = 'İlk Kurulum: 16K Stüdyo Katmanları Hazırlanıyor...';
@@ -398,7 +417,12 @@ async function initStudio() {
     project = { ...project, ...loadedProj };
     syncTogglesFromProject();
 
-    // 2. Load 4 native 16K base quads + 4 uncropped RAW1 quads + 3D MatID overlay!
+    // Load live auto-detected rectangular windows so the user sees ALL currently lit windows!
+    try {
+      const awResp = await fetch(`/api/studio/auto-windows?t=${Date.now()}`);
+      if (awResp.ok) autoWindows = await awResp.json();
+    } catch { autoWindows = []; }
+
     const ts = Date.now();
     titleEl.textContent = 'Native 16K Panoramalar Yükleniyor...';
     subEl.textContent = '4 × 4096×1200 yüksek çözünürlük katmanları';
@@ -431,7 +455,7 @@ async function initStudio() {
     rebuildAllEditQuads();
     updateStats();
     overlay.classList.add('hidden');
-    showToast('Erzurum 16K Stüdyo hazır! 🚀', 2600);
+    showToast(`Erzurum 16K Stüdyo hazır! (${autoWindows.length} oto + ${project.windows.length} özel pencere)`, 3200);
   } catch (err) {
     titleEl.textContent = 'Stüdyo Başlatılamadı';
     subEl.textContent = err.message;
@@ -439,38 +463,52 @@ async function initStudio() {
 }
 
 // =============================================================================
-// REAL-TIME 60 FPS VIEWPORT RENDERER
+// ROTATABLE WINDOW RENDERER & MINIMAP
 // =============================================================================
-function drawGridWindows(list, lateNight) {
+function drawWindowList(list, lateNight, isAutoLayer = false) {
   for (const w of list) {
     if (lateNight && (w.persistence ?? 0.85) < 0.62) continue;
     const cDef = WINDOW_COLOR_CSS[w.color] || WINDOW_COLOR_CSS.warm_led;
     const [r, g, b] = cDef.rgb;
     const inten = Math.min(1.0, (w.intensity ?? 0.8) * 1.15);
-    const p0 = worldToScreen(w.x, w.y);
-    const pw = w.w * cam.zoom;
-    const ph = w.h * cam.zoom;
-    if (p0.x + pw < -10 || p0.x > viewW + 10 || p0.y + ph < -10 || p0.y > viewH + 10) continue;
+    const cx = w.x + w.w * 0.5;
+    const cy = w.y + w.h * 0.5;
+    const pc = worldToScreen(cx, cy);
+    const pw = Math.max(1.6, w.w * cam.zoom);
+    const ph = Math.max(1.6, w.h * cam.zoom);
+    const rad = ((w.angle || 0) * Math.PI) / 180;
+    const diag = Math.hypot(pw, ph) * 0.6;
+    if (pc.x + diag < -10 || pc.x - diag > viewW + 10 || pc.y + diag < -10 || pc.y - diag > viewH + 10) continue;
 
-    // Warm subtle outer glow in evening/night views
+    ctx.save();
+    ctx.translate(pc.x, pc.y);
+    if (rad !== 0) ctx.rotate(rad);
+
     if (viewMode === 'evening' || viewMode === 'night') {
-      ctx.save();
       ctx.shadowColor = `rgba(${r}, ${g}, ${b}, ${0.65 * inten})`;
       ctx.shadowBlur = Math.max(4, Math.min(18, pw * 0.6));
       ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${Math.min(1, 0.94 * inten)})`;
-      ctx.fillRect(p0.x, p0.y, Math.max(1.5, pw), Math.max(1.5, ph));
-      ctx.restore();
+      ctx.fillRect(-pw * 0.5, -ph * 0.5, pw, ph);
+      ctx.shadowBlur = 0;
       if (w.mullion && pw >= 9 && ph >= 10) {
         ctx.fillStyle = 'rgba(20, 16, 12, 0.65)';
-        ctx.fillRect(p0.x + pw * 0.5 - 0.6, p0.y, 1.2, ph);
+        ctx.fillRect(-0.6, -ph * 0.5, 1.2, ph);
+      }
+      if (isAutoLayer && showGuides) {
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+        ctx.lineWidth = 0.8;
+        ctx.setLineDash([2, 2]);
+        ctx.strokeRect(-pw * 0.5, -ph * 0.5, pw, ph);
       }
     } else if (showGuides) {
-      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.42)`;
-      ctx.fillRect(p0.x, p0.y, Math.max(2, pw), Math.max(2, ph));
-      ctx.strokeStyle = cDef.hex;
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(p0.x, p0.y, Math.max(2, pw), Math.max(2, ph));
+      ctx.fillStyle = isAutoLayer ? `rgba(${r}, ${g}, ${b}, 0.28)` : `rgba(${r}, ${g}, ${b}, 0.46)`;
+      ctx.fillRect(-pw * 0.5, -ph * 0.5, pw, ph);
+      ctx.strokeStyle = isAutoLayer ? 'rgba(125, 211, 252, 0.82)' : cDef.hex;
+      ctx.lineWidth = isAutoLayer ? 1.0 : 1.3;
+      if (isAutoLayer) ctx.setLineDash([3, 2]);
+      ctx.strokeRect(-pw * 0.5, -ph * 0.5, pw, ph);
     }
+    ctx.restore();
   }
 }
 
@@ -484,7 +522,6 @@ function drawStreetlamps() {
     if (Math.max(hp.x, gp.x) < -240 || Math.min(hp.x, gp.x) > viewW + 240) continue;
 
     if (isNight) {
-      // Live preview of warm street pool + lower-wall glow!
       const radPx = Math.max(24, (lp.radiusM || 50) * 1.65 * cam.zoom);
       const spillAlpha = Math.min(0.75, ((lp.intensity || 300) / 520) * 0.52);
       ctx.save();
@@ -496,12 +533,9 @@ function drawStreetlamps() {
       gr.addColorStop(0.42, `rgba(${r}, ${g}, ${b}, ${spillAlpha * 0.36})`);
       gr.addColorStop(1.0, 'rgba(0,0,0,0)');
       ctx.fillStyle = gr;
-      ctx.beginPath();
-      ctx.arc(0, 0, radPx, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, radPx, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
 
-      // Subtle upward wall bounce preview
       if ((lp.wallSpill ?? 0.34) > 0.04) {
         const wr = radPx * 0.65;
         const wa = spillAlpha * Math.min(1, (lp.wallSpill ?? 0.34) * 1.3) * 0.45;
@@ -511,13 +545,10 @@ function drawStreetlamps() {
         wg.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, ${wa})`);
         wg.addColorStop(1.0, 'rgba(0,0,0,0)');
         ctx.fillStyle = wg;
-        ctx.beginPath();
-        ctx.arc(gp.x, gp.y - wr * 0.35, wr, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(gp.x, gp.y - wr * 0.35, wr, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
 
-      // Crisp lamp head
       if (lp.showHead !== false) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
@@ -527,9 +558,7 @@ function drawStreetlamps() {
         hg.addColorStop(0.32, `rgba(${r}, ${g}, ${b}, 0.92)`);
         hg.addColorStop(1.0, 'rgba(0,0,0,0)');
         ctx.fillStyle = hg;
-        ctx.beginPath();
-        ctx.arc(hp.x, hp.y, hr * 2.8, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(hp.x, hp.y, hr * 2.8, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
     }
@@ -540,73 +569,80 @@ function drawStreetlamps() {
       ctx.strokeStyle = isSel ? '#38bdf8' : 'rgba(251, 191, 36, 0.72)';
       ctx.lineWidth = isSel ? 2.0 : 1.1;
       ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.moveTo(hp.x, hp.y);
-      ctx.lineTo(gp.x, gp.y);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(hp.x, hp.y); ctx.lineTo(gp.x, gp.y); ctx.stroke();
       ctx.setLineDash([]);
 
-      // Head marker
       ctx.fillStyle = lp.showHead !== false ? cDef.hex : '#64748b';
-      ctx.beginPath();
-      ctx.arc(hp.x, hp.y, isSel ? 6 : 4.2, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.arc(hp.x, hp.y, isSel ? 6 : 4.2, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = isSel ? '#fff' : '#0b0d12';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      ctx.lineWidth = 1.5; ctx.stroke();
 
-      // Ground target diamond
       ctx.fillStyle = isSel ? '#38bdf8' : '#fbbf24';
       ctx.beginPath();
-      ctx.moveTo(gp.x, gp.y - 4.5);
-      ctx.lineTo(gp.x + 4.5, gp.y);
-      ctx.lineTo(gp.x, gp.y + 4.5);
-      ctx.lineTo(gp.x - 4.5, gp.y);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(gp.x, gp.y - 4.5); ctx.lineTo(gp.x + 4.5, gp.y);
+      ctx.lineTo(gp.x, gp.y + 4.5); ctx.lineTo(gp.x - 4.5, gp.y);
+      ctx.closePath(); ctx.fill();
       ctx.restore();
     }
   }
+}
+
+function drawMinimap() {
+  if (!miniCtx || !miniThumbCanvas) return;
+  const mw = miniCanvas.width;
+  const mh = miniCanvas.height;
+  miniCtx.clearRect(0, 0, mw, mh);
+  miniCtx.drawImage(miniThumbCanvas, 0, 0, mw, mh);
+
+  // Subtle amber dots for windows & streetlamps
+  miniCtx.fillStyle = 'rgba(255, 210, 110, 0.85)';
+  for (const w of project.windows) {
+    miniCtx.fillRect((w.x / W16) * mw, (w.y / STUDIO_H) * mh, 1.5, 1.5);
+  }
+  miniCtx.fillStyle = 'rgba(255, 140, 40, 0.9)';
+  for (const l of project.streetlamps) {
+    miniCtx.fillRect((l.groundX / W16) * mw, (l.groundY / STUDIO_H) * mh, 2, 2);
+  }
+
+  // Current viewport box
+  const tl = screenToWorld(0, 0);
+  const br = screenToWorld(viewW, viewH);
+  const rx = (tl.x / W16) * mw;
+  const ry = Math.max(0, (tl.y / STUDIO_H) * mh);
+  const rw = Math.max(6, ((br.x - tl.x) / W16) * mw);
+  const rh = Math.min(mh - ry, Math.max(6, ((br.y - tl.y) / STUDIO_H) * mh));
+  miniCtx.strokeStyle = '#38bdf8';
+  miniCtx.lineWidth = 1.6;
+  miniCtx.strokeRect(rx, ry, rw, rh);
 }
 
 function renderFrame() {
   requestAnimationFrame(renderFrame);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  // 1. Sky / Backdrop by View Mode
   if (viewMode === 'magenta') {
     ctx.fillStyle = '#dc3cb4';
     ctx.fillRect(0, 0, viewW, viewH);
   } else if (viewMode === 'evening') {
     const g = ctx.createLinearGradient(0, 0, 0, viewH);
-    g.addColorStop(0, '#070b14');
-    g.addColorStop(0.55, '#101829');
-    g.addColorStop(1, '#090c12');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, viewW, viewH);
+    g.addColorStop(0, '#070b14'); g.addColorStop(0.55, '#101829'); g.addColorStop(1, '#090c12');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, viewW, viewH);
   } else if (viewMode === 'night') {
     const g = ctx.createLinearGradient(0, 0, 0, viewH);
-    g.addColorStop(0, '#04070d');
-    g.addColorStop(0.55, '#090f1d');
-    g.addColorStop(1, '#05070b');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, viewW, viewH);
+    g.addColorStop(0, '#04070d'); g.addColorStop(0.55, '#090f1d'); g.addColorStop(1, '#05070b');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, viewW, viewH);
   } else {
     const g = ctx.createLinearGradient(0, 0, 0, viewH);
-    g.addColorStop(0, '#2a62b8');
-    g.addColorStop(0.52, '#6ca4dc');
-    g.addColorStop(1, '#11151d');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, viewW, viewH);
+    g.addColorStop(0, '#2a62b8'); g.addColorStop(0.52, '#6ca4dc'); g.addColorStop(1, '#11151d');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, viewW, viewH);
   }
 
   if (!assetsLoaded) return;
 
-  // 2. Draw visible 16K edited quadrants cleanly (native 1:1 sharpness!)
   ctx.save();
   ctx.imageSmoothingEnabled = cam.zoom < 2.2;
-  if (viewMode === 'evening') ctx.filter = 'brightness(0.16) saturate(0.62) contrast(1.06)';
-  else if (viewMode === 'night') ctx.filter = 'brightness(0.11) saturate(0.52) contrast(1.08)';
+  if (viewMode === 'evening') ctx.filter = `brightness(${nightPreviewBright}) saturate(0.64) contrast(1.06)`;
+  else if (viewMode === 'night') ctx.filter = `brightness(${(nightPreviewBright * 0.68).toFixed(2)}) saturate(0.52) contrast(1.08)`;
 
   for (let q = 0; q < 4; q++) {
     const p0 = worldToScreen(q * TILE_W, 0);
@@ -617,7 +653,6 @@ function renderFrame() {
   }
   ctx.restore();
 
-  // 3. 3B Material ID Overlay (in mat3d view OR when matpoly tool is active!)
   if ((viewMode === 'mat3d' || activeTool === 'matpoly') && matPreviewImg) {
     const p0 = worldToScreen(0, 0);
     ctx.save();
@@ -625,7 +660,6 @@ function renderFrame() {
     ctx.drawImage(matPreviewImg, p0.x, p0.y, W16 * cam.zoom, STUDIO_H * cam.zoom);
     ctx.restore();
 
-    // User-drawn MatID polygons
     for (const mp of project.matPolys) {
       const def = MAT_DEFS.find((d) => d.id === mp.matId) || MAT_DEFS[0];
       if (!mp.pts || mp.pts.length < 3) continue;
@@ -638,22 +672,23 @@ function renderFrame() {
         ctx.lineTo(si.x, si.y);
       }
       ctx.closePath();
-      ctx.fillStyle = def.color;
-      ctx.fill();
-      ctx.strokeStyle = def.hex;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+      ctx.fillStyle = def.color; ctx.fill();
+      ctx.strokeStyle = def.hex; ctx.lineWidth = 1.5; ctx.stroke();
       ctx.restore();
     }
   }
 
-  // 4. Streetlamps (pools + lamp heads + guides)
   drawStreetlamps();
 
-  // 5. User Rectangular Windows (+ Pending Grid Preview!)
-  drawGridWindows(project.windows, viewMode === 'night');
+  // Live Visible Auto-Detected Windows (when "Oto Pencereler" is ON!)
+  if (project.includeAutoWindows && autoWindows.length) {
+    drawWindowList(autoWindows, viewMode === 'night', true);
+  }
+
+  // User Windows + Pending Grid Preview
+  drawWindowList(project.windows, viewMode === 'night', false);
   if (pendingGrid && pendingGrid.items.length) {
-    drawGridWindows(pendingGrid.items, false);
+    drawWindowList(pendingGrid.items, false, false);
     const pr0 = worldToScreen(pendingGrid.rect.x, pendingGrid.rect.y);
     ctx.save();
     ctx.strokeStyle = '#38bdf8';
@@ -663,24 +698,46 @@ function renderFrame() {
     ctx.restore();
   }
 
-  // 6. Selected Window Highlight + Resize Handle
+  // Selected Window Highlight + Resize Handle + Rotation Handle!
   if (selected && selected.kind === 'window') {
     const w = project.windows.find((it) => it.id === selected.id);
     if (w) {
-      const p0 = worldToScreen(w.x, w.y);
+      const cx = w.x + w.w * 0.5;
+      const cy = w.y + w.h * 0.5;
+      const pc = worldToScreen(cx, cy);
       const pw = w.w * cam.zoom;
       const ph = w.h * cam.zoom;
+      const rad = ((w.angle || 0) * Math.PI) / 180;
+
       ctx.save();
+      ctx.translate(pc.x, pc.y);
+      if (rad !== 0) ctx.rotate(rad);
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2;
-      ctx.strokeRect(p0.x - 1, p0.y - 1, pw + 2, ph + 2);
+      ctx.strokeRect(-pw * 0.5 - 1, -ph * 0.5 - 1, pw + 2, ph + 2);
+
+      // Resize handle (bottom-right)
       ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(p0.x + pw - 4, p0.y + ph - 4, 8, 8);
+      ctx.fillRect(pw * 0.5 - 4.5, ph * 0.5 - 4.5, 9, 9);
+
+      // Rotation handle stem + circle (top-center, 22px above top edge!)
+      const rotY = -ph * 0.5 - 22;
+      ctx.beginPath(); ctx.moveTo(0, -ph * 0.5); ctx.lineTo(0, rotY); ctx.stroke();
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath(); ctx.arc(0, rotY, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#0b0d12'; ctx.lineWidth = 1.4; ctx.stroke();
+
+      if (Math.abs(w.angle || 0) > 0.05) {
+        ctx.fillStyle = 'rgba(11, 13, 18, 0.85)';
+        ctx.fillRect(10, rotY - 9, 40, 16);
+        ctx.fillStyle = '#fbbf24';
+        ctx.font = '700 10px Segoe UI, sans-serif';
+        ctx.fillText(`${(w.angle || 0).toFixed(1)}°`, 13, rotY + 3);
+      }
       ctx.restore();
     }
   }
 
-  // 7. Live Drag Rect (Window / Grid creation)
   if (dragRect) {
     const x = Math.min(dragRect.x0, dragRect.x1);
     const y = Math.min(dragRect.y0, dragRect.y1);
@@ -696,25 +753,17 @@ function renderFrame() {
     ctx.restore();
   }
 
-  // 8. Live Drag Lamp
   if (dragLamp) {
     const hp = worldToScreen(dragLamp.headX, dragLamp.headY);
     const gp = worldToScreen(dragLamp.groundX, dragLamp.groundY);
     ctx.save();
-    ctx.strokeStyle = '#fbbf24';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(hp.x, hp.y);
-    ctx.lineTo(gp.x, gp.y);
-    ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.beginPath(); ctx.arc(hp.x, hp.y, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#fbbf24';
-    ctx.beginPath(); ctx.arc(gp.x, gp.y, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(hp.x, hp.y); ctx.lineTo(gp.x, gp.y); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(hp.x, hp.y, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(gp.x, gp.y, 4, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
 
-  // 9. Active Polygon Path
   if (activePolyPts.length) {
     ctx.save();
     ctx.beginPath();
@@ -726,22 +775,18 @@ function renderFrame() {
     }
     if (pointerInside) ctx.lineTo(pointerScreen.x, pointerScreen.y);
     ctx.strokeStyle = activeTool === 'matpoly' ? '#38bdf8' : (params.polyMode === 'erase' ? '#f43f5e' : '#4ade80');
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    ctx.lineWidth = 2; ctx.stroke();
     for (const [px, py] of activePolyPts) {
       const sp = worldToScreen(px, py);
-      ctx.fillStyle = '#fff';
-      ctx.beginPath(); ctx.arc(sp.x, sp.y, 3.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(sp.x, sp.y, 3.8, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   }
 
-  // 10. Clone Source Crosshair & Brush Ring Cursor
   if (activeTool === 'clone' && params.cloneSrc) {
     const sp = worldToScreen(params.cloneSrc.x, params.cloneSrc.y);
     ctx.save();
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(sp.x - 9, sp.y); ctx.lineTo(sp.x + 9, sp.y);
     ctx.moveTo(sp.x, sp.y - 9); ctx.lineTo(sp.x, sp.y + 9);
@@ -755,35 +800,33 @@ function renderFrame() {
     ctx.save();
     ctx.strokeStyle = activeTool === 'erase' ? '#fb7185' : (activeTool === 'restore' ? '#4ade80' : '#38bdf8');
     ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(pointerScreen.x, pointerScreen.y, Math.max(2, r), 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.beginPath(); ctx.arc(pointerScreen.x, pointerScreen.y, Math.max(2, r), 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
   }
 
-  // 11. Subtle Top Compass Ruler
+  // Top Compass Ruler
   ctx.save();
   ctx.fillStyle = 'rgba(11, 13, 18, 0.72)';
   ctx.fillRect(0, 0, viewW, 20);
   ctx.font = '600 10px Segoe UI, sans-serif';
-  ctx.fillStyle = '#94a3b8';
   const stepDeg = cam.zoom > 1.2 ? 2 : cam.zoom > 0.45 ? 5 : 15;
   const azStart = Math.floor((screenToWorld(0, 0).x / W16) * 360 / stepDeg) * stepDeg;
   const azEnd = Math.ceil((screenToWorld(viewW, 0).x / W16) * 360 / stepDeg) * stepDeg;
   for (let a = azStart; a <= azEnd; a += stepDeg) {
     const sx = worldToScreen((a / 360) * W16, 0).x;
     if (sx < 0 || sx > viewW) continue;
-    ctx.fillStyle = '#475569';
-    ctx.fillRect(sx, 13, 1, 7);
+    ctx.fillStyle = '#475569'; ctx.fillRect(sx, 13, 1, 7);
     const wrapA = ((a % 360) + 360) % 360;
     ctx.fillStyle = wrapA % 90 === 0 ? '#38bdf8' : '#94a3b8';
     ctx.fillText(`${wrapA}°`, sx + 3, 12);
   }
   ctx.restore();
+
+  drawMinimap();
 }
 
 // =============================================================================
-// GRID GENERATOR (Apartment Multi-Floor Window Grid!)
+// GRID GENERATOR (WITH TILT ANGLE SUPPORT!)
 // =============================================================================
 function regeneratePendingGrid() {
   if (!pendingGrid) return;
@@ -796,8 +839,9 @@ function regeneratePendingGrid() {
   const cellH = h / rows;
   const winW = Math.max(2, cellW * ratio);
   const winH = Math.max(2, cellH * ratio);
-  const padX = (cellW - winW) * 0.5;
-  const padY = (cellH - winH) * 0.5;
+  const gRad = (params.gridAngle * Math.PI) / 180;
+  const cxAll = x + w * 0.5;
+  const cyAll = y + h * 0.5;
 
   const items = [];
   const mixPalette = ['tungsten', 'warm_led', 'warm_led', 'soft_white', 'tungsten', 'tv_cool'];
@@ -807,12 +851,18 @@ function regeneratePendingGrid() {
       const colKey = params.gridMixColors
         ? mixPalette[Math.floor(Math.random() * mixPalette.length)]
         : params.winColor;
+      // Rotate grid cell center around the grid's bounding center so entire facade tilts smoothly!
+      const lx = (c + 0.5) * cellW - w * 0.5;
+      const ly = (r + 0.5) * cellH - h * 0.5;
+      const rx = cxAll + lx * Math.cos(gRad) - ly * Math.sin(gRad);
+      const ry = cyAll + lx * Math.sin(gRad) + ly * Math.cos(gRad);
       items.push({
         id: nextId('win'),
-        x: Math.round(x + c * cellW + padX),
-        y: Math.round(y + r * cellH + padY),
+        x: Math.round(rx - winW * 0.5),
+        y: Math.round(ry - winH * 0.5),
         w: Math.round(winW),
         h: Math.round(winH),
+        angle: Number(params.gridAngle.toFixed(1)),
         color: colKey,
         intensity: Number((params.winIntensity * (0.78 + Math.random() * 0.36)).toFixed(2)),
         persistence: Number((0.35 + Math.random() * 0.65).toFixed(2)),
@@ -821,7 +871,7 @@ function regeneratePendingGrid() {
     }
   }
   pendingGrid.items = items;
-  showFloatingAction(`Izgara Önizleme: ${items.length} pencere (${rows}×${cols})`);
+  showFloatingAction(`Izgara Önizleme: ${items.length} pencere (${rows}×${cols}, ${params.gridAngle}°)`);
 }
 
 function commitPendingGrid() {
@@ -859,6 +909,7 @@ function commitActivePolygon() {
     };
     project.alphaStrokes.push(st);
     applyAlphaStrokeToQuads(st);
+    buildMinimapThumb();
     showToast(params.polyMode === 'erase' ? 'Poligon kırpıldı (Gökyüzü)' : 'Poligon RAW1\'den geri getirildi');
   }
   activePolyPts = [];
@@ -876,31 +927,55 @@ function hideFloatingAction() {
 }
 
 // =============================================================================
-// HIT TESTING FOR SELECT / MOVE / RESIZE
+// HIT TESTING (WITH ROTATED WINDOW HANDLE & ROTATED BOX!)
 // =============================================================================
-function hitTest(wx, wy) {
+function hitTest(wx, wy, sx, sy) {
   const tol = 10 / cam.zoom;
-  // 1. Check selected window resize handle first
+
+  // 1. Check selected window's Rotation Handle & Resize Handle in exact screen space!
   if (selected && selected.kind === 'window') {
     const w = project.windows.find((it) => it.id === selected.id);
-    if (w && Math.abs(wx - (w.x + w.w)) <= tol && Math.abs(wy - (w.y + w.h)) <= tol) {
-      return { kind: 'window', id: w.id, part: 'resize' };
+    if (w) {
+      const cx = w.x + w.w * 0.5;
+      const cy = w.y + w.h * 0.5;
+      const pc = worldToScreen(cx, cy);
+      const pw = w.w * cam.zoom;
+      const ph = w.h * cam.zoom;
+      const rad = ((w.angle || 0) * Math.PI) / 180;
+      const dx = sx - pc.x;
+      const dy = sy - pc.y;
+      const lx = dx * Math.cos(-rad) - dy * Math.sin(-rad);
+      const ly = dx * Math.sin(-rad) + dy * Math.cos(-rad);
+
+      // Rotation handle at (0, -ph*0.5 - 22)
+      if (Math.hypot(lx - 0, ly - (-ph * 0.5 - 22)) <= 11) {
+        return { kind: 'window', id: w.id, part: 'rotate' };
+      }
+      // Resize handle at (+pw*0.5, +ph*0.5)
+      if (Math.hypot(lx - pw * 0.5, ly - ph * 0.5) <= 11) {
+        return { kind: 'window', id: w.id, part: 'resize' };
+      }
     }
   }
-  // 2. Check streetlamps (head or ground target)
+
+  // 2. Streetlamps
   for (let i = project.streetlamps.length - 1; i >= 0; i--) {
     const lp = project.streetlamps[i];
-    if (Math.hypot(wx - lp.headX, wy - lp.headY) <= tol) {
-      return { kind: 'lamp', id: lp.id, part: 'head' };
-    }
-    if (Math.hypot(wx - lp.groundX, wy - lp.groundY) <= tol) {
-      return { kind: 'lamp', id: lp.id, part: 'ground' };
-    }
+    if (Math.hypot(wx - lp.headX, wy - lp.headY) <= tol) return { kind: 'lamp', id: lp.id, part: 'head' };
+    if (Math.hypot(wx - lp.groundX, wy - lp.groundY) <= tol) return { kind: 'lamp', id: lp.id, part: 'ground' };
   }
-  // 3. Check windows
+
+  // 3. Windows (exact inverse-rotated box test!)
   for (let i = project.windows.length - 1; i >= 0; i--) {
     const w = project.windows[i];
-    if (wx >= w.x - tol * 0.4 && wx <= w.x + w.w + tol * 0.4 && wy >= w.y - tol * 0.4 && wy <= w.y + w.h + tol * 0.4) {
+    const cx = w.x + w.w * 0.5;
+    const cy = w.y + w.h * 0.5;
+    const rad = -((w.angle || 0) * Math.PI) / 180;
+    const dx = wx - cx;
+    const dy = wy - cy;
+    const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
+    const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
+    if (Math.abs(lx) <= w.w * 0.5 + tol * 0.35 && Math.abs(ly) <= w.h * 0.5 + tol * 0.35) {
       return { kind: 'window', id: w.id, part: 'body' };
     }
   }
@@ -908,7 +983,63 @@ function hitTest(wx, wy) {
 }
 
 // =============================================================================
-// POINTER & KEYBOARD HANDLERS
+// DUPLICATE, DELETE & NUDGE HELPERS
+// =============================================================================
+function duplicateSelected() {
+  if (!selected) return showToast('Önce çoğaltılacak bir pencere veya lamba seçin');
+  pushUndo();
+  if (selected.kind === 'window') {
+    const w = project.windows.find((it) => it.id === selected.id);
+    if (!w) return;
+    const copy = { ...w, id: nextId('win'), x: w.x + Math.max(8, Math.round(w.w + 6)) };
+    project.windows.push(copy);
+    selected = { kind: 'window', id: copy.id };
+  } else if (selected.kind === 'lamp') {
+    const lp = project.streetlamps.find((it) => it.id === selected.id);
+    if (!lp) return;
+    const copy = { ...lp, id: nextId('lamp'), name: `${lp.name || 'Lamba'} (Kopya)`, headX: lp.headX + 40, groundX: lp.groundX + 40 };
+    project.streetlamps.push(copy);
+    selected = { kind: 'lamp', id: copy.id };
+  }
+  updateStats();
+  renderSelectionPanel();
+  showToast('Çoğaltıldı! (Ctrl+D)');
+}
+
+function deleteSelected() {
+  if (!selected) return;
+  pushUndo();
+  if (selected.kind === 'window') project.windows = project.windows.filter((w) => w.id !== selected.id);
+  else if (selected.kind === 'lamp') project.streetlamps = project.streetlamps.filter((l) => l.id !== selected.id);
+  selected = null;
+  updateStats();
+  renderSelectionPanel();
+  showToast('Seçili öğe silindi');
+}
+
+function nudgeSelected(dx, dy) {
+  if (!selected) return;
+  pushUndo();
+  if (selected.kind === 'window') {
+    const w = project.windows.find((it) => it.id === selected.id);
+    if (w) { w.x += dx; w.y += dy; }
+  } else if (selected.kind === 'lamp') {
+    const lp = project.streetlamps.find((it) => it.id === selected.id);
+    if (lp) { lp.headX += dx; lp.headY += dy; lp.groundX += dx; lp.groundY += dy; }
+  }
+}
+
+function rotateSelectedBy(deltaDeg) {
+  if (!selected || selected.kind !== 'window') return;
+  const w = project.windows.find((it) => it.id === selected.id);
+  if (!w) return;
+  pushUndo();
+  w.angle = Number(Math.max(-45, Math.min(45, (w.angle || 0) + deltaDeg)).toFixed(1));
+  renderSelectionPanel();
+}
+
+// =============================================================================
+// POINTER & KEYBOARD EVENTS
 // =============================================================================
 function getMousePos(e) {
   const rect = canvas.getBoundingClientRect();
@@ -923,7 +1054,6 @@ canvas.addEventListener('mousedown', (e) => {
   pointerScreen = sp;
   pointerWorld = wp;
 
-  // Pan on Middle/Right click OR Space+Left OR Select-empty-space
   if (e.button === 1 || e.button === 2 || isSpaceDown) {
     isPanning = true;
     panStart = { sx: sp.x, sy: sp.y, cx: cam.x, cy: cam.y };
@@ -933,13 +1063,22 @@ canvas.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
 
   if (activeTool === 'select') {
-    const hit = hitTest(wp.x, wp.y);
+    const hit = hitTest(wp.x, wp.y, sp.x, sp.y);
     if (hit) {
       selected = { kind: hit.kind, id: hit.id };
-      const obj = hit.kind === 'window'
+      let obj = hit.kind === 'window'
         ? project.windows.find((w) => w.id === hit.id)
         : project.streetlamps.find((l) => l.id === hit.id);
-      dragMoveObj = { kind: hit.kind, id: hit.id, part: hit.part, startWX: wp.x, startWY: wp.y, orig: { ...obj }, pushed: false };
+      // Alt + Drag duplicates the clicked object right under your cursor!
+      if (e.altKey && hit.part === 'body' && hit.kind === 'window') {
+        pushUndo();
+        const copy = { ...obj, id: nextId('win') };
+        project.windows.push(copy);
+        obj = copy;
+        selected = { kind: 'window', id: copy.id };
+        hit.id = copy.id;
+      }
+      dragMoveObj = { kind: hit.kind, id: hit.id, part: hit.part, startWX: wp.x, startWY: wp.y, orig: { ...obj }, pushed: e.altKey };
       renderSelectionPanel();
     } else {
       selected = null;
@@ -976,11 +1115,9 @@ canvas.addEventListener('mousedown', (e) => {
       return;
     }
     pushUndo();
-    const ox = params.cloneSrc.x - wp.x;
-    const oy = params.cloneSrc.y - wp.y;
     activeStroke = {
-      offsetX: Math.round(ox),
-      offsetY: Math.round(oy),
+      offsetX: Math.round(params.cloneSrc.x - wp.x),
+      offsetY: Math.round(params.cloneSrc.y - wp.y),
       pts: [[Math.round(wp.x), Math.round(wp.y)]],
       radius: params.cloneRadius,
       softness: params.cloneSoftness,
@@ -992,7 +1129,6 @@ canvas.addEventListener('mousedown', (e) => {
   }
 
   if (activeTool === 'poly' || activeTool === 'matpoly') {
-    // Close if clicking close to first vertex
     if (activePolyPts.length >= 3) {
       const f0 = worldToScreen(activePolyPts[0][0], activePolyPts[0][1]);
       if (Math.hypot(sp.x - f0.x, sp.y - f0.y) < 12) {
@@ -1014,15 +1150,27 @@ canvas.addEventListener('mousedown', (e) => {
 
   if (activeTool === 'lamp') {
     dragLamp = { headX: wp.x, headY: wp.y, groundX: wp.x, groundY: Math.min(STUDIO_H - 10, wp.y + 85) };
-    return;
   }
 });
 
 canvas.addEventListener('dblclick', () => {
-  if ((activeTool === 'poly' || activeTool === 'matpoly') && activePolyPts.length >= 3) {
-    commitActivePolygon();
-  }
+  if ((activeTool === 'poly' || activeTool === 'matpoly') && activePolyPts.length >= 3) commitActivePolygon();
 });
+
+// Interactive 360° Minimap Drag Navigation!
+if (miniCanvas) {
+  const jumpMinimap = (e) => {
+    const r = miniCanvas.getBoundingClientRect();
+    const u = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    const v = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+    cam.x = u * W16;
+    cam.y = v * STUDIO_H;
+    clampCam();
+  };
+  miniCanvas.addEventListener('mousedown', (e) => { e.stopPropagation(); isDraggingMinimap = true; jumpMinimap(e); });
+  window.addEventListener('mousemove', (e) => { if (isDraggingMinimap) jumpMinimap(e); });
+  window.addEventListener('mouseup', () => { isDraggingMinimap = false; });
+}
 
 window.addEventListener('mousemove', (e) => {
   const sp = getMousePos(e);
@@ -1031,7 +1179,6 @@ window.addEventListener('mousemove', (e) => {
   pointerWorld = wp;
   pointerInside = sp.x >= 0 && sp.x <= viewW && sp.y >= 0 && sp.y <= viewH;
 
-  // Update status bar
   const az = ((wp.x / W16) * 360 + 360) % 360;
   document.getElementById('sb-az').textContent = azCompassLabel(az);
   document.getElementById('sb-xy').textContent = `${Math.round(wp.x)}, ${Math.round(wp.y + Y_TOP)}`;
@@ -1053,9 +1200,24 @@ window.addEventListener('mousemove', (e) => {
     if (dragMoveObj.kind === 'window') {
       const w = project.windows.find((it) => it.id === dragMoveObj.id);
       if (w) {
-        if (dragMoveObj.part === 'resize') {
-          w.w = Math.max(2, Math.round(dragMoveObj.orig.w + dx));
-          w.h = Math.max(2, Math.round(dragMoveObj.orig.h + dy));
+        if (dragMoveObj.part === 'rotate') {
+          const cx = w.x + w.w * 0.5;
+          const cy = w.y + w.h * 0.5;
+          let ang = (Math.atan2(wp.y - cy, wp.x - cx) * 180) / Math.PI + 90;
+          if (ang > 180) ang -= 360;
+          if (ang < -180) ang += 360;
+          if (e.shiftKey) ang = Math.round(ang / 5) * 5;
+          w.angle = Number(Math.max(-45, Math.min(45, ang)).toFixed(1));
+          const aSlider = document.getElementById('sin-wa');
+          const aLabel = document.getElementById('sv-wa');
+          if (aSlider) aSlider.value = w.angle;
+          if (aLabel) aLabel.textContent = `${w.angle}°`;
+        } else if (dragMoveObj.part === 'resize') {
+          const rad = -((w.angle || 0) * Math.PI) / 180;
+          const ldx = dx * Math.cos(rad) - dy * Math.sin(rad);
+          const ldy = dx * Math.sin(rad) + dy * Math.cos(rad);
+          w.w = Math.max(2, Math.round(dragMoveObj.orig.w + ldx));
+          w.h = Math.max(2, Math.round(dragMoveObj.orig.h + ldy));
         } else {
           w.x = Math.round(dragMoveObj.orig.x + dx);
           w.y = Math.round(dragMoveObj.orig.y + dy);
@@ -1118,6 +1280,7 @@ window.addEventListener('mouseup', () => {
   }
   if (activeStroke) {
     activeStroke = null;
+    buildMinimapThumb();
     updateStats();
   }
   if (dragRect) {
@@ -1132,6 +1295,7 @@ window.addEventListener('mouseup', () => {
         const win = {
           id: nextId('win'),
           x, y, w, h,
+          angle: Number(params.winAngle.toFixed(1)),
           color: params.winColor,
           intensity: params.winIntensity,
           persistence: params.winPersistence,
@@ -1194,6 +1358,7 @@ window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); doUndo(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); doRedo(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveProject(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelected(); return; }
 
   if (e.key === 'Enter') {
     if (pendingGrid) commitPendingGrid();
@@ -1201,14 +1366,27 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') {
-    activePolyPts = [];
-    pendingGrid = null;
-    dragRect = null;
-    hideFloatingAction();
-    return;
+    activePolyPts = []; pendingGrid = null; dragRect = null; hideFloatingAction(); return;
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && selected) {
-    deleteSelected();
+    deleteSelected(); return;
+  }
+
+  // 1px / 5px surgical nudging with arrow keys!
+  if (selected && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+    e.preventDefault();
+    const step = e.shiftKey ? 5 : 1;
+    if (e.key === 'ArrowLeft') nudgeSelected(-step, 0);
+    if (e.key === 'ArrowRight') nudgeSelected(step, 0);
+    if (e.key === 'ArrowUp') nudgeSelected(0, -step);
+    if (e.key === 'ArrowDown') nudgeSelected(0, step);
+    return;
+  }
+
+  // Quick rotate selected window with , and . keys!
+  if (selected && selected.kind === 'window' && (e.key === ',' || e.key === '.')) {
+    const step = e.shiftKey ? 5 : 1;
+    rotateSelectedBy(e.key === ',' ? -step : step);
     return;
   }
 
@@ -1225,33 +1403,18 @@ window.addEventListener('keyup', (e) => {
   if (e.code === 'Space') isSpaceDown = false;
 });
 
-function deleteSelected() {
-  if (!selected) return;
-  pushUndo();
-  if (selected.kind === 'window') {
-    project.windows = project.windows.filter((w) => w.id !== selected.id);
-  } else if (selected.kind === 'lamp') {
-    project.streetlamps = project.streetlamps.filter((l) => l.id !== selected.id);
-  }
-  selected = null;
-  updateStats();
-  renderSelectionPanel();
-  showToast('Seçili öğe silindi');
-}
-
 // =============================================================================
-// INSPECTOR UI BUILDERS
+// INSPECTOR PANELS (WITH ROTATION SLIDERS & NIGHT BRIGHTNESS!)
 // =============================================================================
 function setViewMode(mode) {
   viewMode = mode;
   document.querySelectorAll('.vbtn').forEach((b) => b.classList.toggle('active', b.dataset.view === mode));
+  renderToolInspector();
 }
 
 function setTool(tool) {
   activeTool = tool;
-  activePolyPts = [];
-  pendingGrid = null;
-  dragRect = null;
+  activePolyPts = []; pendingGrid = null; dragRect = null;
   hideFloatingAction();
   document.querySelectorAll('.tbtn').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
   canvas.classList.toggle('cursor-cross', tool !== 'select');
@@ -1274,9 +1437,16 @@ function renderToolInspector() {
   };
   titleEl.textContent = titles[activeTool] || activeTool;
 
+  const nightBrightCtrl = (viewMode === 'evening' || viewMode === 'night') ? `
+    <div class="ctrl-row">
+      <div class="ctrl-label"><span>Gece Zemin Önizleme Aydınlığı</span><span id="v-nb">${Math.round(nightPreviewBright * 100)}%</span></div>
+      <input type="range" id="in-nb" min="0.08" max="0.55" step="0.02" value="${nightPreviewBright}">
+    </div>` : '';
+
   if (activeTool === 'select') {
     bodyEl.innerHTML = `
-      <div class="hint-box">Boş alana sürükleyerek 360° gezinin. Herhangi bir <b>pencereye</b> veya <b>sokak lambasına</b> tıklayıp taşıyabilir, köşeden boyutlandırabilir veya <b>Delete</b> ile silebilirsiniz.</div>
+      <div class="hint-box">Pencereye tıklayıp <b>taşıyabilir</b>, sağ-alt köşeden <b>boyutlandırabilir</b>, üstteki sarı daireden <b>döndürebilir</b>, <b>Alt+Sürükle</b> veya <b>Ctrl+D</b> ile çoğaltabilirsiniz!</div>
+      ${nightBrightCtrl}
       ${viewMode === 'mat3d' ? `
         <div class="ctrl-row">
           <div class="ctrl-label"><span>3B Katman Saydamlığı</span><span id="v-matop">${Math.round(matOverlayOpacity * 100)}%</span></div>
@@ -1285,14 +1455,11 @@ function renderToolInspector() {
     `;
     const elOp = document.getElementById('in-matop');
     if (elOp) elOp.oninput = () => { matOverlayOpacity = Number(elOp.value); document.getElementById('v-matop').textContent = `${Math.round(matOverlayOpacity * 100)}%`; };
-    return;
-  }
-
-  if (activeTool === 'erase' || activeTool === 'restore') {
+  } else if (activeTool === 'erase' || activeTool === 'restore') {
     bodyEl.innerHTML = `
       <div class="hint-box">${activeTool === 'erase'
-        ? 'İstenmeyen gökyüzü/bulut/kenar parçalarını <b>16K piksel hassasiyetle</b> siler. <b>2 · Kırpma (Pembe)</b> modunda en net görülür!'
-        : 'Kırpılmış çatıları, bacaları veya dağları <b>orijinal 16K RAW1 fotoğrafından</b> birebir geri getirir!'}</div>
+        ? 'İstenmeyen gökyüzü/bulut parçalarını <b>16K piksel hassasiyetle</b> siler.'
+        : 'Kırpılmış çatıları veya dağları <b>orijinal 16K RAW1 fotoğrafından</b> birebir geri getirir!'}</div>
       <div class="ctrl-row">
         <div class="ctrl-label"><span>Fırça Yarıçapı ([ / ])</span><span id="v-br">${params.brushRadius} px</span></div>
         <input type="range" id="in-br" min="2" max="120" value="${params.brushRadius}">
@@ -1304,29 +1471,20 @@ function renderToolInspector() {
     `;
     document.getElementById('in-br').oninput = (e) => { params.brushRadius = Number(e.target.value); document.getElementById('v-br').textContent = `${params.brushRadius} px`; };
     document.getElementById('in-bs').oninput = (e) => { params.brushSoftness = Number(e.target.value); document.getElementById('v-bs').textContent = `${params.brushSoftness} px`; };
-    return;
-  }
-
-  if (activeTool === 'poly') {
+  } else if (activeTool === 'poly') {
     bodyEl.innerHTML = `
-      <div class="hint-box">Düz çatı ve bina kenarlarına köşe noktaları tıklayın, bitirmek için <b>Çift Tık</b> veya <b>Enter</b> basın.</div>
+      <div class="hint-box">Düz çatı ve bina kenarlarına köşe tıklayın, bitirmek için <b>Çift Tık</b> veya <b>Enter</b> basın.</div>
       <div class="ctrl-row">
-        <div class="ctrl-label"><span>Poligon İşlemi</span><span></span></div>
         <div class="seg-row">
-          <button class="seg-btn ${params.polyMode === 'erase' ? 'active' : ''}" data-pm="erase">✂️ Gökyüzü Yap (Sil)</button>
+          <button class="seg-btn ${params.polyMode === 'erase' ? 'active' : ''}" data-pm="erase">✂️ Gökyüzü Yap</button>
           <button class="seg-btn ${params.polyMode === 'restore' ? 'active' : ''}" data-pm="restore">🖌️ RAW1 Geri Getir</button>
         </div>
       </div>
     `;
-    bodyEl.querySelectorAll('.seg-btn').forEach((b) => {
-      b.onclick = () => { params.polyMode = b.dataset.pm; renderToolInspector(); };
-    });
-    return;
-  }
-
-  if (activeTool === 'clone') {
+    bodyEl.querySelectorAll('.seg-btn').forEach((b) => { b.onclick = () => { params.polyMode = b.dataset.pm; renderToolInspector(); }; });
+  } else if (activeTool === 'clone') {
     bodyEl.innerHTML = `
-      <div class="hint-box"><b>Alt + Sol Tık</b> ile temiz asfalt/çimen/duvar dokusundan kaynak alın, ardından rötuşlamak istediğiniz yere boyayın.</div>
+      <div class="hint-box"><b>Alt + Sol Tık</b> ile temiz dokudan kaynak alın, ardından boyayarak rötuşlayın.</div>
       <div class="ctrl-row">
         <div class="ctrl-label"><span>Klon Yarıçapı</span><span id="v-cr">${params.cloneRadius} px</span></div>
         <input type="range" id="in-cr" min="4" max="100" value="${params.cloneRadius}">
@@ -1338,15 +1496,13 @@ function renderToolInspector() {
     `;
     document.getElementById('in-cr').oninput = (e) => { params.cloneRadius = Number(e.target.value); document.getElementById('v-cr').textContent = `${params.cloneRadius} px`; };
     document.getElementById('in-co').oninput = (e) => { params.cloneOpacity = Number(e.target.value); document.getElementById('v-co').textContent = `${Math.round(params.cloneOpacity * 100)}%`; };
-    return;
-  }
-
-  if (activeTool === 'window' || activeTool === 'grid') {
+  } else if (activeTool === 'window' || activeTool === 'grid') {
     const isGrid = activeTool === 'grid';
     bodyEl.innerHTML = `
       <div class="hint-box">${isGrid
-        ? 'Tüm apartman cephesine <b>tek bir dikdörtgen</b> sürükleyin; kat ve sütun ayarını yapıp <b>Uygula (Enter)</b> deyin!'
-        : 'Pencere üzerine sol tıkla sürükleyip net dikdörtgen çizin (<b>Shift</b> = tam kare).'}</div>
+        ? 'Tüm apartmana tek dikdörtgen çizip kat, sütun ve <b>Eğim Açısı</b> ayarlayın -> <b>Enter</b>!'
+        : 'Pencere üzerine sürükleyin (<b>Shift</b> = kare). Çizdikten sonra üst sarı tutamaçtan döndürebilirsiniz!'}</div>
+      ${nightBrightCtrl}
       ${isGrid ? `
         <div class="ctrl-row">
           <div class="ctrl-label"><span>Kat (Satır)</span><span id="v-gr">${params.gridRows}</span></div>
@@ -1357,17 +1513,26 @@ function renderToolInspector() {
           <input type="range" id="in-gc" min="1" max="18" value="${params.gridCols}">
         </div>
         <div class="ctrl-row">
+          <div class="ctrl-label"><span>Izgara Eğim Açısı</span><span id="v-ga">${params.gridAngle}°</span></div>
+          <input type="range" id="in-ga" min="-35" max="35" step="0.5" value="${params.gridAngle}">
+        </div>
+        <div class="ctrl-row">
           <div class="ctrl-label"><span>Pencere Doluluk Oranı</span><span id="v-gf">${Math.round(params.gridFillRatio * 100)}%</span></div>
           <input type="range" id="in-gf" min="0.25" max="0.82" step="0.03" value="${params.gridFillRatio}">
         </div>
         <div class="ctrl-row">
-          <div class="ctrl-label"><span>Yanma Oranı (Rastgele)</span><span id="v-gl">${params.gridLitPct}%</span></div>
+          <div class="ctrl-label"><span>Yanma Oranı</span><span id="v-gl">${params.gridLitPct}%</span></div>
           <input type="range" id="in-gl" min="15" max="100" step="5" value="${params.gridLitPct}">
         </div>
         <div class="ctrl-row">
           <label class="cb-toggle" style="margin:0;"><input type="checkbox" id="in-gmix" ${params.gridMixColors ? 'checked' : ''}> Doğal Karışık Oda Renkleri</label>
         </div>
-      ` : ''}
+      ` : `
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>Varsayılan Döndürme Açısı</span><span id="v-wa">${params.winAngle}°</span></div>
+          <input type="range" id="in-wa" min="-45" max="45" step="0.5" value="${params.winAngle}">
+        </div>
+      `}
       <div class="ctrl-row">
         <div class="ctrl-label"><span>Işık Rengi</span><span></span></div>
         <div class="swatch-row">
@@ -1382,32 +1547,31 @@ function renderToolInspector() {
         <input type="range" id="in-wi" min="0.3" max="1.2" step="0.05" value="${params.winIntensity}">
       </div>
       <div class="ctrl-row">
-        <div class="ctrl-label"><span>Gece Kalıcılığı (03:00'te açık)</span><span id="v-wp">${Math.round(params.winPersistence * 100)}%</span></div>
+        <div class="ctrl-label"><span>Gece Kalıcılığı (03:00)</span><span id="v-wp">${Math.round(params.winPersistence * 100)}%</span></div>
         <input type="range" id="in-wp" min="0.3" max="1.0" step="0.05" value="${params.winPersistence}">
       </div>
       <div class="ctrl-row">
         <label class="cb-toggle" style="margin:0;"><input type="checkbox" id="in-wm" ${params.winMullion ? 'checked' : ''}> PVC Pencere Kayıt Çizgisi</label>
       </div>
     `;
-    bodyEl.querySelectorAll('[data-wc]').forEach((b) => {
-      b.onclick = () => { params.winColor = b.dataset.wc; renderToolInspector(); regeneratePendingGrid(); };
-    });
+    bodyEl.querySelectorAll('[data-wc]').forEach((b) => { b.onclick = () => { params.winColor = b.dataset.wc; renderToolInspector(); regeneratePendingGrid(); }; });
     document.getElementById('in-wi').oninput = (e) => { params.winIntensity = Number(e.target.value); document.getElementById('v-wi').textContent = `${Math.round(params.winIntensity * 100)}%`; regeneratePendingGrid(); };
     document.getElementById('in-wp').oninput = (e) => { params.winPersistence = Number(e.target.value); document.getElementById('v-wp').textContent = `${Math.round(params.winPersistence * 100)}%`; };
     document.getElementById('in-wm').onchange = (e) => { params.winMullion = e.target.checked; regeneratePendingGrid(); };
     if (isGrid) {
       document.getElementById('in-gr').oninput = (e) => { params.gridRows = Number(e.target.value); document.getElementById('v-gr').textContent = params.gridRows; regeneratePendingGrid(); };
       document.getElementById('in-gc').oninput = (e) => { params.gridCols = Number(e.target.value); document.getElementById('v-gc').textContent = params.gridCols; regeneratePendingGrid(); };
+      document.getElementById('in-ga').oninput = (e) => { params.gridAngle = Number(e.target.value); document.getElementById('v-ga').textContent = `${params.gridAngle}°`; regeneratePendingGrid(); };
       document.getElementById('in-gf').oninput = (e) => { params.gridFillRatio = Number(e.target.value); document.getElementById('v-gf').textContent = `${Math.round(params.gridFillRatio * 100)}%`; regeneratePendingGrid(); };
       document.getElementById('in-gl').oninput = (e) => { params.gridLitPct = Number(e.target.value); document.getElementById('v-gl').textContent = `${params.gridLitPct}%`; regeneratePendingGrid(); };
       document.getElementById('in-gmix').onchange = (e) => { params.gridMixColors = e.target.checked; regeneratePendingGrid(); };
+    } else {
+      document.getElementById('in-wa').oninput = (e) => { params.winAngle = Number(e.target.value); document.getElementById('v-wa').textContent = `${params.winAngle}°`; };
     }
-    return;
-  }
-
-  if (activeTool === 'lamp') {
+  } else if (activeTool === 'lamp') {
     bodyEl.innerHTML = `
-      <div class="hint-box">Direk başlığına tıklayıp sokağa/yola doğru sürükleyin. Bake sırasında <b>gerçek 3B arazi & bina gölgesiyle</b> ışın izlenir!</div>
+      <div class="hint-box">Direk başlığına tıklayıp sokağa sürükleyin. Bake sırasında <b>gerçek 3B bina gölgeleriyle</b> ışın izlenir!</div>
+      ${nightBrightCtrl}
       <div class="ctrl-row">
         <div class="ctrl-label"><span>Lamba Rengi</span><span></span></div>
         <div class="swatch-row">
@@ -1438,12 +1602,9 @@ function renderToolInspector() {
     document.getElementById('in-lr').oninput = (e) => { params.lampRadiusM = Number(e.target.value); document.getElementById('v-lr').textContent = `${params.lampRadiusM} m`; };
     document.getElementById('in-lw').oninput = (e) => { params.lampWallSpill = Number(e.target.value); document.getElementById('v-lw').textContent = `${Math.round(params.lampWallSpill * 100)}%`; };
     document.getElementById('in-lh').onchange = (e) => { params.lampShowHead = e.target.checked; };
-    return;
-  }
-
-  if (activeTool === 'matpoly') {
+  } else if (activeTool === 'matpoly') {
     bodyEl.innerHTML = `
-      <div class="hint-box">3B motorun hangi bölgenin <b>Bina Duvarı</b>, <b>Çatı</b>, <b>Aydınlatmalı Sokak</b> veya <b>Karanlık Gözlemci Yolu</b> olduğunu bilmesi için poligon çizin (Bitir: Çift Tık / Enter).</div>
+      <div class="hint-box">3B motorun hangi bölgenin <b>Bina Duvarı</b>, <b>Çatı</b>, <b>Aydınlatmalı Sokak</b> veya <b>Karanlık Gözlemci Yolu</b> olduğunu bilmesi için poligon çizin.</div>
       <div class="ctrl-row">
         <div class="ctrl-label"><span>Alan Tipi</span><span></span></div>
         <select id="in-matid">
@@ -1453,6 +1614,9 @@ function renderToolInspector() {
     `;
     document.getElementById('in-matid').onchange = (e) => { params.matId = Number(e.target.value); };
   }
+
+  const elNb = document.getElementById('in-nb');
+  if (elNb) elNb.oninput = (e) => { nightPreviewBright = Number(e.target.value); document.getElementById('v-nb').textContent = `${Math.round(nightPreviewBright * 100)}%`; };
 }
 
 function renderSelectionPanel() {
@@ -1464,9 +1628,19 @@ function renderSelectionPanel() {
     const w = project.windows.find((it) => it.id === selected.id);
     if (!w) { sec.style.display = 'none'; return; }
     sec.style.display = 'block';
+    const ang = w.angle || 0;
     body.innerHTML = `
+      <div class="ctrl-row"><div class="ctrl-label"><span>Boyut</span><span>${w.w} × ${w.h} px</span></div></div>
       <div class="ctrl-row">
-        <div class="ctrl-label"><span>Pencere Boyutu</span><span>${w.w} × ${w.h} px</span></div>
+        <div class="ctrl-label"><span>Döndürme Açısı (, / .)</span><span id="sv-wa">${ang}°</span></div>
+        <input type="range" id="sin-wa" min="-45" max="45" step="0.5" value="${ang}">
+      </div>
+      <div class="ctrl-row">
+        <div class="seg-row">
+          <button class="seg-btn" id="btn-rot-m5">-5°</button>
+          <button class="seg-btn" id="btn-rot-0">0° Sıfırla</button>
+          <button class="seg-btn" id="btn-rot-p5">+5°</button>
+        </div>
       </div>
       <div class="ctrl-row">
         <div class="swatch-row">
@@ -1484,11 +1658,19 @@ function renderSelectionPanel() {
         <div class="ctrl-label"><span>Gece Kalıcılığı</span><span id="sv-wp">${Math.round((w.persistence ?? 0.85) * 100)}%</span></div>
         <input type="range" id="sin-wp" min="0.25" max="1.0" step="0.05" value="${w.persistence ?? 0.85}">
       </div>
-      <button id="btn-del-sel" class="mini-danger" style="width:100%;">🗑️ Bu Pencereyi Sil (Del)</button>
+      <div class="clear-row">
+        <button id="btn-dup-sel" class="mini-accent" style="flex:1;margin:0;">📋 Çoğalt (Ctrl+D)</button>
+        <button id="btn-del-sel" class="mini-danger" style="flex:1;">🗑️ Sil (Del)</button>
+      </div>
     `;
+    document.getElementById('sin-wa').oninput = (e) => { w.angle = Number(e.target.value); setDirty(true); document.getElementById('sv-wa').textContent = `${w.angle}°`; };
+    document.getElementById('btn-rot-m5').onclick = () => rotateSelectedBy(-5);
+    document.getElementById('btn-rot-0').onclick = () => { pushUndo(); w.angle = 0; renderSelectionPanel(); };
+    document.getElementById('btn-rot-p5').onclick = () => rotateSelectedBy(5);
     body.querySelectorAll('[data-swc]').forEach((b) => { b.onclick = () => { pushUndo(); w.color = b.dataset.swc; renderSelectionPanel(); }; });
-    document.getElementById('sin-wi').oninput = (e) => { w.intensity = Number(e.target.value); document.getElementById('sv-wi').textContent = `${Math.round(w.intensity * 100)}%`; };
-    document.getElementById('sin-wp').oninput = (e) => { w.persistence = Number(e.target.value); document.getElementById('sv-wp').textContent = `${Math.round(w.persistence * 100)}%`; };
+    document.getElementById('sin-wi').oninput = (e) => { w.intensity = Number(e.target.value); setDirty(true); document.getElementById('sv-wi').textContent = `${Math.round(w.intensity * 100)}%`; };
+    document.getElementById('sin-wp').oninput = (e) => { w.persistence = Number(e.target.value); setDirty(true); document.getElementById('sv-wp').textContent = `${Math.round(w.persistence * 100)}%`; };
+    document.getElementById('btn-dup-sel').onclick = duplicateSelected;
     document.getElementById('btn-del-sel').onclick = deleteSelected;
     return;
   }
@@ -1522,13 +1704,17 @@ function renderSelectionPanel() {
       <div class="ctrl-row">
         <label class="cb-toggle" style="margin:0;"><input type="checkbox" id="sin-lh" ${lp.showHead !== false ? 'checked' : ''}> Başlık Işığı Görünsün</label>
       </div>
-      <button id="btn-del-sel" class="mini-danger" style="width:100%;">🗑️ Bu Lambayı Sil (Del)</button>
+      <div class="clear-row">
+        <button id="btn-dup-sel" class="mini-accent" style="flex:1;margin:0;">📋 Çoğalt</button>
+        <button id="btn-del-sel" class="mini-danger" style="flex:1;">🗑️ Sil</button>
+      </div>
     `;
     body.querySelectorAll('[data-slc]').forEach((b) => { b.onclick = () => { pushUndo(); lp.color = b.dataset.slc; renderSelectionPanel(); }; });
-    document.getElementById('sin-li').oninput = (e) => { lp.intensity = Number(e.target.value); document.getElementById('sv-li').textContent = lp.intensity; };
-    document.getElementById('sin-lr').oninput = (e) => { lp.radiusM = Number(e.target.value); document.getElementById('sv-lr').textContent = `${lp.radiusM} m`; };
-    document.getElementById('sin-lw').oninput = (e) => { lp.wallSpill = Number(e.target.value); document.getElementById('sv-lw').textContent = `${Math.round(lp.wallSpill * 100)}%`; };
-    document.getElementById('sin-lh').onchange = (e) => { lp.showHead = e.target.checked; };
+    document.getElementById('sin-li').oninput = (e) => { lp.intensity = Number(e.target.value); setDirty(true); document.getElementById('sv-li').textContent = lp.intensity; };
+    document.getElementById('sin-lr').oninput = (e) => { lp.radiusM = Number(e.target.value); setDirty(true); document.getElementById('sv-lr').textContent = `${lp.radiusM} m`; };
+    document.getElementById('sin-lw').oninput = (e) => { lp.wallSpill = Number(e.target.value); setDirty(true); document.getElementById('sv-lw').textContent = `${Math.round(lp.wallSpill * 100)}%`; };
+    document.getElementById('sin-lh').onchange = (e) => { lp.showHead = e.target.checked; setDirty(true); };
+    document.getElementById('btn-dup-sel').onclick = duplicateSelected;
     document.getElementById('btn-del-sel').onclick = deleteSelected;
   }
 }
@@ -1543,6 +1729,7 @@ async function saveProject(silent = false) {
     body: JSON.stringify(project),
   });
   const data = await resp.json();
+  if (data.ok) setDirty(false);
   if (!silent) showToast(data.ok ? 'Proje kaydedildi (studio/project.json)' : `Kayıt hatası: ${data.error}`);
   return data.ok;
 }
@@ -1567,6 +1754,7 @@ async function triggerBake(mode) {
     });
     const res = await resp.json();
     if (!res.ok) throw new Error(res.error || 'Başlatılamadı');
+    setDirty(false);
 
     clearInterval(bakePollTimer);
     bakePollTimer = setInterval(async () => {
@@ -1581,7 +1769,11 @@ async function triggerBake(mode) {
         btnFull.disabled = false;
         pill.className = 'bake-pill done';
         pill.textContent = '✓ Projeye Uygulandı!';
-        showToast('16K Bake tamamlandı! "Teleskopta Gör" butonuna tıklayıp kontrol edebilirsiniz.', 4500);
+        try {
+          const awResp = await fetch(`/api/studio/auto-windows?t=${Date.now()}`);
+          if (awResp.ok) { autoWindows = await awResp.json(); updateStats(); }
+        } catch {}
+        showToast('16K Bake tamamlandı! "Teleskopta Gör" ile sonucu görebilirsiniz.', 4500);
       } else if (st.status === 'error') {
         clearInterval(bakePollTimer);
         btnFast.disabled = false;
@@ -1601,14 +1793,13 @@ async function triggerBake(mode) {
 }
 
 // =============================================================================
-// WIRE UI CONTROLS & START
+// WIRE UI CONTROLS
 // =============================================================================
 document.querySelectorAll('.vbtn').forEach((b) => { b.onclick = () => setViewMode(b.dataset.view); });
 document.querySelectorAll('.tbtn').forEach((b) => { b.onclick = () => setTool(b.dataset.tool); });
 document.querySelectorAll('.jump-btn').forEach((b) => {
   b.onclick = () => {
-    const az = Number(b.dataset.az);
-    cam.x = (az / 360) * W16;
+    cam.x = (Number(b.dataset.az) / 360) * W16;
     cam.y = 480;
     cam.zoom = Math.max(0.75, cam.zoom);
     clampCam();
@@ -1617,8 +1808,20 @@ document.querySelectorAll('.jump-btn').forEach((b) => {
 });
 
 document.getElementById('chk-show-guides').onchange = (e) => { showGuides = e.target.checked; };
-document.getElementById('chk-auto-windows').onchange = (e) => { pushUndo(); project.includeAutoWindows = e.target.checked; };
+document.getElementById('chk-auto-windows').onchange = (e) => { pushUndo(); project.includeAutoWindows = e.target.checked; updateStats(); };
 document.getElementById('chk-auto-streets').onchange = (e) => { pushUndo(); project.includeAutoStreets = e.target.checked; };
+
+document.getElementById('btn-import-autowin').onclick = () => {
+  if (!autoWindows.length) return showToast('İçe aktarılacak otomatik pencere bulunamadı');
+  if (!confirm(`${autoWindows.length} otomatik pencere düzenlenebilir/döndürülebilir/silinebilir pencerelere dönüştürülsün mü? (Otomatik katman kapatılır)`)) return;
+  pushUndo();
+  const imported = autoWindows.map((w) => ({ ...w, id: nextId('win'), angle: w.angle || 0 }));
+  project.windows.push(...imported);
+  project.includeAutoWindows = false;
+  syncTogglesFromProject();
+  updateStats();
+  showToast(`${imported.length} pencere düzenlenebilir olarak aktarıldı!`);
+};
 
 document.getElementById('btn-undo').onclick = doUndo;
 document.getElementById('btn-redo').onclick = doRedo;
@@ -1626,39 +1829,20 @@ document.getElementById('btn-save').onclick = () => saveProject(false);
 document.getElementById('btn-bake-fast').onclick = () => triggerBake('fast');
 document.getElementById('btn-bake-full').onclick = () => triggerBake('full3d');
 
-document.getElementById('btn-float-commit').onclick = () => {
-  if (pendingGrid) commitPendingGrid();
-  else commitActivePolygon();
-};
-document.getElementById('btn-float-cancel').onclick = () => {
-  pendingGrid = null;
-  activePolyPts = [];
-  hideFloatingAction();
-};
+document.getElementById('btn-float-commit').onclick = () => { if (pendingGrid) commitPendingGrid(); else commitActivePolygon(); };
+document.getElementById('btn-float-cancel').onclick = () => { pendingGrid = null; activePolyPts = []; hideFloatingAction(); };
 
 document.getElementById('btn-clear-windows').onclick = () => {
-  if (!confirm('Kendi eklediğiniz tüm pencereler silinsin mi? (Otomatik pencereleri üstteki kutucuktan kapatabilirsiniz)')) return;
-  pushUndo();
-  project.windows = [];
-  selected = null;
-  updateStats();
-  renderSelectionPanel();
+  if (!confirm('Kendi eklediğiniz tüm pencereler silinsin mi?')) return;
+  pushUndo(); project.windows = []; selected = null; updateStats(); renderSelectionPanel();
 };
 document.getElementById('btn-clear-lamps').onclick = () => {
-  if (!confirm('Listedeki tüm sokak lambaları temizlensin mi?')) return;
-  pushUndo();
-  project.streetlamps = [];
-  selected = null;
-  updateStats();
-  renderSelectionPanel();
+  if (!confirm('Tüm sokak lambaları silinsin mi?')) return;
+  pushUndo(); project.streetlamps = []; selected = null; updateStats(); renderSelectionPanel();
 };
 document.getElementById('btn-clear-alpha').onclick = () => {
   if (!confirm('Tüm kırpma ve klon düzenlemeleri sıfırlansın mı?')) return;
-  pushUndo();
-  project.alphaStrokes = [];
-  project.cloneStrokes = [];
-  rebuildAllEditQuads();
-  updateStats();
+  pushUndo(); project.alphaStrokes = []; project.cloneStrokes = []; rebuildAllEditQuads(); updateStats();
 };
 
 function handleResize() {

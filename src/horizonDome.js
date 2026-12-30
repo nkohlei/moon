@@ -489,7 +489,7 @@ void main() {
     } else {
       hBlock = mix(shB.b, shB.a, clamp((sunAzDeg - 252.0) / 36.0, 0.0, 1.0));
     }
-    shadowVis = smoothstep(hBlock - 2.4, hBlock + 3.6, uSunAltDeg);
+    shadowVis = smoothstep(hBlock - 3.6, hBlock + 5.8, uSunAltDeg);
   }
 
   // -------------------------------------------------------------------------
@@ -507,13 +507,13 @@ void main() {
 
   // 3D Lambert / matte Oren-Nayar diffuse term modulated by real-time 3D cast shadows!
   float ndl = dot(N, sunDir);
-  float ndlSoft = clamp((ndl + 0.08) / 1.08, 0.0, 1.0) * smoothstep(-0.08, 0.04, ndl);
-  vec3 directSun = sunCol * (sunIntensity * ndlSoft * mix(0.18, 1.0, shadowVis));
+  float ndlSoft = clamp((ndl + 0.14) / 1.14, 0.0, 1.0) * smoothstep(-0.14, 0.06, ndl);
+  vec3 directSun = sunCol * (sunIntensity * ndlSoft * mix(0.28, 1.0, shadowVis));
 
-  // Dual-Hemisphere Sky Dome + Warm Ground Bounce Ambient (rich DSLR contrast in midday, deep sculptural sunrise/sunset!)
+  // Dual-Hemisphere Sky Dome + Warm Ground Bounce Ambient (cool clear sky fills mountain shadows naturally!)
   float skyUp = 0.5 + 0.5 * N.y;
-  vec3 daySkyAmb   = vec3(0.16, 0.25, 0.42) * (0.55 + 0.45 * skyUp) + vec3(0.14, 0.11, 0.08) * (1.0 - skyUp);
-  vec3 goldSkyAmb  = vec3(0.17, 0.22, 0.38) * skyUp + vec3(0.19, 0.12, 0.07) * (1.0 - skyUp);
+  vec3 daySkyAmb   = vec3(0.22, 0.33, 0.54) * (0.55 + 0.45 * skyUp) + vec3(0.15, 0.12, 0.09) * (1.0 - skyUp);
+  vec3 goldSkyAmb  = vec3(0.20, 0.26, 0.44) * skyUp + vec3(0.20, 0.13, 0.08) * (1.0 - skyUp);
   vec3 twiSkyAmb   = vec3(0.036, 0.060, 0.135) * (0.55 + 0.45 * skyUp);
   vec3 nightSkyAmb = vec3(0.0052, 0.0074, 0.0124) * (0.60 + 0.40 * skyUp);
 

@@ -106,6 +106,11 @@
           </div>
         </div>
 
+        <!-- Interactive 360° Minimap Strip -->
+        <div id="minimap-wrap" class="minimap-wrap" title="360° Mini Harita — Tıklayarak veya sürükleyerek anında atla">
+          <canvas id="minimap-canvas" width="480" height="38"></canvas>
+        </div>
+
         <!-- Floating Polygon / Grid Action Pill -->
         <div id="floating-action" class="floating-action hidden">
           <span id="floating-text">Poligon çiziliyor...</span>
@@ -132,11 +137,12 @@
         <div class="insp-section">
           <h3>Katman Özeti</h3>
           <div class="stat-grid">
-            <div class="stat-box"><span class="sk">Pencere</span><strong id="st-win">0</strong></div>
+            <div class="stat-box"><span class="sk">Benim Pencere</span><strong id="st-win">0</strong></div>
+            <div class="stat-box"><span class="sk">Oto Pencere</span><strong id="st-autowin">0</strong></div>
             <div class="stat-box"><span class="sk">Sokak Lambası</span><strong id="st-lamp">0</strong></div>
-            <div class="stat-box"><span class="sk">Kırpma</span><strong id="st-alpha">0</strong></div>
-            <div class="stat-box"><span class="sk">Klon</span><strong id="st-clone">0</strong></div>
+            <div class="stat-box"><span class="sk">Kırpma / Klon</span><strong id="st-alpha">0</strong></div>
           </div>
+          <button id="btn-import-autowin" class="mini-accent" title="Otomatik tespit edilen tüm pencereleri düzenlenebilir/döndürülebilir/silinebilir pencerelere dönüştürür">📥 Oto Pencereleri Düzenlenebilir Yap</button>
           <div class="clear-row">
             <button id="btn-clear-windows" class="mini-danger">Pencereleri Temizle</button>
             <button id="btn-clear-lamps" class="mini-danger">Lambaları Temizle</button>
@@ -158,7 +164,7 @@
       <div class="sb-item">16K Piksel: <strong id="sb-xy">0, 0</strong></div>
       <div class="sb-item">Yakınlaşma: <strong id="sb-zoom">100%</strong></div>
       <div class="sb-spacer"></div>
-      <div class="sb-hint">Space + Sürükle veya Sağ Tık = Kaydır · Tekerlek = Yakınlaş · Ctrl+Z = Geri Al · Del = Seçiliyi Sil</div>
+      <div class="sb-hint">Space/Sağ Tık = Kaydır · Tekerlek = Zoom · Ctrl+D = Çoğalt · Oklar = 1px Kaydır · ,/. = Döndür · Del = Sil</div>
     </footer>
   </div>
 

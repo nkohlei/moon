@@ -642,23 +642,25 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
       atmOuterG = Math.round(THREE.MathUtils.lerp(208, isSunset > 0.5 ? 64 : 148, lowSun));
       atmOuterB = Math.round(THREE.MathUtils.lerp(248, isSunset > 0.5 ? 18 : 74, lowSun));
 
-      // Atmospheric optical extinction: midday is blinding with crisp spikes; sunset is dramatically
-      // attenuated & softer so you see the fiery orange-red disc without clipped white spikes!
+      // Atmospheric optical extinction & realistic diurnal radiance progression:
+      //   - Horizon Sunset (0°..4° W): dramatically subdued fiery red-orange disc (safe to view, NO blinding glare!)
+      //   - Horizon Sunrise (0°..4° E): crisp golden-apricot morning disc, cleaner high-altitude air
+      //   - Mid-morning / Afternoon (10°..25°): bright golden-white with compact aureole
+      //   - Midday (30°..65°): intense crisp blazing white-yellow photosphere with fine optical rays
+      const highSun = THREE.MathUtils.smoothstep(alt, 8.0, 42.0);
       atmExtinction = THREE.MathUtils.clamp(
-        (0.42 + 0.58 * Math.pow((tr + tg) * 0.5, 0.44)) * (1.0 - 0.22 * isSunset * veryLow),
-        0.30,
-        1.0
+        (0.30 + 0.70 * Math.pow((tr + tg) * 0.5, 0.55)) * (1.0 - 0.24 * isSunset * veryLow) * (0.72 + 0.34 * highSun),
+        0.24,
+        1.06
       );
       atmSpikeScale = THREE.MathUtils.clamp(
-        THREE.MathUtils.smoothstep(alt, isSunset > 0.5 ? 6.5 : 1.2, 25.0) * (1.0 - 0.30 * isSunset)
-          + (1.0 - isSunset) * 0.22 * THREE.MathUtils.smoothstep(alt, 0.0, 5.5),
-        isSunset > 0.5 ? 0.03 : 0.14,
-        0.92
+        THREE.MathUtils.smoothstep(alt, isSunset > 0.5 ? 9.0 : 3.5, 32.0) * (1.0 - 0.28 * isSunset)
+          + (1.0 - isSunset) * 0.12 * THREE.MathUtils.smoothstep(alt, 0.5, 7.0),
+        isSunset > 0.5 ? 0.0 : 0.06,
+        0.72
       );
-      // Broader hazy Mie aureole at sunset vs tighter crisp morning glow at sunrise & noon
-      atmHaloRadiusMul = THREE.MathUtils.lerp(0.88, 1.04 + 0.44 * isSunset, lowSun);
-      // Slightly larger glowing apparent disc at low sunset/sunrise (atmospheric refraction + irradiation)
-      atmCoreRadiusMul = THREE.MathUtils.lerp(0.88, 1.15 + 0.22 * isSunset, lowSun);
+      // Compact realistic Mie aureole (never washes out half the sky!)
+      atmHaloRadiusMul = THREE.MathUtils.lerp(0.54, 0.62 + 0.24 * isSunset, lowSun);
       // Physical vertical refraction flattening right near the horizon (0°..7°)
       atmRefractSquashY = 1.0 - (0.16 + 0.07 * isSunset) * (1.0 - THREE.MathUtils.smoothstep(alt, 0.0, 7.0));
     }
@@ -879,10 +881,19 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
     const rayLenFactor = reflectionsEnabled ? 1.0 : 0.54;
     const rayAlphaFactor = reflectionsEnabled ? 0.92 : 0.34;
     const partialLenMul = isPartialLimb ? (0.56 + 0.44 * Math.pow(diskVis, 0.45)) : 1.0;
-    const starSize = minDim * 0.68 * expSizeMul * rayLenFactor * partialLenMul;
-    const fineSize = starSize * 0.74;
+    // In Ground Mode, scale the Sun's photosphere disc & corona to TRUE ANGULAR SIZE (0.533° diameter!)
+    // dynamically from camera.fov so at 1x (60° FOV) the Sun matches the real Moon's ~0.53° size (~5-11px radius,
+    // NEVER a giant 94px beachball!), while Main Space Mode (atmTintActive === false) stays 100% bit-identical!
+    const sunPhysPx = (Math.tan(THREE.MathUtils.degToRad(0.2666)) / Math.max(1e-4, tanHalfY)) * (fullH * 0.5);
+    const starSize = atmTintActive
+      ? Math.max(sunPhysPx * 14.0, minDim * 0.26) * expSizeMul * rayLenFactor * (0.62 + 0.38 * atmExtinction)
+      : minDim * 0.68 * expSizeMul * rayLenFactor * partialLenMul;
+    const fineSize = starSize * 0.72;
     const coreScale = isPartialLimb ? (0.42 + 0.58 * Math.pow(diskVis, 0.45)) : 1.0;
-    const coreR = minDim * 0.038 * coreScale * atmCoreRadiusMul * THREE.MathUtils.clamp(0.65 + 0.35 * exposureScale, 0.65, 1.45);
+    const groundDiscPx = Math.max(5.5, sunPhysPx * (1.28 + 0.48 * THREE.MathUtils.smoothstep(groundAtm ? groundAtm.sunAltDeg : 0, 5.0, 40.0)));
+    const coreR = atmTintActive
+      ? Math.min(minDim * 0.36, groundDiscPx * THREE.MathUtils.clamp(0.75 + 0.25 * exposureScale, 0.72, 1.25))
+      : minDim * 0.038 * coreScale * atmCoreRadiusMul * THREE.MathUtils.clamp(0.65 + 0.35 * exposureScale, 0.65, 1.45);
 
     // Physical optical separation between space-side (behind Moon) and lens-side (in front of Moon):
     //   - Smooth optical lens halation (mistG): 58% behind / 42% in front (soft natural camera veil over dark rim)
@@ -939,9 +950,11 @@ export function createLensFlareSystem(canvasElement, moonRadius = 5) {
         targetCtx.fill();
         targetCtx.restore();
 
-        // Organic blazing irregular solar corona (spectrally tinted in Ground Mode -> warm sunrise / crimson sunset!)
+        // Organic blazing irregular solar corona (compact & physically proportioned in Ground Mode!)
         const irregScale = isPartialLimb ? (0.58 + 0.42 * Math.pow(diskVis, 0.40)) : 1.0;
-        const irregSize = minDim * (reflectionsEnabled ? 0.34 : 0.42) * expSizeMul * irregScale * atmHaloRadiusMul;
+        const irregSize = atmTintActive
+          ? Math.max(coreR * 5.2, minDim * 0.14) * expSizeMul * atmHaloRadiusMul
+          : minDim * (reflectionsEnabled ? 0.34 : 0.42) * expSizeMul * irregScale * atmHaloRadiusMul;
         const coronaImg = atmTintActive ? getTintedStamp(irregularCoronaStamp, atmMidR, atmMidG, atmMidB) : irregularCoronaStamp;
         targetCtx.save();
         targetCtx.translate(sx, sy);

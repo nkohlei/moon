@@ -317,8 +317,8 @@ def remove_buses_16k_v2(band1: np.ndarray, band2: np.ndarray, band3: np.ndarray)
     donor_L_eq = equalize_boundary_lighting(roi1, donor_L, m_tarmL_eq, valid_border_mask=valid_tarmL)
     donor_L[gy(4058):, :] = donor_L_eq[gy(4058):, :]
 
-    m_busL_f = poly_mask_f(H_r, W_r, pts_bus_L, feather_px=4)
-    roi1 = laplacian_pyramid_blend(roi1, donor_L, m_busL_f, levels=5)
+    m_busL_f = poly_mask_f(H_r, W_r, pts_bus_L, feather_px=2)
+    roi1 = laplacian_pyramid_blend(roi1, donor_L, m_busL_f, levels=3)
 
     # -------------------------------------------------------------------------
     # PLANE 3, 4, 5: RIGHT BUSES #3 & #4 (Az 319.1°..342.0°, y16k 3870..4368)
@@ -469,8 +469,8 @@ def remove_buses_16k_v2(band1: np.ndarray, band2: np.ndarray, band3: np.ndarray)
     donor_R_eq = equalize_boundary_lighting(roi1, donor_R, m_tarmR_eq, valid_border_mask=valid_tarmR)
     donor_R[gy(4158):, :] = donor_R_eq[gy(4158):, :]
 
-    m_busR_f = poly_mask_f(H_r, W_r, pts_bus_R, feather_px=4)
-    roi1 = laplacian_pyramid_blend(roi1, donor_R, m_busR_f, levels=5)
+    m_busR_f = poly_mask_f(H_r, W_r, pts_bus_R, feather_px=2)
+    roi1 = laplacian_pyramid_blend(roi1, donor_R, m_busR_f, levels=3)
 
     # Subtle highlight recovery strictly on blown-out sunlit orange/cream apartment (Az 288.5°..300.5°)
     y_hr0, y_hr1 = gy(3645), gy(3945)

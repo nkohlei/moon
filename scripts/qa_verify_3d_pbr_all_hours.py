@@ -175,7 +175,7 @@ def shade_3d_pbr(pano_rgba, nd_rgba, shA_rgba, shB_rgba, lgt_rgba, str_rgb, dE, 
         t = (s_az_w - 218.0) / 34.0; h_block = shB[:, :, 1] * (1 - t) + shB[:, :, 2] * t
     else:
         t = np.clip((s_az_w - 252.0) / 36.0, 0.0, 1.0); h_block = shB[:, :, 2] * (1 - t) + shB[:, :, 3] * t
-    shadow_vis = smoothstep(h_block - 2.4, h_block + 3.6, sun_alt_deg)
+    shadow_vis = smoothstep(h_block - 3.6, h_block + 5.8, sun_alt_deg)
 
     gold_fac = float(smoothstep(-1.5, 4.0, sun_alt_deg) * (1.0 - smoothstep(10.0, 24.0, sun_alt_deg)))
     day_fac = float(smoothstep(10.0, 26.0, sun_alt_deg))
@@ -187,12 +187,12 @@ def shade_3d_pbr(pano_rgba, nd_rgba, shA_rgba, shB_rgba, lgt_rgba, str_rgb, dE, 
     sun_intensity = (0.54 + 0.72 * float(smoothstep(0.0, 42.0, sun_alt_deg))) * float(smoothstep(-1.2, 4.5, sun_alt_deg))
 
     ndl = nE * sun_dir[0] + nU * sun_dir[1] + nS * sun_dir[2]
-    ndl_soft = np.clip((ndl + 0.08) / 1.08, 0.0, 1.0) * smoothstep(-0.08, 0.04, ndl)
-    direct_sun = sun_col * (sun_intensity * (ndl_soft * (0.18 + 0.82 * shadow_vis))[:, :, None])
+    ndl_soft = np.clip((ndl + 0.14) / 1.14, 0.0, 1.0) * smoothstep(-0.14, 0.06, ndl)
+    direct_sun = sun_col * (sun_intensity * (ndl_soft * (0.28 + 0.72 * shadow_vis))[:, :, None])
 
     sky_up = 0.5 + 0.5 * nU
-    day_sky_amb = np.array([0.16, 0.25, 0.42]) * (0.55 + 0.45 * sky_up[:, :, None]) + np.array([0.14, 0.11, 0.08]) * (1.0 - sky_up[:, :, None])
-    gold_sky_amb = np.array([0.17, 0.22, 0.38]) * sky_up[:, :, None] + np.array([0.19, 0.12, 0.07]) * (1.0 - sky_up[:, :, None])
+    day_sky_amb = np.array([0.22, 0.33, 0.54]) * (0.55 + 0.45 * sky_up[:, :, None]) + np.array([0.15, 0.12, 0.09]) * (1.0 - sky_up[:, :, None])
+    gold_sky_amb = np.array([0.20, 0.26, 0.44]) * sky_up[:, :, None] + np.array([0.20, 0.13, 0.08]) * (1.0 - sky_up[:, :, None])
     twi_sky_amb = np.array([0.036, 0.060, 0.135]) * (0.55 + 0.45 * sky_up[:, :, None])
     night_sky_amb = np.array([0.0052, 0.0074, 0.0124]) * (0.60 + 0.40 * sky_up[:, :, None])
 

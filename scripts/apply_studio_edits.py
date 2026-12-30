@@ -296,53 +296,97 @@ def apply_alpha_and_clone_edits_16k(base_rgb: np.ndarray, base_alp: np.ndarray, 
 
 
 def paint_user_windows_16k(em_rgb: np.ndarray, sched_a: np.ndarray, clean_rgb: np.ndarray, windows: list):
-    """Paints all user-created razor-crisp rectangular windows onto 16K em_rgb & sched_a."""
+    """
+    Paints all user-created razor-crisp architectural windows (including arbitrarily rotated
+    perspective-tilted windows via exact anti-aliased inverse 2D rotation!) at native 16K.
+    """
     if not windows:
         return
-    print(f"[STUDIO BAKE] Painting {len(windows)} user architectural rectangular windows at native 16K...", flush=True)
+    print(f"[STUDIO BAKE] Painting {len(windows)} user architectural windows (with rotation support) at native 16K...", flush=True)
     for w_item in windows:
-        xa = max(0, int(round(float(w_item.get("x", 0)))))
-        ya = max(0, int(round(float(w_item.get("y", 0)))))
-        bw = max(2, int(round(float(w_item.get("w", 8)))))
-        bh = max(2, int(round(float(w_item.get("h", 10)))))
-        xb = min(W16, xa + bw)
-        yb = min(BAND_H, ya + bh)
-        bw = xb - xa
-        bh = yb - ya
-        if bw < 2 or bh < 2:
-            continue
+        x0_f = float(w_item.get("x", 0))
+        y0_f = float(w_item.get("y", 0))
+        bw_f = max(2.0, float(w_item.get("w", 8)))
+        bh_f = max(2.0, float(w_item.get("h", 10)))
+        angle_deg = float(w_item.get("angle", 0.0))
 
         col = WINDOW_COLORS.get(w_item.get("color", "warm_led"), WINDOW_COLORS["warm_led"])
         inten = float(np.clip(w_item.get("intensity", 0.78), 0.1, 1.4))
         pers = float(np.clip(w_item.get("persistence", 0.85), 0.1, 1.0))
         use_mullion = bool(w_item.get("mullion", True))
 
-        yy = np.linspace(-1.0, 1.0, bh, dtype=np.float32)[:, None]
-        xx = np.linspace(-1.0, 1.0, bw, dtype=np.float32)[None, :]
-        grad = np.clip(1.06 - 0.14 * (xx * xx) - 0.16 * (yy + 0.18) ** 2, 0.72, 1.08)
+        if abs(angle_deg) <= 0.15:
+            xa = max(0, int(round(x0_f)))
+            ya = max(0, int(round(y0_f)))
+            xb = min(W16, int(round(x0_f + bw_f)))
+            yb = min(BAND_H, int(round(y0_f + bh_f)))
+            bw = xb - xa
+            bh = yb - ya
+            if bw < 2 or bh < 2:
+                continue
+            yy = np.linspace(-1.0, 1.0, bh, dtype=np.float32)[:, None]
+            xx = np.linspace(-1.0, 1.0, bw, dtype=np.float32)[None, :]
+            grad = np.clip(1.06 - 0.14 * (xx * xx) - 0.16 * (yy + 0.18) ** 2, 0.72, 1.08)
 
-        pane = np.ones((bh, bw), dtype=np.float32)
-        if bw >= 7 and bh >= 8:
-            pane[0, :] *= 0.55; pane[-1, :] *= 0.55
-            pane[:, 0] *= 0.55; pane[:, -1] *= 0.55
-            if use_mullion:
-                sub = clean_rgb[ya:yb, xa:xb].astype(np.float32)
-                sub_luma = 0.299 * sub[:, :, 0] + 0.587 * sub[:, :, 1] + 0.114 * sub[:, :, 2]
-                if bw >= 12 and bh >= 14:
-                    pvc_t = float(np.percentile(sub_luma, 76))
-                    if pvc_t > 115.0:
-                        pane *= np.clip((pvc_t - sub_luma) / 22.0, 0.18, 1.0)
-                    else:
+            pane = np.ones((bh, bw), dtype=np.float32)
+            if bw >= 7 and bh >= 8:
+                pane[0, :] *= 0.55; pane[-1, :] *= 0.55
+                pane[:, 0] *= 0.55; pane[:, -1] *= 0.55
+                if use_mullion:
+                    sub = clean_rgb[ya:yb, xa:xb].astype(np.float32)
+                    sub_luma = 0.299 * sub[:, :, 0] + 0.587 * sub[:, :, 1] + 0.114 * sub[:, :, 2]
+                    if bw >= 12 and bh >= 14:
+                        pvc_t = float(np.percentile(sub_luma, 76))
+                        if pvc_t > 115.0:
+                            pane *= np.clip((pvc_t - sub_luma) / 22.0, 0.18, 1.0)
+                        else:
+                            pane[:, bw // 2] *= 0.25
+                    elif bw >= 11:
                         pane[:, bw // 2] *= 0.25
-                elif bw >= 11:
-                    pane[:, bw // 2] *= 0.25
-        elif bw >= 4 and bh >= 4:
-            pane[0, 0] *= 0.65; pane[0, -1] *= 0.65; pane[-1, 0] *= 0.65; pane[-1, -1] *= 0.65
+            elif bw >= 4 and bh >= 4:
+                pane[0, 0] *= 0.65; pane[0, -1] *= 0.65; pane[-1, 0] *= 0.65; pane[-1, -1] *= 0.65
 
-        val = pane * grad * inten
-        for ch in range(3):
-            em_rgb[ya:yb, xa:xb, ch] = np.maximum(em_rgb[ya:yb, xa:xb, ch], val * col[ch])
-        sched_a[ya:yb, xa:xb] = np.where(pane > 0.15, np.maximum(sched_a[ya:yb, xa:xb], pers), sched_a[ya:yb, xa:xb])
+            val = pane * grad * inten
+            for ch in range(3):
+                em_rgb[ya:yb, xa:xb, ch] = np.maximum(em_rgb[ya:yb, xa:xb, ch], val * col[ch])
+            sched_a[ya:yb, xa:xb] = np.where(pane > 0.15, np.maximum(sched_a[ya:yb, xa:xb], pers), sched_a[ya:yb, xa:xb])
+        else:
+            # Exact anti-aliased rotated architectural window via inverse 2D affine rotation!
+            cx = x0_f + bw_f * 0.5
+            cy = y0_f + bh_f * 0.5
+            rad = math.radians(angle_deg)
+            ca, sa = math.cos(rad), math.sin(rad)
+            hw, hh = bw_f * 0.5, bh_f * 0.5
+            bound_x = abs(hw * ca) + abs(hh * sa) + 2.0
+            bound_y = abs(hw * sa) + abs(hh * ca) + 2.0
+            xa = max(0, int(math.floor(cx - bound_x)))
+            xb = min(W16, int(math.ceil(cx + bound_x)))
+            ya = max(0, int(math.floor(cy - bound_y)))
+            yb = min(BAND_H, int(math.ceil(cy + bound_y)))
+            if xb <= xa or yb <= ya:
+                continue
+            gy_g, gx_g = np.mgrid[ya:yb, xa:xb].astype(np.float32)
+            dx = gx_g + 0.5 - cx
+            dy = gy_g + 0.5 - cy
+            # Local rotated coords (lx, ly)
+            lx = dx * ca + dy * sa
+            ly = -dx * sa + dy * ca
+            # Signed distance inside rectangle with silky 0.9px anti-aliased edge!
+            edge_x = np.clip(hw - np.abs(lx) + 0.45, 0.0, 1.0)
+            edge_y = np.clip(hh - np.abs(ly) + 0.45, 0.0, 1.0)
+            pane = edge_x * edge_y
+            if pane.max() < 0.02:
+                continue
+            u_n = np.clip(lx / max(1.0, hw), -1.0, 1.0)
+            v_n = np.clip(ly / max(1.0, hh), -1.0, 1.0)
+            grad = np.clip(1.06 - 0.14 * (u_n * u_n) - 0.16 * (v_n + 0.18) ** 2, 0.72, 1.08)
+            if use_mullion and bw_f >= 11.0 and bh_f >= 8.0:
+                mull = np.clip((np.abs(lx) - 0.55) / 0.85, 0.24, 1.0)
+                pane = pane * mull
+            val = pane * grad * inten
+            for ch in range(3):
+                em_rgb[ya:yb, xa:xb, ch] = np.maximum(em_rgb[ya:yb, xa:xb, ch], val * col[ch])
+            sched_a[ya:yb, xa:xb] = np.where(pane > 0.18, np.maximum(sched_a[ya:yb, xa:xb], pers), sched_a[ya:yb, xa:xb])
 
 
 def bake_studio_project(bake_mode: str = "fast"):
@@ -362,11 +406,11 @@ def bake_studio_project(bake_mode: str = "fast"):
 
     # Save edited clean plate temporarily for full3d OR export directly in fast mode
     if bake_mode == "full3d":
-        print("[STUDIO FULL-3D] Updating 16K cache & running full 3D G-Buffer + 8-Azimuth Shadow re-bake...", flush=True)
-        np.save(CACHE_DIR / "clean_band_rgb_16k.npy", edited_rgb)
-        np.save(CACHE_DIR / "clean_band_alpha_16k.npy", edited_alp)
+        print("[STUDIO FULL-3D] Running full 8K 3D G-Buffer + 4K 8-Azimuth Shadow re-bake directly on edited 16K plate...", flush=True)
         import build_3d_gbuffer as b3d
-        b3d.main()
+        b3d.main(custom_rgb=edited_rgb, custom_alpha=edited_alp)
+        # Refresh Studio mat_preview.png & base quads cleanly (keeping clean_band_*_16k.npy 100% pristine!)
+        prepare_studio_assets()
     else:
         # FAST MODE: Only re-encode the 4 giant 16K albedo/cutout WebPs if the user actually has alpha/clone edits!
         has_plate_edits = bool(project.get("alphaStrokes") or project.get("cloneStrokes"))
