@@ -109,6 +109,9 @@ const params = {
   lampRadiusM: 52,
   lampWallSpill: 0.34,
   lampShowHead: true,
+  lampBeamOpacity: 0.20,
+  lampBeamSpread: 0.32,
+  lampBeamLength: 1.0,
   matId: 2,
 };
 
@@ -285,6 +288,8 @@ function updateStats() {
 function syncTogglesFromProject() {
   document.getElementById('chk-auto-windows').checked = Boolean(project.includeAutoWindows);
   document.getElementById('chk-auto-streets').checked = Boolean(project.includeAutoStreets);
+  const elPal = document.getElementById('chk-auto-palandoken');
+  if (elPal) elPal.checked = project.includePalandokenAutoLamps !== false;
 }
 
 // =============================================================================
@@ -638,28 +643,76 @@ function drawLampSet(lamps, isAutoLayer = false) {
         ctx.beginPath(); ctx.arc(hp.x, hp.y, hr * 2.6, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
+
+      // Live subtle Volumetric Light Beam ("Işık Hüzmesi") along exact head -> target aim vector!
+      const beamOp = lp.beamOpacity ?? (isAutoLayer ? 0.14 : 0.20);
+      const beamSp = lp.beamSpread ?? 0.32;
+      const beamLn = lp.beamLength ?? 1.0;
+      if (beamOp > 0.01) {
+        const dxS = gp.x - hp.x;
+        const dyS = gp.y - hp.y;
+        const lenS = Math.max(14 * cam.zoom, Math.hypot(dxS, dyS) * beamLn);
+        const angS = Math.atan2(dyS, dxS);
+        const wEnd = lenS * beamSp;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.translate(hp.x, hp.y);
+        ctx.rotate(angS);
+        const bg = ctx.createLinearGradient(0, 0, lenS, 0);
+        bg.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, ${Math.min(0.65, beamOp * 0.92)})`);
+        bg.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, ${beamOp * 0.34})`);
+        bg.addColorStop(1.0, 'rgba(0,0,0,0)');
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.moveTo(0, -2);
+        ctx.lineTo(lenS, -wEnd);
+        ctx.lineTo(lenS, wEnd);
+        ctx.lineTo(0, 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
     if (showGuides) {
       const isSel = !isAutoLayer && selected && selected.kind === 'lamp' && selected.id === lp.id;
       ctx.save();
       if (isAutoLayer) {
-        ctx.strokeStyle = 'rgba(45, 212, 191, 0.52)';
-        ctx.lineWidth = 0.9;
+        const isPal = lp.source === 'palandoken';
+        ctx.strokeStyle = isPal ? 'rgba(251, 191, 36, 0.85)' : 'rgba(45, 212, 191, 0.65)';
+        ctx.lineWidth = isPal ? 1.5 : 1.0;
         ctx.setLineDash([2, 2]);
         ctx.beginPath(); ctx.moveTo(hp.x, hp.y); ctx.lineTo(gp.x, gp.y); ctx.stroke();
         ctx.setLineDash([]);
 
-        ctx.fillStyle = lp.source === 'palandoken' ? '#f59e0b' : '#2dd4bf';
-        ctx.beginPath(); ctx.arc(hp.x, hp.y, 3.0, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = 'rgba(11, 13, 18, 0.85)'; ctx.lineWidth = 1.0; ctx.stroke();
+        ctx.fillStyle = isPal ? '#f59e0b' : '#2dd4bf';
+        ctx.beginPath(); ctx.arc(hp.x, hp.y, isPal ? 4.8 : 3.4, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#0b0d12'; ctx.lineWidth = 1.2; ctx.stroke();
 
-        ctx.fillStyle = 'rgba(45, 212, 191, 0.82)';
+        ctx.fillStyle = isPal ? 'rgba(251, 191, 36, 0.9)' : 'rgba(45, 212, 191, 0.82)';
         ctx.beginPath();
-        ctx.moveTo(gp.x, gp.y - 3.2); ctx.lineTo(gp.x + 3.2, gp.y);
-        ctx.lineTo(gp.x, gp.y + 3.2); ctx.lineTo(gp.x - 3.2, gp.y);
+        ctx.moveTo(gp.x, gp.y - 3.6); ctx.lineTo(gp.x + 3.6, gp.y);
+        ctx.lineTo(gp.x, gp.y + 3.6); ctx.lineTo(gp.x - 3.6, gp.y);
         ctx.closePath(); ctx.fill();
       } else {
+        if (isSel && (lp.beamOpacity ?? 0.20) > 0.01) {
+          // Crisp aim-cone guide on selected lamp so upward/sideways beam spread is crystal clear even in Day mode!
+          const dxS = gp.x - hp.x;
+          const dyS = gp.y - hp.y;
+          const lenS = Math.max(14 * cam.zoom, Math.hypot(dxS, dyS) * (lp.beamLength ?? 1.0));
+          const angS = Math.atan2(dyS, dxS);
+          const wEnd = lenS * (lp.beamSpread ?? 0.32);
+          ctx.save();
+          ctx.translate(hp.x, hp.y);
+          ctx.rotate(angS);
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.14)`;
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(0, -2); ctx.lineTo(lenS, -wEnd); ctx.lineTo(lenS, wEnd); ctx.lineTo(0, 2); ctx.closePath();
+          ctx.fill(); ctx.stroke();
+          ctx.restore();
+        }
         ctx.strokeStyle = isSel ? '#38bdf8' : 'rgba(251, 191, 36, 0.72)';
         ctx.lineWidth = isSel ? 2.0 : 1.1;
         ctx.setLineDash([4, 3]);
@@ -1412,8 +1465,9 @@ window.addEventListener('mousemove', (e) => {
   }
 
   if (dragLamp) {
+    // Allow aiming in ANY 360° direction — UPWARD, SIDEWAYS, OR DOWNWARD!
     dragLamp.groundX = wp.x;
-    dragLamp.groundY = Math.max(dragLamp.headY + 8, Math.min(STUDIO_H - 4, wp.y));
+    dragLamp.groundY = Math.max(4, Math.min(STUDIO_H - 4, wp.y));
   }
 });
 
@@ -1479,6 +1533,9 @@ window.addEventListener('mouseup', () => {
       conePow: 1.45,
       wallSpill: params.lampWallSpill,
       showHead: params.lampShowHead,
+      beamOpacity: params.lampBeamOpacity,
+      beamSpread: params.lampBeamSpread,
+      beamLength: params.lampBeamLength,
     };
     project.streetlamps.push(lp);
     selected = { kind: 'lamp', id: lp.id };
@@ -1765,6 +1822,18 @@ function renderToolInspector() {
         <input type="range" id="in-lw" min="0" max="0.65" step="0.02" value="${params.lampWallSpill}">
       </div>
       <div class="ctrl-row">
+        <div class="ctrl-label"><span>Işık Hüzmesi Belirginliği</span><span id="v-lbo">${Math.round(params.lampBeamOpacity * 100)}%</span></div>
+        <input type="range" id="in-lbo" min="0" max="0.70" step="0.02" value="${params.lampBeamOpacity}">
+      </div>
+      <div class="ctrl-row">
+        <div class="ctrl-label"><span>Hüzme Genişliği (Açı)</span><span id="v-lbs">${Math.round(params.lampBeamSpread * 100)}%</span></div>
+        <input type="range" id="in-lbs" min="0.10" max="0.80" step="0.02" value="${params.lampBeamSpread}">
+      </div>
+      <div class="ctrl-row">
+        <div class="ctrl-label"><span>Hüzme Uzunluğu</span><span id="v-lbl">${Math.round(params.lampBeamLength * 100)}%</span></div>
+        <input type="range" id="in-lbl" min="0.35" max="1.80" step="0.05" value="${params.lampBeamLength}">
+      </div>
+      <div class="ctrl-row">
         <label class="cb-toggle" style="margin:0;"><input type="checkbox" id="in-lh" ${params.lampShowHead ? 'checked' : ''}> Direk Başlık Işığı Görünsün</label>
       </div>
     `;
@@ -1772,6 +1841,9 @@ function renderToolInspector() {
     document.getElementById('in-li').oninput = (e) => { params.lampIntensity = Number(e.target.value); document.getElementById('v-li').textContent = params.lampIntensity; };
     document.getElementById('in-lr').oninput = (e) => { params.lampRadiusM = Number(e.target.value); document.getElementById('v-lr').textContent = `${params.lampRadiusM} m`; };
     document.getElementById('in-lw').oninput = (e) => { params.lampWallSpill = Number(e.target.value); document.getElementById('v-lw').textContent = `${Math.round(params.lampWallSpill * 100)}%`; };
+    document.getElementById('in-lbo').oninput = (e) => { params.lampBeamOpacity = Number(e.target.value); document.getElementById('v-lbo').textContent = `${Math.round(params.lampBeamOpacity * 100)}%`; };
+    document.getElementById('in-lbs').oninput = (e) => { params.lampBeamSpread = Number(e.target.value); document.getElementById('v-lbs').textContent = `${Math.round(params.lampBeamSpread * 100)}%`; };
+    document.getElementById('in-lbl').oninput = (e) => { params.lampBeamLength = Number(e.target.value); document.getElementById('v-lbl').textContent = `${Math.round(params.lampBeamLength * 100)}%`; };
     document.getElementById('in-lh').onchange = (e) => { params.lampShowHead = e.target.checked; };
   } else if (activeTool === 'matpoly') {
     bodyEl.innerHTML = `
@@ -1886,6 +1958,18 @@ function renderSelectionPanel() {
         <input type="range" id="sin-lw" min="0" max="0.7" step="0.02" value="${lp.wallSpill ?? 0.34}">
       </div>
       <div class="ctrl-row">
+        <div class="ctrl-label"><span>Işık Hüzmesi Belirginliği</span><span id="sv-lbo">${Math.round((lp.beamOpacity ?? 0.20) * 100)}%</span></div>
+        <input type="range" id="sin-lbo" min="0" max="0.70" step="0.02" value="${lp.beamOpacity ?? 0.20}">
+      </div>
+      <div class="ctrl-row">
+        <div class="ctrl-label"><span>Hüzme Genişliği (Açı)</span><span id="sv-lbs">${Math.round((lp.beamSpread ?? 0.32) * 100)}%</span></div>
+        <input type="range" id="sin-lbs" min="0.10" max="0.80" step="0.02" value="${lp.beamSpread ?? 0.32}">
+      </div>
+      <div class="ctrl-row">
+        <div class="ctrl-label"><span>Hüzme Uzunluğu</span><span id="sv-lbl">${Math.round((lp.beamLength ?? 1.0) * 100)}%</span></div>
+        <input type="range" id="sin-lbl" min="0.35" max="1.80" step="0.05" value="${lp.beamLength ?? 1.0}">
+      </div>
+      <div class="ctrl-row">
         <label class="cb-toggle" style="margin:0;"><input type="checkbox" id="sin-lh" ${lp.showHead !== false ? 'checked' : ''}> Başlık Işığı Görünsün</label>
       </div>
       <div class="clear-row">
@@ -1897,6 +1981,9 @@ function renderSelectionPanel() {
     document.getElementById('sin-li').oninput = (e) => { lp.intensity = Number(e.target.value); setDirty(true); document.getElementById('sv-li').textContent = lp.intensity; };
     document.getElementById('sin-lr').oninput = (e) => { lp.radiusM = Number(e.target.value); setDirty(true); document.getElementById('sv-lr').textContent = `${lp.radiusM} m`; };
     document.getElementById('sin-lw').oninput = (e) => { lp.wallSpill = Number(e.target.value); setDirty(true); document.getElementById('sv-lw').textContent = `${Math.round(lp.wallSpill * 100)}%`; };
+    document.getElementById('sin-lbo').oninput = (e) => { lp.beamOpacity = Number(e.target.value); setDirty(true); document.getElementById('sv-lbo').textContent = `${Math.round(lp.beamOpacity * 100)}%`; };
+    document.getElementById('sin-lbs').oninput = (e) => { lp.beamSpread = Number(e.target.value); setDirty(true); document.getElementById('sv-lbs').textContent = `${Math.round(lp.beamSpread * 100)}%`; };
+    document.getElementById('sin-lbl').oninput = (e) => { lp.beamLength = Number(e.target.value); setDirty(true); document.getElementById('sv-lbl').textContent = `${Math.round(lp.beamLength * 100)}%`; };
     document.getElementById('sin-lh').onchange = (e) => { lp.showHead = e.target.checked; setDirty(true); };
     document.getElementById('btn-dup-sel').onclick = duplicateSelected;
     document.getElementById('btn-del-sel').onclick = deleteSelected;
@@ -1997,6 +2084,8 @@ document.querySelectorAll('.jump-btn').forEach((b) => {
 document.getElementById('chk-show-guides').onchange = (e) => { showGuides = e.target.checked; };
 document.getElementById('chk-auto-windows').onchange = (e) => { pushUndo(); project.includeAutoWindows = e.target.checked; updateStats(); };
 document.getElementById('chk-auto-streets').onchange = (e) => { pushUndo(); project.includeAutoStreets = e.target.checked; updateStats(); };
+const chkPal = document.getElementById('chk-auto-palandoken');
+if (chkPal) chkPal.onchange = (e) => { pushUndo(); project.includePalandokenAutoLamps = e.target.checked; updateStats(); };
 
 document.getElementById('btn-import-autowin').onclick = () => {
   if (!autoWindows.length) return showToast('İçe aktarılacak otomatik pencere bulunamadı');

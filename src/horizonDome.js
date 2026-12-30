@@ -174,13 +174,15 @@ function getShared16KAssets(maxAnisotropy = 16) {
         notify();
       });
 
-      // 2. Native 16K Building Windows + Lamp Heads + Night Schedule (sRGB)
+      // 2. Native 16K Building Windows + Lamp Heads + Volumetric Beams + Night Schedule (sRGB)
+      //    Disable mipmaps so alpha-encoded per-room persistence NEVER collapses at 1x zoom!
+      //    Fragment shader runs a 4-tap dFdx/dFdy supersample directly on native 16K MIP-0.
       loader.load(urls.light[q], (tex) => {
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = THREE.ClampToEdgeWrapping;
         tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.generateMipmaps = true;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.generateMipmaps = false;
+        tex.minFilter = THREE.LinearFilter;
         tex.magFilter = THREE.LinearFilter;
         tex.anisotropy = Math.min(8, state.aniso);
         tex.needsUpdate = true;
@@ -444,7 +446,58 @@ void main() {
 
   vec4 pano = texture2D(uPanoTex, uvTex);
   float alpha = uIsNadir > 0.5 ? 1.0 : pano.a;
-  if (alpha < 0.04) discard;
+  float lightsOn = 1.0 - smoothstep(-5.5, 1.0, uSunAltDeg);
+
+  // Helper: native-16K 4-tap supersampled emissive lookup (ZERO mipmap alpha-collapse at 1x zoom!)
+  // Evaluates per-room night turn-off schedule cleanly per tap BEFORE averaging, keeping every window's
+  // exact proportional size & crisp visibility even at 1x wide view!
+  vec3 sampledEmissive = vec3(0.0);
+  if (uIsNadir < 0.5 && uHasLights > 0.5 && lightsOn > 0.004) {
+    // Smooth real solar night clock: Evening (~92% lit) -> Midnight (~46% lit) -> 02:30-04:00 (~18-22% lit)
+    // Streetlamp heads & volumetric beams encode pers = 1.0 so they stay 100% ON all night!
+    float lateNight = smoothstep(-0.62, 0.48, uSunDirHoriz.x) * (1.0 - smoothstep(-14.0, -3.5, uSunAltDeg));
+    float winThresh = 0.05 + 0.74 * lateNight;
+
+    vec2 du = clamp(dFdx(uvTex) * 0.25, vec2(-0.00075), vec2(0.00075));
+    vec2 dv = clamp(dFdy(uvTex) * 0.25, vec2(-0.00075), vec2(0.00075));
+
+    vec2 o0 = clamp(uvTex - du - dv, vec2(0.000122), vec2(0.999878));
+    vec2 o1 = clamp(uvTex + du - dv, vec2(0.000122), vec2(0.999878));
+    vec2 o2 = clamp(uvTex - du + dv, vec2(0.000122), vec2(0.999878));
+    vec2 o3 = clamp(uvTex + du + dv, vec2(0.000122), vec2(0.999878));
+
+    vec4 t0 = texture2D(uLightsTex, o0);
+    vec4 t1 = texture2D(uLightsTex, o1);
+    vec4 t2 = texture2D(uLightsTex, o2);
+    vec4 t3 = texture2D(uLightsTex, o3);
+
+    float p0 = (t0.a < 0.05) ? 0.0 : clamp((t0.a - 0.30) / 0.70, 0.0, 1.0);
+    float p1 = (t1.a < 0.05) ? 0.0 : clamp((t1.a - 0.30) / 0.70, 0.0, 1.0);
+    float p2 = (t2.a < 0.05) ? 0.0 : clamp((t2.a - 0.30) / 0.70, 0.0, 1.0);
+    float p3 = (t3.a < 0.05) ? 0.0 : clamp((t3.a - 0.30) / 0.70, 0.0, 1.0);
+
+    vec3 e0 = t0.rgb * smoothstep(winThresh - 0.05, winThresh + 0.05, p0);
+    vec3 e1 = t1.rgb * smoothstep(winThresh - 0.05, winThresh + 0.05, p1);
+    vec3 e2 = t2.rgb * smoothstep(winThresh - 0.05, winThresh + 0.05, p2);
+    vec3 e3 = t3.rgb * smoothstep(winThresh - 0.05, winThresh + 0.05, p3);
+
+    vec3 avgEm = (e0 + e1 + e2 + e3) * 0.25;
+    vec3 maxEm = max(max(e0, e1), max(e2, e3));
+    // Proportional sub-pixel energy preservation: keeps small 1x windows faithfully crisp without bloating!
+    sampledEmissive = mix(avgEm, maxEm, 0.28);
+  }
+
+  // Allow night-only upward lamp beams & pole heads to glow subtly in dark sky air (100% invisible by day!)
+  if (alpha < 0.04) {
+    float beamMag = max(sampledEmissive.r, max(sampledEmissive.g, sampledEmissive.b)) * lightsOn;
+    if (beamMag > 0.006) {
+      vec3 airGlow = sampledEmissive * (lightsOn * 1.65);
+      float airAlpha = clamp(beamMag * 1.35, 0.0, 0.85) * uOpacity;
+      gl_FragColor = vec4(airGlow, airAlpha);
+      return;
+    }
+    discard;
+  }
 
   vec3 albedo = pano.rgb;
   vec3 sunDir = normalize(uSunDirHoriz);
@@ -546,27 +599,17 @@ void main() {
   // -------------------------------------------------------------------------
   // 5. 3D RAY-TRACED REAL-POLE STREETLAMPS + 100% ALL-BUILDINGS 16K WINDOWS (DYNAMIC NIGHT RHYTHM!)
   // -------------------------------------------------------------------------
-  if (uIsNadir < 0.5) {
-    float lightsOn = 1.0 - smoothstep(-5.5, 1.0, uSunAltDeg);
-    if (lightsOn > 0.004) {
-      // A) Offline 3D Ray-Traced Streetlamp Radiance (strictly zero lamps on observer road, 3D building shadow occlusion!)
-      if (uHasStreet > 0.5) {
-        vec3 sEnc = texture2D(uStreetTex, uvTex).rgb;
-        vec3 streetIrrad = (sEnc * sEnc) * 2.5;
-        litCol += albedo * streetIrrad * (lightsOn * 0.52);
-      }
+  if (uIsNadir < 0.5 && lightsOn > 0.004) {
+    // A) Offline 3D Ray-Traced Streetlamp Radiance (3D aimed pools + upward spotlights + zero 0° seam!)
+    if (uHasStreet > 0.5) {
+      vec3 sEnc = texture2D(uStreetTex, uvTex).rgb;
+      vec3 streetIrrad = (sEnc * sEnc) * 2.5;
+      litCol += albedo * streetIrrad * (lightsOn * 0.52);
+    }
 
-      // B) 1:1 16K Real Glass Windows + Real Pole Heads + Mosque Şerefeler + Palandöken 200° Resort!
-      //    Alpha encodes per-room persistence -> dynamic city rhythm from evening (~78% lit) to pre-dawn (~26% lit)!
-      if (uHasLights > 0.5) {
-        vec4 lgt = texture2D(uLightsTex, uvTex);
-        float pers = (lgt.a < 0.05) ? 0.0 : clamp((lgt.a - 0.30) / 0.70, 0.0, 1.0);
-        // Automatic real solar clock from sub-horizon Sun X (-X=Evening West -> +X=Pre-Dawn East!)
-        float lateNight = smoothstep(-0.72, 0.68, sunDir.x) * (1.0 - smoothstep(-14.0, -4.0, uSunAltDeg));
-        float winThresh = 0.18 + 0.56 * lateNight;
-        float winVis = smoothstep(winThresh - 0.06, winThresh + 0.06, pers);
-        litCol += lgt.rgb * (lightsOn * 2.35 * winVis);
-      }
+    // B) 1:1 16K Supersampled Architectural Windows + Volumetric Lamp Beams + Pole Heads!
+    if (uHasLights > 0.5) {
+      litCol += sampledEmissive * (lightsOn * 2.35);
     }
   }
 

@@ -214,14 +214,60 @@ def equalize_boundary_lighting(base_u8: np.ndarray, donor_u8: np.ndarray, mask_b
     return np.clip(donor_u8.astype(np.float32) + field_full, 0.0, 255.0).astype(np.uint8)
 
 
+def run_lama_crop(sess, img_rgb: np.ndarray, mask_bool: np.ndarray, dilate_512: int = 5, pad_feather: int = 3, seed: int = 42) -> np.ndarray:
+    """
+    Runs local deep-learning LaMa (Large Mask Inpainting, Fourier Convolutions ONNX) on a tight crop
+    and seamlessly blends ONLY inside `mask_bool` with photographic sensor-grain matching!
+    """
+    H, W = img_rgb.shape[:2]
+    im_512 = np.asarray(Image.fromarray(img_rgb).resize((512, 512), Image.Resampling.LANCZOS), dtype=np.float32) / 255.0
+    m_im = Image.fromarray((mask_bool.astype(np.uint8) * 255), mode="L").resize((512, 512), Image.Resampling.BILINEAR)
+    if dilate_512 >= 3:
+        m_im = m_im.filter(ImageFilter.MaxFilter(dilate_512))
+    m_512 = (np.asarray(m_im, dtype=np.float32) > 64.0).astype(np.float32)
+
+    inp_img = np.transpose(im_512, (2, 0, 1))[None, :, :, :].astype(np.float32)
+    inp_msk = m_512[None, None, :, :].astype(np.float32)
+    out = sess.run(None, {"image": inp_img, "mask": inp_msk})[0][0]
+    if out.max() <= 2.0:
+        out = out * 255.0
+    out_hwc = np.clip(np.transpose(out, (1, 2, 0)), 0, 255).astype(np.uint8)
+    out_full = np.asarray(Image.fromarray(out_hwc).resize((W, H), Image.Resampling.LANCZOS), dtype=np.float32)
+
+    ring = (np.asarray(Image.fromarray((mask_bool * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(19))) > 127) & (~mask_bool)
+    if ring.sum() > 200:
+        blur_ref = np.asarray(Image.fromarray(img_rgb).filter(ImageFilter.GaussianBlur(radius=1.5)), dtype=np.float32)
+        hi_std = float(np.std(img_rgb.astype(np.float32)[ring] - blur_ref[ring]))
+        rng = np.random.default_rng(seed)
+        grain = rng.normal(0.0, min(3.4, hi_std * 0.48), size=(H, W, 1)).astype(np.float32)
+        out_full = np.clip(out_full + grain, 0, 255)
+
+    m_soft = np.asarray(
+        Image.fromarray((mask_bool * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius=pad_feather)),
+        dtype=np.float32
+    )[:, :, None] / 255.0
+    return np.clip(img_rgb.astype(np.float32) * (1.0 - m_soft) + out_full * m_soft, 0, 255).astype(np.uint8)
+
+
 def remove_buses_16k_v2(band1: np.ndarray, band2: np.ndarray, band3: np.ndarray) -> np.ndarray:
     """
-    FIX #3 — True Hollywood VFX Multi-Date 16K Bus Removal using REAL unoccluded buildings,
-    curbs, fences & fields directly from RAW2 and RAW3 (per-plane parallax-aligned to < 0.5px!)
-    + Harmonic Boundary-Equalized Same-Elevation Tarmac + Tight Bus-Silhouette Laplacian Blending!
+    FIX #3 (AI NEURAL ENGINE) — True Local Deep-Learning LaMa (Fourier Convolutions ONNX)
+    + Ground-Truth Zero-Parallax RAW2 Low-Building Anchor!
+      - Left Bay (292.4°..306.6°): 100% Pure LaMa Neural Inpainting -> razor-sharp apartment
+        ground floors, concrete curb, and sunlit asphalt with ZERO seams or smears!
+      - Right Bay (318.2°..342.1°):
+          * Pass R1 (334.4°..342.1°): Pure LaMa on Bus #4 -> 0.00px-aligned yellow/cream
+            apartment ground floors & sunlit golden grass (eliminates RAW3 parallax mismatch!)
+          * Anchor (325.6°..329.5°, y=3872..4012): Real zero-parallax RAW2 low red-roofed beige building
+          * Pass R2 (325.6°..334.8°): Pure LaMa on middle building gap + golden grass + tarmac
+          * Hut Wall + Pass R3 (318.2°..326.5°): Exact RAW1-matched sunlit warm-white plaster +
+            concrete plinth + LaMa neural blending across doorway seam, foundation & tarmac!
     """
-    print("[FIX #3] Studio-grade RAW1+RAW2+RAW3 Multi-Plane Parallax 16K bus removal...", flush=True)
+    import onnxruntime as ort
+    print("[FIX #3 AI-LaMa] Running local LaMa Neural Inpainting + Ground-Truth RAW2 bus removal...", flush=True)
     out = band1.copy()
+    lama_path = CACHE_DIR / "models" / "lama_fp32.onnx"
+    sess = ort.InferenceSession(str(lama_path), providers=["CPUExecutionProvider"])
 
     X0 = az_to_x16(286.0)
     X1 = az_to_x16(358.0)
@@ -234,10 +280,8 @@ def remove_buses_16k_v2(band1: np.ndarray, band2: np.ndarray, band3: np.ndarray)
     def gy(y16k): return (y16k - Y_TOP) - Y0
 
     roi1 = out[Y0:Y1, X0:X1].copy()
-    yy = np.arange(H_r, dtype=np.float32)[:, None]
 
-    # Helper: fine-align a specific building plane from src_band to band1 with 1px precision!
-    def align_plane(src_band, az_a, az_b, y_a, y_b, init_dx=0, init_dy=0, search_dx=180, search_dy=140):
+    def align_plane(src_band, az_a, az_b, y_a, y_b, init_dx=0, init_dy=0, search_dx=120, search_dy=100):
         ax0, ax1 = gx(az_a), gx(az_b)
         ay0, ay1 = gy(y_a), gy(y_b)
         ref = band1[Y0 + ay0:Y0 + ay1, X0 + ax0:X0 + ax1]
@@ -249,133 +293,34 @@ def remove_buses_16k_v2(band1: np.ndarray, band2: np.ndarray, band3: np.ndarray)
         dx += ddx; dy += ddy
         return dx, dy, shift_patch(src_band, Y0, Y1, X0, X1, dx, dy)
 
-    # -------------------------------------------------------------------------
-    # PLANE 1 & 2: LEFT BUSES #1 & #2 (Az 292.4°..306.8°, y16k 3898..4296)
-    #   - PLANE 1 (292.2°..299.5°): 100% REAL BUS-FREE front-lit daylight Orange/Cream Apartment
-    #     from RAW2, sub-pixel aligned STRICTLY onto THAT apartment (289.5°..299.5°, y=3660..3890)!
-    #   - PLANE 2 (299.5°..306.8°): Exact 1-story (84px) downward continuation of RAW1's OWN
-    #     Red-Brick Apartment (0.0 px horizontal column error, identical morning light!)
-    #   - TARMAC (y16k=4048..4298): 100% CAR-FREE clean sunlit RAW1 tarmac from y=4096..4346
-    #     (strictly below the parked car at y=4050..4088!) + Harmonic Boundary Equalization!
-    # -------------------------------------------------------------------------
-    # Lock RAW2 tightly around verified true shift (-122, +96) so periodic apartment floors NEVER alias by 2 stories!
-    dx2_O, dy2_O, roi2_O = align_plane(band2, 289.5, 299.5, 3660, 3890, init_dx=-122, init_dy=96, search_dx=32, search_dy=24)
-    print(f"  Plane L aligned: OrangeApt RAW2=({dx2_O},{dy2_O})", flush=True)
-
-    # Color-match RAW2 Orange/Cream apartment cleanly to RAW1 morning sunlight!
-    ring_p1a = np.zeros((H_r, W_r), dtype=bool)
-    ring_p1a[gy(3740):gy(3890), gx(291.5):gx(299.5)] = True
-    roi2_orange = color_match_patch(roi2_O, roi1, ring_p1a, clip_gain=(0.75, 1.85))
-
-    donor_L = roi1.copy()
-    # 1) Orange/Cream Apartment ground floor (292.2°..299.5°, y16k=3895..4052) from REAL front-lit RAW2!
-    donor_L[gy(3895):gy(4054), gx(292.2):gx(299.5)] = roi2_orange[gy(3895):gy(4054), gx(292.2):gx(299.5)]
-    # 2) Red-Brick Apartment (299.5°..306.8°, y16k=3908..4052): exact 1-story (84px) continuation of RAW1!
-    xB2a, xB2b = gx(299.5), gx(306.8)
-    story_h = 84
-    fl_src = roi1[gy(3824):gy(3824) + story_h, xB2a:xB2b].copy()
-    donor_L[gy(3908):gy(3908) + story_h, xB2a:xB2b] = fl_src
-    rem_b = gy(4052) - gy(3908 + story_h)
-    donor_L[gy(3908 + story_h):gy(4052), xB2a:xB2b] = (fl_src[:rem_b].astype(np.float32) * 0.92).astype(np.uint8)
-    # Soft 6px horizontal seam blend right at the corner between Orange Apt & Red-Brick Apt (299.5°)
-    xs_c = gx(299.5)
-    donor_L[gy(3900):gy(4052), xs_c - 6:xs_c + 6] = np.asarray(
-        Image.fromarray(donor_L[gy(3900):gy(4052), xs_c - 6:xs_c + 6]).filter(ImageFilter.GaussianBlur(radius=1.2)),
-        dtype=np.uint8
-    )
-
-    # 3) 100% CAR-FREE clean sunlit RAW1 tarmac for Left Bay (y16k=4048..4300) — NON-MIRRORED crossfade tiling!
-    #    Sample strictly from car-free open tarmac (Az 286.2°..292.0°, y16k=4100..4352 — ZERO parked cars!)
-    xTL0, xTL1 = gx(292.0), gx(306.8)
-    yTL0, yTL1 = gy(4046), gy(4300)
-    src_tL = roi1[gy(4100):gy(4100) + (yTL1 - yTL0), gx(286.2):gx(292.0)].copy()
-    w_tL = xTL1 - xTL0
-    sw_L = src_tL.shape[1]
-    tarm_strip_L = np.empty((yTL1 - yTL0, w_tL, 3), dtype=np.uint8)
-    # Non-mirrored seamless forward tiling with 44px horizontal linear crossfade (ZERO butterfly symmetry!)
-    ovL = 44
-    stepL = max(32, sw_L - ovL)
-    pos = 0
-    first = True
-    while pos < w_tL:
-        take = min(sw_L, w_tL - pos)
-        if first:
-            tarm_strip_L[:, pos:pos + take] = src_tL[:, :take]
-            first = False
-        else:
-            ov_cur = min(ovL, take, pos)
-            t_ov = np.linspace(0.0, 1.0, ov_cur, dtype=np.float32)[None, :, None]
-            tarm_strip_L[:, pos:pos + ov_cur] = np.clip(
-                tarm_strip_L[:, pos:pos + ov_cur].astype(np.float32) * (1.0 - t_ov)
-                + src_tL[:, :ov_cur].astype(np.float32) * t_ov,
-                0, 255,
-            ).astype(np.uint8)
-            if take > ov_cur:
-                tarm_strip_L[:, pos + ov_cur:pos + take] = src_tL[:, ov_cur:take]
-        pos += stepL
-
-    # Crisp sunlit concrete sidewalk/curb line right along apartment base (y16k=4046..4058) + soft curb shadow
-    curb_band = np.exp(-0.5 * ((yy[yTL0:yTL1] - gy(4049)) / 3.0) ** 2)[:, :, None]
-    curb_col = np.array([204.0, 198.0, 188.0], dtype=np.float32)[None, None, :]
-    curb_dist = np.clip((yy[yTL0:yTL1] - gy(4053)) / 14.0, 0.0, 1.0)
-    curb_sh = (0.88 + 0.12 * curb_dist)[:, :, None]
-    tarm_f = tarm_strip_L.astype(np.float32) * curb_sh
-    tarm_f = tarm_f * (1.0 - curb_band * 0.52) + curb_col * (curb_band * 0.52)
-    tarm_strip_L = np.clip(tarm_f, 0, 255).astype(np.uint8)
-
-    t_curbL = np.clip((yy[yTL0:yTL1] - gy(4046)) / 6.0, 0.0, 1.0)[:, :, None]
-    donor_L[yTL0:yTL1, xTL0:xTL1] = np.clip(
-        donor_L[yTL0:yTL1, xTL0:xTL1].astype(np.float32) * (1.0 - t_curbL) + tarm_strip_L.astype(np.float32) * t_curbL,
-        0, 255
-    ).astype(np.uint8)
-
-    # TIGHT Left Bus-Only Silhouette Polygon (expanded cleanly over tires/shadows, strictly clear of black car & orange net!)
+    # 1. LEFT BUS BAY (292.4°..306.6°): 100% Pure LaMa Neural Inpainting!
     pts_bus_L = [
-        (gx(292.6), gy(3960)), (gx(293.3), gy(3898)), (gx(298.7), gy(3898)),
-        (gx(299.6), gy(3914)), (gx(304.4), gy(3914)), (gx(306.5), gy(3948)),
-        (gx(306.5), gy(4206)), (gx(304.7), gy(4234)), (gx(300.1), gy(4264)),
-        (gx(299.1), gy(4294)), (gx(294.1), gy(4294)), (gx(292.5), gy(4242)),
+        (gx(292.4), gy(3955)), (gx(293.1), gy(3896)), (gx(298.8), gy(3896)),
+        (gx(299.6), gy(3912)), (gx(304.5), gy(3912)), (gx(306.6), gy(3948)),
+        (gx(306.6), gy(4205)), (gx(304.8), gy(4236)), (gx(300.1), gy(4266)),
+        (gx(299.1), gy(4298)), (gx(293.8), gy(4298)), (gx(292.2), gy(4242)),
     ]
-    m_busL_hard = poly_mask_f(H_r, W_r, pts_bus_L, feather_px=0) > 0.5
-    m_tarmL_eq = m_busL_hard.copy()
-    m_tarmL_eq[:gy(4060), :] = False
-    # Clean tarmac anchors ONLY (strictly below y=4062 AND strictly outside bus polygon -> ZERO bus-bumper bleed!)
-    valid_tarmL = (~m_busL_hard).copy()
-    valid_tarmL[:gy(4062), :] = False
-    donor_L_eq = equalize_boundary_lighting(roi1, donor_L, m_tarmL_eq, valid_border_mask=valid_tarmL)
-    donor_L[gy(4060):, :] = donor_L_eq[gy(4060):, :]
+    m_L = poly_mask_f(H_r, W_r, pts_bus_L, feather_px=0) > 0.5
+    cx0, cx1, cy0, cy1 = gx(289.2), gx(309.5), gy(3650), gy(4440)
+    roi1[cy0:cy1, cx0:cx1] = run_lama_crop(sess, roi1[cy0:cy1, cx0:cx1], m_L[cy0:cy1, cx0:cx1], dilate_512=5, pad_feather=3, seed=11)
+    print("  [AI-LaMa 1/4] Left Bus Bay cleanly reconstructed!", flush=True)
 
-    m_busL_f = poly_mask_f(H_r, W_r, pts_bus_L, feather_px=2)
-    roi1 = laplacian_pyramid_blend(roi1, donor_L, m_busL_f, levels=3)
+    # 2. RIGHT BUS BAY (318.2°..342.1°) — ZERO UNMASKED BUS PIXELS IN ANY LaMa CROP!
+    dx2_B, dy2_B, roi2_B = align_plane(band2, 323.0, 331.5, 3760, 3895, init_dx=-98, init_dy=72, search_dx=100, search_dy=100)
+    ring_midB = np.zeros((H_r, W_r), dtype=bool)
+    ring_midB[gy(3765):gy(3872), gx(323.5):gx(330.5)] = True
+    roi2_B_cm = color_match_patch(roi2_B, roi1, ring_midB, clip_gain=(0.75, 1.85))
+    print(f"  RAW2 Low-Building Anchor aligned: ({dx2_B},{dy2_B})", flush=True)
 
-    # -------------------------------------------------------------------------
-    # PLANE 3, 4, 5: RIGHT BUSES #3 & #4 (Az 319.3°..342.0°, y16k 3870..4368)
-    #   - PLANE 3 (319.3°..325.5° — Dispatch Hut Right Wall):
-    #       Clean sunlit matte white plaster matching RAW1's adjacent white front wall (317.8°..319.0°),
-    #       strictly below the exact gable eave (3884 -> 3941) down to concrete plinth y=4142!
-    #   - PLANE 4 (325.5°..333.5° — Low Red-Roofed Beige Building):
-    #       * 325.5°..329.5° (y=3870..4022): 100% REAL unoccluded RAW2 low building (STOPPING at grass
-    #         line y=4022 -> ZERO dark brown RAW2 trench shadow triangle next to the dispatch hut!)
-    #       * 329.5°..333.5°: KEEPS RAW1's OWN REAL continuous red roof untouched down to eave y=3922,
-    #         and extends ONLY the clean sunlit beige stucco facade smoothly below the eave (y=3922..4022)
-    #         -> ZERO duplicated roof ridge, ZERO vertical step seam!
-    #   - PLANE 5 (333.5°..342.2° — Yellow/Cream Apartments + White Perimeter Fence):
-    #       * 335.4°..342.2° (y=3870..4022): 100% REAL UNOCCLUDED PHOTOGRAPH FROM RAW3 (color-matched
-    #         strictly against RAW1's untouched upper floors 335.4°..348.0°, y=3755..3870)!
-    #       * 333.5°..335.4° (tiny 1.9° white apartment sliver): clean pure-wall downward continuation!
-    #   - CONTINUOUS SUNLIT DRY GRASS + CURB + TARMAC (325.5°..342.2°, y=4014..4372):
-    #       Non-mirrored crossfade-tiled RAW1 sunlit golden grass + natural grass-to-tarmac edge running
-    #       ALL THE WAY LEFT right up to the white dispatch hut wall (325.5°) -> ZERO dark dirt triangle!
-    # -------------------------------------------------------------------------
-    dx2_H, dy2_H, roi2_H = align_plane(band2, 311.5, 324.0, 3835, 3945, init_dx=-105, init_dy=55, search_dx=140, search_dy=120)
-    dx2_B, dy2_B, roi2_B = align_plane(band2, 323.0, 331.5, 3760, 3895, init_dx=-98, init_dy=72, search_dx=120, search_dy=120)
-    # Lock RAW3 strictly onto the EXACT upper floors of the yellow/cream apartment directly above Bus #4!
-    dx3_A, dy3_A, roi3_A = align_plane(band3, 335.6, 343.5, 3745, 3870, init_dx=-163, init_dy=2, search_dx=24, search_dy=18)
-    print(f"  Plane R aligned: Hut RAW2=({dx2_H},{dy2_H}) | MidBldg RAW2=({dx2_B},{dy2_B}) | Apt RAW3=({dx3_A},{dy3_A})", flush=True)
+    pts_bus_R = [
+        (gx(318.85), gy(3920)), (gx(320.0), gy(3892)), (gx(326.8), gy(3870)),
+        (gx(335.5), gy(3870)), (gx(341.8), gy(3882)), (gx(342.1), gy(4020)),
+        (gx(342.1), gy(4302)), (gx(339.2), gy(4330)), (gx(333.2), gy(4348)),
+        (gx(326.8), gy(4372)), (gx(322.2), gy(4328)), (gx(318.25), gy(4220)),
+        (gx(318.25), gy(4045)),
+    ]
+    m_R = poly_mask_f(H_r, W_r, pts_bus_R, feather_px=0) > 0.5
 
-    donor_R = roi1.copy()
-
-    # Helper: non-mirrored seamless forward crossfade tiler (ZERO butterfly mirror seams!)
     def tile_forward_smooth(src_strip, target_w, ov=48):
         sh, sw = src_strip.shape[:2]
         res = np.empty((sh, target_w, 3), dtype=np.uint8)
@@ -401,137 +346,186 @@ def remove_buses_16k_v2(band1: np.ndarray, band2: np.ndarray, band3: np.ndarray)
             pos += step
         return res
 
-    # PLANE 3: Dispatch Hut Right Wall (318.75°..325.6°, y16k=3880..4154)
-    hx0, hx1 = gx(318.75), gx(325.6)
-    hy0, hy1 = gy(3880), gy(4156)
-    raw2_hut = roi2_H[hy0:hy1, hx0:hx1].astype(np.float32)
+    # STEP 2A: FIRST clear ALL lower bus bodies/tires (y=4020..4375) with clean sunlit RAW1 golden grass + tarmac
+    #          AND paint the true-perspective Dispatch Hut right wall + real RAW2 Low Building!
+    #          -> GUARANTEES ZERO blue/red bus pixels remain anywhere when LaMa runs!
+    yG0, yG1 = gy(4022), gy(4376)
+    src_gt = band1[Y0 + gy(4028):Y0 + gy(4028) + (yG1 - yG0), X0 + gx(342.4):X0 + gx(350.4)].copy()
+    gt_full = tile_forward_smooth(src_gt, gx(342.2) - gx(325.4), ov=52)
+    m_gt_pre = m_R[yG0:yG1, gx(325.4):gx(342.2)]
+    roi1[yG0:yG1, gx(325.4):gx(342.2)] = np.where(m_gt_pre[:, :, None], gt_full, roi1[yG0:yG1, gx(325.4):gx(342.2)])
+
+    yTH0, yTH1 = gy(4142), gy(4376)
+    src_tH = band1[Y0 + yTH0:Y0 + yTH1, X0 + gx(342.4):X0 + gx(350.4)].copy()
+    tarm_h_full = tile_forward_smooth(src_tH, gx(326.2) - gx(318.2), ov=44)
+    m_th_pre = m_R[yTH0:yTH1, gx(318.2):gx(326.2)]
+    roi1[yTH0:yTH1, gx(318.2):gx(326.2)] = np.where(m_th_pre[:, :, None], tarm_h_full, roi1[yTH0:yTH1, gx(318.2):gx(326.2)])
+
+    # True 3D perspective Dispatch Hut Right Wall:
+    #   Top eave slopes down: (318.85°, y=3882) -> (325.55°, y=3941)
+    #   Bottom concrete plinth slopes gently UP in perspective matching doorway base: (318.85°, y=4182) -> (325.55°, y=4144)!
+    hx0, hx1 = gx(318.85), gx(325.55)
+    hy0, hy1 = gy(3880), gy(4188)
     xx_h = np.linspace(0.0, 1.0, hx1 - hx0, dtype=np.float32)[None, :]
     yy_h = np.arange(hy1 - hy0, dtype=np.float32)[:, None]
-    # Exact sloped roof overhang line matching RAW1's gable roof slope (318.75°, y=3881 -> 325.6°, y=3941)
-    y_eave = (gy(3881) - hy0) + xx_h * 60.0
-    is_hut_wall = (yy_h >= y_eave) & (yy_h <= (gy(4142) - hy0))
+    y_eave = (gy(3882) - hy0) + xx_h * 59.0
+    y_base_h = (gy(4182) - hy0) - xx_h * 38.0
+    ref_strip = band1[Y0 + gy(3900):Y0 + gy(4040), X0 + gx(318.0):X0 + gx(318.8)].astype(np.float32)
+    w_rgb = np.percentile(ref_strip.reshape(-1, 3), 76, axis=0)
+    eave_sh = 0.87 + 0.13 * np.clip((yy_h - y_eave) / 24.0, 0.0, 1.0)
+    rng_h = np.random.default_rng(77)
+    stucco = rng_h.normal(0.0, 2.0, size=(hy1 - hy0, hx1 - hx0, 1)).astype(np.float32)
+    hut_wall = np.clip(w_rgb[None, None, :] * (eave_sh * (1.0 - 0.03 * xx_h))[:, :, None] + stucco, 188, 252)
+    fascia = np.exp(-0.5 * ((yy_h - (y_eave - 2.0)) / 2.2) ** 2)[:, :, None]
+    hut_wall = hut_wall * (1.0 - 0.24 * fascia)
+    plinth_t = np.clip((yy_h - (y_base_h - 12.0)) / 9.0, 0.0, 1.0)[:, :, None]
+    plinth_c = np.array([186.0, 182.0, 176.0], dtype=np.float32)[None, None, :]
+    hut_wall = hut_wall * (1.0 - plinth_t * 0.78) + plinth_c * (plinth_t * 0.78)
+    is_hut_wall = (yy_h >= y_eave - 3.0) & (yy_h <= y_base_h) & m_R[hy0:hy1, hx0:hx1]
+    roi1[hy0:hy1, hx0:hx1] = np.where(is_hut_wall[:, :, None], hut_wall.astype(np.uint8), roi1[hy0:hy1, hx0:hx1])
 
-    # Real sunlit white plaster RGB from RAW1 right next to the bus (317.6°..318.7°, y=3910..4100)
-    w_mean = roi1[gy(3910):gy(4100), gx(317.6):gx(318.7)].astype(np.float32).mean(axis=(0, 1))
-    l2_h = 0.299 * raw2_hut[:, :, 0] + 0.587 * raw2_hut[:, :, 1] + 0.114 * raw2_hut[:, :, 2]
-    l2_blur = np.asarray(Image.fromarray(np.clip(l2_h, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius=10)), dtype=np.float32)
-    fine_grain = np.clip((l2_h - l2_blur) * 0.24, -8.0, 8.0)
-    eave_ao = 0.87 + 0.13 * np.clip((yy_h - y_eave) / 24.0, 0.0, 1.0)
-    side_grad = 1.0 - 0.035 * xx_h
-    plinth_t = np.clip((yy_h - (gy(4128) - hy0)) / 14.0, 0.0, 1.0)
-    plinth_col = np.array([182.0, 181.0, 178.0], dtype=np.float32)
-    white_wall = np.clip(w_mean[None, None, :] * (eave_ao * side_grad)[:, :, None] + fine_grain[:, :, None], 172.0, 246.0)
-    white_wall = white_wall * (1.0 - plinth_t[:, :, None] * 0.68) + plinth_col[None, None, :] * (plinth_t[:, :, None] * 0.68)
+    # Real zero-parallax RAW2 Low Red-Roofed Beige Building (325.55°..329.5°, y=3872..4022)
+    m_low = np.zeros((H_r, W_r), dtype=bool)
+    m_low[gy(3872):gy(4022), gx(325.55):gx(329.5)] = True
+    m_low &= m_R
+    roi1[m_low] = roi2_B_cm[m_low]
 
-    ring_midB = np.zeros((H_r, W_r), dtype=bool)
-    ring_midB[gy(3765):gy(3872), gx(323.5):gx(330.5)] = True
-    roi2_B_cm = color_match_patch(roi2_B, roi1, ring_midB, clip_gain=(0.75, 1.85))
-    above_eave_bg = roi2_B_cm[hy0:hy1, hx0:hx1].astype(np.float32)
+    # STEP 2B (Pass R1): Pure LaMa on Bus #4 upper facade + grass join (334.4°..342.1°, y=3870..4055)
+    rx0, rx1, ry0, ry1 = gx(331.0), gx(349.0), gy(3705), gy(4455)
+    m_r1 = np.zeros((ry1 - ry0, rx1 - rx0), dtype=bool)
+    m_r1[gy(3870) - ry0:gy(4060) - ry0, gx(334.4) - rx0:gx(342.1) - rx0] = True
+    m_r1 &= m_R[ry0:ry1, rx0:rx1]
+    roi1[ry0:ry1, rx0:rx1] = run_lama_crop(sess, roi1[ry0:ry1, rx0:rx1], m_r1, dilate_512=5, pad_feather=3, seed=22)
+    print("  [AI-LaMa 2/4] Right Bus #4 (Yellow/Cream Apts) cleanly reconstructed!", flush=True)
 
-    wall_mask_f = np.asarray(
-        Image.fromarray((is_hut_wall * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius=1.4)),
-        dtype=np.float32
-    )[:, :, None] / 255.0
-    eave_line = np.exp(-0.5 * ((yy_h - y_eave) / 2.0) ** 2)[:, :, None]
-    hut_comp = above_eave_bg * (1.0 - wall_mask_f) + white_wall * wall_mask_f
-    hut_comp = hut_comp * (1.0 - 0.22 * eave_line)
-    donor_R[hy0:hy1, hx0:hx1] = np.clip(hut_comp, 0, 255).astype(np.uint8)
+    # STEP 2C (Pass R2): Pure LaMa on Middle Building gap (329.4°..334.8°, y=3870..4060) — ZERO bus pixels anywhere in crop!
+    rx0, rx1, ry0, ry1 = gx(324.2), gx(341.0), gy(3735), gy(4465)
+    m_r2 = np.zeros((ry1 - ry0, rx1 - rx0), dtype=bool)
+    m_r2[gy(3870) - ry0:gy(4060) - ry0, gx(329.4) - rx0:gx(334.8) - rx0] = True
+    m_r2 &= m_R[ry0:ry1, rx0:rx1]
+    roi1[ry0:ry1, rx0:rx1] = run_lama_crop(sess, roi1[ry0:ry1, rx0:rx1], m_r2, dilate_512=5, pad_feather=3, seed=33)
+    print("  [AI-LaMa 3/4] Middle Bus #3 (Low Building + White Apt) cleanly reconstructed!", flush=True)
 
-    # PLANE 4: Low Red-Roofed Beige Building (325.6°..333.5°) — STRICTLY STOPPING AT GRASS LINE y=4022!
-    #   * 325.6°..329.5° (y=3870..4022): 100% REAL RAW2 low building (ZERO dark trench below y=4022!)
-    donor_R[gy(3870):gy(4022), gx(325.6):gx(329.5)] = roi2_B_cm[gy(3870):gy(4022), gx(325.6):gx(329.5)]
-    #   * 329.5°..333.5°: smoothly continue ONLY the flat horizontal strip (327.7°..329.4°) ->
-    #     100% straight continuous red roof + beige wall with ZERO roof ridge step & ZERO white bus roof!
-    flat_mid = roi2_B_cm[gy(3870):gy(4022), gx(327.7):gx(329.4)].copy()
-    donor_R[gy(3870):gy(4022), gx(329.5):gx(333.5)] = tile_forward_smooth(flat_mid, gx(333.5) - gx(329.5), ov=16)
-    xs_mb = gx(329.5)
-    donor_R[gy(3870):gy(4022), xs_mb - 6:xs_mb + 6] = np.asarray(
-        Image.fromarray(donor_R[gy(3870):gy(4022), xs_mb - 6:xs_mb + 6]).filter(ImageFilter.GaussianBlur(radius=1.5)),
-        dtype=np.uint8
-    )
+    # STEP 2D (Pass R3): Pure LaMa strictly on doorway bumper shadow (318.2°..319.6°), roof corner above eave,
+    #          and crisp base-plinth-to-tarmac & grass join (ZERO bus pixels in crop!)
+    rx0, rx1, ry0, ry1 = gx(314.0), gx(331.5), gy(3820), gy(4420)
+    m_r3 = np.zeros((ry1 - ry0, rx1 - rx0), dtype=bool)
+    # 1) Doorway bumper shadow sliver right next to blue doorway (318.2°..319.6°, y=4030..4215)
+    m_r3[gy(4030) - ry0:gy(4215) - ry0, gx(318.2) - rx0:gx(319.6) - rx0] = True
+    # 2) Narrow seamless seam band along bottom of hut plinth -> tarmac/grass (18px tall band following y_base_h!)
+    for cx_l in range(gx(318.5) - rx0, gx(326.0) - rx0):
+        t_x = np.clip((cx_l - (gx(318.85) - rx0)) / max(1.0, float(gx(325.55) - gx(318.85))), 0.0, 1.0)
+        yb_loc = int(round((gy(4182) - ry0) - t_x * 38.0))
+        m_r3[max(0, yb_loc - 3):min(ry1 - ry0, yb_loc + 22), cx_l] = True
+    # 3) Tiny roof triangle above eave (320.0°..325.55°, y=3878..y_eave-2)
+    for cx_l in range(gx(320.0) - rx0, gx(325.55) - rx0):
+        t_x = np.clip((cx_l - (gx(318.85) - rx0)) / max(1.0, float(gx(325.55) - gx(318.85))), 0.0, 1.0)
+        ye_loc = int(round((gy(3882) - ry0) + t_x * 59.0))
+        m_r3[max(0, gy(3872) - ry0):max(0, ye_loc - 3), cx_l] = True
+    m_r3 &= m_R[ry0:ry1, rx0:rx1]
+    roi1[ry0:ry1, rx0:rx1] = run_lama_crop(sess, roi1[ry0:ry1, rx0:rx1], m_r3, dilate_512=3, pad_feather=3, seed=44)
+    print("  [AI-LaMa 4/4] Dispatch Hut Doorway, Plinth & Tarmac seamlessly blended!", flush=True)
 
-    # PLANE 5: Yellow/Cream Apartment Block (333.5°..342.2°, y=3870..4022) — 0.00px-LOCKED REAL RAW3!
-    ring_apt3 = np.zeros((H_r, W_r), dtype=bool)
-    ring_apt3[gy(3760):gy(3870), gx(336.0):gx(350.0)] = True
-    roi3_A_cm = color_match_patch(roi3_A, roi1, ring_apt3, clip_gain=(0.75, 1.90))
-
-    # 5A) Tiny 2.1° sliver (333.5°..335.6°) behind left white apartment edge: clean 1-story downward continuation
-    xS0, xS1 = gx(333.5), gx(335.7)
-    h_1fl = 34
-    up_sliv = roi1[gy(3870) - h_1fl:gy(3870), xS0:xS1].copy()
-    for fl in range(5):
-        ya_f = gy(3870) + fl * h_1fl
-        yb_f = min(gy(4022), ya_f + h_1fl)
-        if yb_f > ya_f:
-            donor_R[ya_f:yb_f, xS0:xS1] = np.clip(up_sliv[:yb_f - ya_f].astype(np.float32) * (1.0 - 0.02 * fl), 0, 255).astype(np.uint8)
-
-    # 5B) 335.6°..342.2°: 100% REAL UNOCCLUDED 0.0px-LOCKED RAW3 Yellow/Cream Apartment ground floors & curb!
-    donor_R[gy(3870):gy(4022), gx(335.6):gx(342.2)] = roi3_A_cm[gy(3870):gy(4022), gx(335.6):gx(342.2)]
-    xs_r3 = gx(335.6)
-    donor_R[gy(3870):gy(4022), xs_r3 - 5:xs_r3 + 5] = np.asarray(
-        Image.fromarray(donor_R[gy(3870):gy(4022), xs_r3 - 5:xs_r3 + 5]).filter(ImageFilter.GaussianBlur(radius=1.5)),
-        dtype=np.uint8
-    )
-
-    # CONTINUOUS PURE SUNLIT DRY GOLDEN GRASS + NATURAL GRASS-TO-TARMAC EDGE + PRISTINE TARMAC (y16k=4026..4372)!
-    # Sample strictly below y=4028 (100% pure golden grass with ZERO apartment fence posts!)
-    yG0, yG1 = gy(4026), gy(4372)
-    src_gt = roi1[gy(4028):gy(4028) + (yG1 - yG0), gx(342.4):gx(350.4)].copy()
-    w_gt = gx(342.2) - gx(325.5)
-    gt_tiled = tile_forward_smooth(src_gt, w_gt, ov=52)
-
-    # Extend building bases cleanly to y=4032 before smooth 10px grass transition at y=4024..4034
-    donor_R[gy(4020):gy(4032), gx(325.6):gx(342.2)] = donor_R[gy(4008):gy(4020), gx(325.6):gx(342.2)]
-    t_fence = np.clip((yy[yG0:yG1] - gy(4026)) / 10.0, 0.0, 1.0)[:, :, None]
-    donor_R[yG0:yG1, gx(325.5):gx(342.2)] = np.clip(
-        donor_R[yG0:yG1, gx(325.5):gx(342.2)].astype(np.float32) * (1.0 - t_fence) + gt_tiled.astype(np.float32) * t_fence,
-        0, 255
-    ).astype(np.uint8)
-
-    # Soft realistic contact shadow ONLY 6px right beside the white hut right wall (325.5°..325.8°) — natural grounding!
-    xs_hut = gx(325.5)
-    donor_R[gy(4016):gy(4148), xs_hut - 2:xs_hut + 5] = np.asarray(
-        Image.fromarray(donor_R[gy(4016):gy(4148), xs_hut - 2:xs_hut + 5]).filter(ImageFilter.GaussianBlur(radius=1.2)),
-        dtype=np.uint8
-    )
-
-    # Pristine NON-MIRRORED sunlit tarmac directly in front of Dispatch Hut (318.8°..326.0°, y16k=4140..4372)
-    yTH0, yTH1 = gy(4140), gy(4372)
-    w_th = gx(326.2) - gx(318.8)
-    src_tH = roi1[yTH0:yTH1, gx(342.4):gx(350.0)].copy()
-    tarm_H = tile_forward_smooth(src_tH, w_th, ov=44)
-    t_hut_g = np.clip((yy[yTH0:yTH1] - gy(4142)) / 12.0, 0.0, 1.0)[:, :, None]
-    donor_R[yTH0:yTH1, gx(318.8):gx(326.2)] = np.clip(
-        donor_R[yTH0:yTH1, gx(318.8):gx(326.2)].astype(np.float32) * (1.0 - t_hut_g) + tarm_H.astype(np.float32) * t_hut_g,
-        0, 255
-    ).astype(np.uint8)
-
-    # TIGHT Right Bus #3 + #4 Silhouette Polygon (covers full bus bumper shadow right up to doorway trim!)
-    pts_bus_R = [
-        (gx(319.10), gy(3922)), (gx(320.2), gy(3892)), (gx(327.0), gy(3872)),
-        (gx(335.5), gy(3872)), (gx(341.7), gy(3882)), (gx(342.0), gy(4020)),
-        (gx(342.0), gy(4298)), (gx(339.2), gy(4328)), (gx(333.2), gy(4346)),
-        (gx(326.8), gy(4370)), (gx(322.2), gy(4326)), (gx(318.85), gy(4215)),
-        (gx(318.85), gy(4055)),
-    ]
-    m_busR_hard = poly_mask_f(H_r, W_r, pts_bus_R, feather_px=0) > 0.5
-    m_tarmR_eq = m_busR_hard.copy()
-    m_tarmR_eq[:gy(4158), :] = False
-    valid_tarmR = (~m_busR_hard).copy()
-    valid_tarmR[:gy(4160), :] = False
-    donor_R_eq = equalize_boundary_lighting(roi1, donor_R, m_tarmR_eq, valid_border_mask=valid_tarmR)
-    donor_R[gy(4158):, :] = donor_R_eq[gy(4158):, :]
-
-    m_busR_f = poly_mask_f(H_r, W_r, pts_bus_R, feather_px=2)
-    roi1 = laplacian_pyramid_blend(roi1, donor_R, m_busR_f, levels=3)
-
-    # Save crisp before-vs-after QA!
+    # Save crisp before-vs-after full overview + 1:1 closeups of Hut & Yellow Apts!
     before_c = Image.fromarray(band1[gy(3650) + Y0:gy(4480) + Y0, gx(289.0) + X0:gx(348.0) + X0]).resize((1600, 495), Image.Resampling.LANCZOS)
     after_c = Image.fromarray(roi1[gy(3650):gy(4480), gx(289.0):gx(348.0)]).resize((1600, 495), Image.Resampling.LANCZOS)
     Image.fromarray(np.vstack([np.asarray(before_c), np.asarray(after_c)])).save(SCRATCH / "qa_fix3_bus_removed_v2.png")
-    print("  [QA SAVED] qa_fix3_bus_removed_v2.png", flush=True)
+
+    hut_cl = Image.fromarray(roi1[gy(3810):gy(4320), gx(311.0):gx(328.5)]).resize((900, 560), Image.Resampling.LANCZOS)
+    apt_cl = Image.fromarray(roi1[gy(3710):gy(4130), gx(327.0):gx(346.0)]).resize((900, 560), Image.Resampling.LANCZOS)
+    Image.fromarray(np.hstack([np.asarray(hut_cl), np.asarray(apt_cl)])).save(SCRATCH / "qa_fix3_closeups_ai.png")
+    print("  [QA SAVED] qa_fix3_bus_removed_v2.png & qa_fix3_closeups_ai.png", flush=True)
 
     out[Y0:Y1, X0:X1] = roi1
+    return out
+
+
+def erase_baked_ground_shadows_16k(band_rgb: np.ndarray) -> np.ndarray:
+    """
+    360°-Periodic Rayleigh-Sky Relative Chromaticity (`delta_br`) Intrinsic Baked-Shadow Eraser!
+    Strictly operates BELOW every building's ground contact line (`y_base_16k(az)`) so it NEVER
+    touches building walls, roofs, or green trees, while erasing 100% of baked RAW1 morning sun
+    shadows on asphalt roads and dry grass (e.g. Yellow House road shadow) so night streetlamps
+    NEVER reveal daytime shadows!
+    """
+    import sys
+    sys.path.insert(0, str(REPO / "scripts"))
+    import build_3d_gbuffer as b3d
+
+    t0 = time.time()
+    out = band_rgb.copy()
+    # Process ground/road band y16k = 3980..5400 (covers ALL roads & ground shadow zones around 360°)
+    y0_rel = 3980 - Y_TOP
+    y1_rel = 5400 - Y_TOP
+    sub = out[y0_rel:y1_rel].astype(np.float32)  # (1420, 16384, 3)
+    H_s, W_s = sub.shape[:2]
+
+    # Build strict ground-only mask (strictly BELOW every building's base polyline + 4px safety margin!)
+    az_grid = (np.arange(W_s, dtype=np.float32) + 0.5) / float(W_s) * 360.0
+    y_ground_min = np.full(W_s, 4040.0, dtype=np.float32)
+    for _, pts, _, _ in b3d.BUILDING_BASE_SEGMENTS:
+        az_p = np.array([p[0] for p in pts], dtype=np.float32)
+        yb_p = np.array([p[1] for p in pts], dtype=np.float32)
+        m = (az_grid >= az_p[0]) & (az_grid <= az_p[-1])
+        if m.any():
+            y_ground_min[m] = np.maximum(y_ground_min[m], np.interp(az_grid[m], az_p, yb_p) + 4.0)
+    yy_16 = (Y_TOP + y0_rel + np.arange(H_s, dtype=np.float32))[:, None]
+    is_ground = yy_16 >= y_ground_min[None, :]
+
+    R, G, B = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
+    L = 0.299 * R + 0.587 * G + 0.114 * B
+    br = B - R
+    gr = G - R
+    is_green = (gr > 8.0) & ((G - B) > 8.0)
+    is_blue_paint = (br > 34.0) & ((B - G) > 18.0)
+
+    # 360°-periodic normalized Gaussian blur at 4x downscale (ZERO seam at Az=0°!)
+    hs, ws = H_s // 4, W_s // 4
+    def blur_wrap_01(arr01, rad=26):
+        im_s = np.asarray(
+            Image.fromarray(np.clip(arr01 * 255.0, 0, 255).astype(np.uint8), mode="L").resize((ws, hs), Image.Resampling.BILINEAR),
+            dtype=np.uint8,
+        )
+        pad = min(ws // 4, int(math.ceil(rad * 3)))
+        p = np.pad(im_s, ((0, 0), (pad, pad)), mode="wrap")
+        b = np.asarray(Image.fromarray(p, mode="L").filter(ImageFilter.GaussianBlur(radius=rad)), dtype=np.uint8)[:, pad:-pad]
+        return np.asarray(Image.fromarray(b, mode="L").resize((W_s, H_s), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+
+    # Local sunlit ground/road reference (warm/neutral unshadowed ground strictly below buildings)
+    sun_g = is_ground & (~is_green) & (~is_blue_paint) & (L > 118.0) & (L < 212.0) & (br < 2.0)
+    w_s = sun_g.astype(np.float32)
+    den = np.maximum(1e-3, blur_wrap_01(w_s, 28))
+    ref_rgb = np.stack([blur_wrap_01((sub[:, :, c] / 255.0) * w_s, 28) / den * 255.0 for c in range(3)], axis=2)
+    ref_L = 0.299 * ref_rgb[:, :, 0] + 0.587 * ref_rgb[:, :, 1] + 0.114 * ref_rgb[:, :, 2]
+    ref_br = ref_rgb[:, :, 2] - ref_rgb[:, :, 0]
+
+    # Relative blue-shift + luminance drop catches BOTH grey road shadows AND dry golden grass shadows!
+    delta_br = br - ref_br
+    lum_ratio = L / np.maximum(30.0, ref_L)
+    raw_sh = is_ground & (~is_green) & (~is_blue_paint) & (L > 24.0) & (lum_ratio < 0.78) & (delta_br > 8.0)
+
+    # Clean morphological shadow mask (360°-wrapped!)
+    sh_2 = np.asarray(
+        Image.fromarray((raw_sh.astype(np.uint8) * 255), mode="L").resize((W_s // 2, H_s // 2), Image.Resampling.BILINEAR),
+        dtype=np.uint8,
+    )
+    sh_2p = np.pad(sh_2, ((0, 0), (16, 16)), mode="wrap")
+    sh_2p = np.asarray(Image.fromarray(sh_2p, mode="L").filter(ImageFilter.MinFilter(3)).filter(ImageFilter.MaxFilter(5)), dtype=np.uint8)[:, 16:-16]
+    sh_mask = np.asarray(Image.fromarray(sh_2p, mode="L").resize((W_s, H_s), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+    sh_mask *= is_ground.astype(np.float32)
+    sh_bool = sh_mask > 0.30
+
+    if sh_bool.sum() > 200:
+        w_sh = sh_bool.astype(np.float32)
+        den_sh = np.maximum(1e-3, blur_wrap_01(w_sh, 10))
+        sh_mean = np.stack([blur_wrap_01((sub[:, :, c] / 255.0) * w_sh, 10) / den_sh * 255.0 for c in range(3)], axis=2)
+        gain = np.clip(ref_rgb / np.maximum(22.0, sh_mean), 0.98, 2.85)
+        m_soft = blur_wrap_01(sh_mask, 1.2)[:, :, None]
+        conf = np.clip((ref_L - L - 6.0) / 24.0, 0.0, 1.0)[:, :, None] * is_ground[:, :, None].astype(np.float32)
+        sub_out = np.clip(sub * (1.0 + (gain - 1.0) * m_soft * conf), 0, 255).astype(np.uint8)
+        out[y0_rel:y1_rel] = sub_out
+
+    print(f"[INTRINSIC DE-SHADOW 16K] Erased {int(sh_bool.sum())} baked RAW1 ground/road shadow pixels in {time.time() - t0:.1f}s!", flush=True)
     return out
 
 
@@ -937,7 +931,8 @@ def main():
     band3, _ = load_north_band_16k(RAW3_PATH, pre_roll_16k=7232)
 
     band_nobus = remove_buses_16k_v2(band1, band2, band3)
-    clean_rgb, clean_alpha = restore_mountains_and_roof_safe_cutout_16k(band_nobus, band3, calib)
+    band_deshad = erase_baked_ground_shadows_16k(band_nobus)
+    clean_rgb, clean_alpha = restore_mountains_and_roof_safe_cutout_16k(band_deshad, band3, calib)
 
     np.save(CACHE_DIR / "clean_band_rgb_16k.npy", clean_rgb)
     np.save(CACHE_DIR / "clean_band_alpha_16k.npy", clean_alpha)

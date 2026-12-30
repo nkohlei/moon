@@ -689,24 +689,24 @@ def refine_normals_coherent_facades(rgb_g, alpha_g, alpha_16k, hit_dist, nE, nU,
         rpt(129.0, 4560), rpt(116.0, 4560), rpt(109.5, 4340), rpt(104.0, 4195),
     ], fill=255)
     lr_dr.polygon([rpt(54.0, 4155), rpt(106.0, 4180), rpt(106.0, 4230), rpt(54.0, 4215)], fill=255)
-    # Northern Street passing N Apartments & Yellow/Blue House (0°..54°)
-    lr_dr.polygon([rpt(0.0, 4100), rpt(26.5, 4122), rpt(54.0, 4155), rpt(54.0, 4212), rpt(26.5, 4192), rpt(0.0, 4235)], fill=255)
-    # NW Red-Roof Apartment Perimeter Lane (328°..359.9°, strictly right along the fence at y16k=4006..4068!)
-    lr_dr.polygon([rpt(328.0, 4008), rpt(359.9, 4015), rpt(359.9, 4110), rpt(328.0, 4065)], fill=255)
+    # Northern Street passing N Apartments & Yellow/Blue House (0°..54°) — seamlessly matching 359.9° height y=4230!
+    lr_dr.polygon([rpt(0.0, 4100), rpt(26.5, 4122), rpt(54.0, 4155), rpt(54.0, 4212), rpt(26.5, 4192), rpt(0.0, 4230)], fill=255)
+    # NW Red-Roof Apartment Perimeter Lane (328°..360°, seamlessly meeting Az=0° at y=4230 -> ZERO 0° vertical seam!)
+    lr_dr.polygon([rpt(328.0, 4008), rpt(354.0, 4015), rpt(359.99, 4100), rpt(359.99, 4230), rpt(352.0, 4195), rpt(328.0, 4070)], fill=255)
 
     lit_road_mask = np.asarray(lit_road_im) > 127
     mat_id[lit_road_mask & (mat_id != 2) & (mat_id != 3)] = 1
 
     # STRICT MatID = 0 (OBSERVER_ROAD): Our immediate foreground road & bus-cleared parking apron!
-    # ZERO direct streetlamps placed here!
+    # ZERO direct streetlamps placed here! Seamlessly matched at Az=359.99° <-> Az=0.0° (y=4230)!
     obs_road_im = Image.new("L", (W, H), 0)
     or_dr = ImageDraw.Draw(obs_road_im)
     or_dr.polygon([
-        rpt(283.5, 4165), rpt(310.0, 4180), rpt(344.0, 4150), rpt(359.9, 4225),
-        rpt(359.9, 7550), rpt(274.0, 7550), rpt(274.0, 4420),
+        rpt(283.5, 4165), rpt(310.0, 4180), rpt(344.0, 4150), rpt(359.99, 4230),
+        rpt(359.99, 7550), rpt(274.0, 7550), rpt(274.0, 4420),
     ], fill=255)
     or_dr.polygon([
-        rpt(0.0, 4235), rpt(24.0, 4340), rpt(48.0, 4680), rpt(115.0, 4600),
+        rpt(0.0, 4230), rpt(24.0, 4340), rpt(48.0, 4680), rpt(115.0, 4600),
         rpt(138.0, 4560), rpt(275.0, 4560), rpt(275.0, 7550), rpt(0.0, 7550),
     ], fill=255)
     obs_road_mask = (np.asarray(obs_road_im) > 127) | (hit_dist < 22.0)

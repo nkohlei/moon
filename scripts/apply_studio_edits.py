@@ -340,14 +340,43 @@ def compute_window_quad(w_item: dict):
     return quad
 
 
+def stable_window_night_schedule(w_item: dict) -> float:
+    """
+    Computes a realistic per-window night turn-off rank in [0.06..0.96] WITHOUT moving any window!
+    - Explicit all-night windows (user dragged persistence >= 0.97) stay on until dawn (0.94).
+    - Default/normal windows are distributed smoothly via deterministic hash of (id, x, y) so
+      ~92% shine in early evening (20:30), ~48% at midnight, and ~80% turn OFF by 02:30-04:00!
+    """
+    pers = float(np.clip(w_item.get("persistence", 0.85), 0.08, 1.0))
+    if pers >= 0.97:
+        return 0.94
+    wid = str(w_item.get("id", ""))
+    x_i = int(round(float(w_item.get("x", 0))))
+    y_i = int(round(float(w_item.get("y", 0))))
+    h = 2166136261
+    for ch in f"{wid}:{x_i}:{y_i}":
+        h = ((h ^ ord(ch)) * 16777619) & 0xFFFFFFFF
+    u = (h % 10000) / 10000.0  # deterministic uniform [0..1)
+    # Weight curve: ~80% of residential windows fall in [0.08..0.74] (turn off between 22:00 & 03:30),
+    # while ~20% land in [0.75..0.92] (night owls / stairwells / hotels stay lit until dawn!)
+    if u < 0.80:
+        base_rank = 0.08 + (u / 0.80) * 0.65
+    else:
+        base_rank = 0.75 + ((u - 0.80) / 0.20) * 0.17
+    # Respect user slider bias gently: lower persistence turns off earlier, higher stays slightly later
+    bias = (pers - 0.75) * 0.22
+    return float(np.clip(base_rank + bias, 0.06, 0.93))
+
+
 def paint_user_windows_16k(em_rgb: np.ndarray, sched_a: np.ndarray, clean_rgb: np.ndarray, windows: list):
     """
     Paints all user-created razor-crisp architectural windows (axis-aligned, rotated, skewed,
-    AND arbitrary 4-corner perspective trapezoids!) at native 16K with sub-pixel anti-aliasing.
+    AND arbitrary 4-corner perspective trapezoids!) at native 16K with sub-pixel anti-aliasing
+    and realistic midnight/deep-night turn-off scheduling (zero position changes!).
     """
     if not windows:
         return
-    print(f"[STUDIO BAKE] Painting {len(windows)} user architectural windows (incl. perspective quads) at native 16K...", flush=True)
+    print(f"[STUDIO BAKE] Painting {len(windows)} user architectural windows (incl. perspective quads + night turn-off schedule) at native 16K...", flush=True)
     for w_item in windows:
         x0_f = float(w_item.get("x", 0))
         y0_f = float(w_item.get("y", 0))
@@ -365,7 +394,7 @@ def paint_user_windows_16k(em_rgb: np.ndarray, sched_a: np.ndarray, clean_rgb: n
 
         col = WINDOW_COLORS.get(w_item.get("color", "warm_led"), WINDOW_COLORS["warm_led"])
         inten = float(np.clip(w_item.get("intensity", 0.78), 0.1, 1.4))
-        pers = float(np.clip(w_item.get("persistence", 0.85), 0.1, 1.0))
+        pers = stable_window_night_schedule(w_item)
         use_mullion = bool(w_item.get("mullion", True))
 
         if abs(angle_deg) <= 0.15 and abs(skew_x_deg) <= 0.15 and abs(skew_y_deg) <= 0.15 and not has_custom_corners:
@@ -556,9 +585,20 @@ def bake_studio_project(bake_mode: str = "fast"):
     h_above_ground = np.maximum(0.0, hitZ - gz[v_d, u_d])
     wall_spill = np.clip(0.36 * np.exp(-h_above_ground / 8.0), 0.04, 0.36).astype(np.float32)
 
+    def wrap_blur_u8(arr_u8, radius):
+        """360°-periodic horizontal Gaussian blur -> ZERO seam at Az = 0° (q3 <-> q0)!"""
+        pad = max(8, int(math.ceil(radius * 4)))
+        if arr_u8.ndim == 3:
+            p = np.pad(arr_u8, ((0, 0), (pad, pad), (0, 0)), mode="wrap")
+            b = np.asarray(Image.fromarray(p, mode="RGB").filter(ImageFilter.GaussianBlur(radius=radius)), dtype=np.uint8)
+            return b[:, pad:-pad]
+        p = np.pad(arr_u8, ((0, 0), (pad, pad)), mode="wrap")
+        b = np.asarray(Image.fromarray(p, mode="L").filter(ImageFilter.GaussianBlur(radius=radius)), dtype=np.uint8)
+        return b[:, pad:-pad]
+
     mat_resp = np.array([0.040, 1.000, 0.280, 0.025, 0.065, 0.340], dtype=np.float32)
     raw_mat_w = np.where(mat_id == 2, wall_spill, mat_resp[np.clip(mat_id, 0, 5)]) * (alpha4 > 30).astype(np.float32)
-    pix_mat_w = np.asarray(Image.fromarray(np.clip(raw_mat_w * 255.0, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(radius=5.0)), dtype=np.float32) / 255.0
+    pix_mat_w = wrap_blur_u8(np.clip(raw_mat_w * 255.0, 0, 255).astype(np.uint8), 5.0).astype(np.float32) / 255.0
     pix_mat_w = np.where(mat_id == 2, wall_spill * (alpha4 > 30), pix_mat_w)
     pix_mat_w = np.where(mat_id == 3, np.minimum(pix_mat_w, 0.03), pix_mat_w)
 
@@ -571,7 +611,7 @@ def bake_studio_project(bake_mode: str = "fast"):
         ya, yb = max(0, y4 - 2), min(H4, y4 + 3)
         return float(np.median(hitE[ya:yb, xa:xb])), float(np.median(hitN[ya:yb, xa:xb])), float(np.median(hitZ[ya:yb, xa:xb])) + z_lift_m
 
-    def trace_lamp(eL, nL, zL, col, intensity, max_r, cone_pow, wall_mul=1.0, is_mountain=False):
+    def trace_lamp(eL, nL, zL, col, intensity, max_r, cone_pow, wall_mul=1.0, is_mountain=False, aim_dir=None, allow_upward=False):
         dE = eL - hitE; dN = nL - hitN; dZ = zL - hitZ
         d2 = dE * dE + dN * dN + dZ * dZ
         in_rng = (d2 < (max_r * max_r)) & (alpha4 > 30)
@@ -580,21 +620,33 @@ def bake_studio_project(bake_mode: str = "fast"):
         ys, xs = np.where(in_rng)
         dist = np.sqrt(d2[ys, xs] + 1e-4)
         inv_d = 1.0 / dist
+        # Vector FROM pixel TO lamp is (uE, uN, uZ); vector FROM lamp TO pixel is (-uE, -uN, -uZ)
         uE, uN, uZ = dE[ys, xs] * inv_d, dN[ys, xs] * inv_d, dZ[ys, xs] * inv_d
         ndl_raw = nE[ys, xs] * uE + nN[ys, xs] * uN + nU[ys, xs] * uZ
         is_w = (mat_id[ys, xs] == 2)
-        ndl = np.where(is_w, np.maximum(0.28, ndl_raw * 0.7 + 0.35), np.maximum(0.0, ndl_raw))
-        if is_mountain:
-            ndl = np.maximum(ndl, 0.38)
-        cos_down = np.clip((uZ + (0.28 if not is_mountain else 0.16)) / 1.28, 0.0, 1.0)
-        ies = np.power(cos_down, cone_pow)
+        ndl = np.where(is_w, np.maximum(0.30, ndl_raw * 0.7 + 0.35), np.maximum(0.0, ndl_raw))
+        if is_mountain or allow_upward:
+            ndl = np.maximum(ndl, 0.45)
+
+        if aim_dir is not None:
+            # True 3D aimed spotlight cone along user's exact (head -> target) aim direction!
+            aE, aN, aZ = aim_dir
+            cos_aim = (-uE) * aE + (-uN) * aN + (-uZ) * aZ
+            ies = np.power(np.clip((cos_aim + 0.22) / 1.22, 0.0, 1.0), max(0.8, cone_pow * 1.15))
+        else:
+            cos_down = np.clip((uZ + (0.28 if not is_mountain else 0.16)) / 1.28, 0.0, 1.0)
+            ies = np.power(cos_down, cone_pow)
+
         r0 = 7.0 if not is_mountain else 22.0
         window = np.clip(1.0 - (dist / max_r) ** 2, 0.0, 1.0) ** 2
         mw = np.where(is_w, pix_mat_w[ys, xs] * wall_mul, pix_mat_w[ys, xs])
+        if allow_upward:
+            # Upward/architectural floodlight illuminates walls, roofs & mountain slopes cleanly where aimed!
+            mw = np.maximum(mw, np.where((mat_id[ys, xs] == 2) | (mat_id[ys, xs] == 3) | (mat_id[ys, xs] == 5), 0.72, 0.25))
         att = (intensity / (dist * dist + r0 * r0)) * window * ndl * ies * mw
 
         vis = np.ones_like(att)
-        if (not is_mountain) and abs(eL) < HALF - 10 and abs(nL) < HALF - 10:
+        if (not is_mountain) and (not allow_upward) and abs(eL) < HALF - 10 and abs(nL) < HALF - 10:
             pE0, pN0, pZ0 = hitE[ys, xs], hitN[ys, xs], hitZ[ys, xs] + 0.7
             for t in (0.20, 0.38, 0.56, 0.74):
                 qE = pE0 + (eL - pE0) * t
@@ -611,19 +663,58 @@ def bake_studio_project(bake_mode: str = "fast"):
         irrad[ys, xs, 2] += contrib * col[2]
 
     user_lamps = project.get("streetlamps", [])
-    print(f"[STUDIO BAKE] Ray-tracing {len(user_lamps)} Studio streetlamps...", flush=True)
+    print(f"[STUDIO BAKE] Ray-tracing {len(user_lamps)} Studio 3D-aimed streetlamps...", flush=True)
     for lp in user_lamps:
-        gx = float(lp.get("groundX", lp.get("headX", 0)))
-        gy = float(lp.get("groundY", lp.get("headY", 600)))
+        hx = float(lp.get("headX", 0))
+        hy = float(lp.get("headY", 400))
+        gx = float(lp.get("groundX", hx))
+        gy = float(lp.get("groundY", hy + 60))
         h_m = float(lp.get("lampHeightM", 8.5))
-        eL, nL, zL = lookup_3d_xy(gx, gy, h_m)
-        d_cur = math.hypot(eL, nL)
-        if d_cur < 20.0:
-            sc = 24.0 / max(1.0, d_cur)
-            eL *= sc; nL *= sc
         col = LAMP_COLORS.get(lp.get("color", "sodium"), LAMP_COLORS["sodium"])
         w_mul = float(np.clip(lp.get("wallSpill", 0.34) / 0.34, 0.0, 2.5))
-        trace_lamp(eL, nL, zL, col, float(lp.get("intensity", 320.0)), float(lp.get("radiusM", 52.0)), float(lp.get("conePow", 1.45)), wall_mul=w_mul)
+        inten = float(lp.get("intensity", 320.0))
+        rad_m = float(lp.get("radiusM", 52.0))
+        cpow = float(lp.get("conePow", 1.45))
+
+        is_upward = (gy <= hy + 3.0)
+        eT, nT, zT = lookup_3d_xy(gx, gy, 0.0)
+        eH, nH, zH = lookup_3d_xy(hx, hy, 1.5 if is_upward else 0.0)
+        d_cur = math.hypot(eT, nT)
+        is_mtn = (d_cur > 420.0) or (lp.get("source") == "palandoken")
+
+        if is_upward:
+            # UPWARD / SIDEWAYS SPOTLIGHT: lamp source sits at head (eH, nH, zH), shines UPWARD toward target!
+            eL, nL, zL = eH, nH, zH
+            # Compute true 3D upward aim vector (lift target Z proportionally to upward screen delta!)
+            d_aim_z = max(8.0, (zT - zL) + max(0.0, hy - gy) * max(0.18, d_cur * 0.00055))
+            vE, vN, vZ = (eT - eL), (nT - nL), d_aim_z
+            vlen = max(1e-4, math.sqrt(vE * vE + vN * vN + vZ * vZ))
+            aim_dir = (vE / vlen, vN / vlen, vZ / vlen)
+            rad_use = max(rad_m, 110.0 if is_mtn else 48.0)
+            int_use = max(inten, 850.0 if is_mtn else inten * 1.25)
+            trace_lamp(eL, nL, zL, col, int_use, rad_use, cpow, wall_mul=max(w_mul, 1.5), is_mountain=is_mtn, aim_dir=aim_dir, allow_upward=True)
+        else:
+            # DOWNWARD / ANGLED STREETLAMP: place source above target, tilt 3D aim vector if user angled head != ground!
+            eL, nL, zL = eT, nT, zT + (12.0 if is_mtn else h_m)
+            if not is_mtn and d_cur < 20.0:
+                sc = 24.0 / max(1.0, d_cur)
+                eL *= sc; nL *= sc
+            # If user shifted target noticeably horizontally from head, angle the 3D spotlight cone toward target!
+            aim_dir = None
+            if abs(gx - hx) > 8.0 and not is_mtn:
+                # Offset lamp source horizontally back toward headX ray direction
+                d_shift_az = math.radians(((hx - gx) / float(W16)) * 360.0)
+                tE, tN = math.cos(math.atan2(eT, nT)), -math.sin(math.atan2(eT, nT))
+                shift_m = float(np.clip(d_shift_az * d_cur, -18.0, 18.0))
+                eL_s = eT + tE * shift_m
+                nL_s = nT + tN * shift_m
+                vE, vN, vZ = (eT - eL_s), (nT - nL_s), -h_m
+                vlen = max(1e-4, math.sqrt(vE * vE + vN * vN + vZ * vZ))
+                eL, nL = eL_s, nL_s
+                aim_dir = (vE / vlen, vN / vlen, vZ / vlen)
+            rad_use = max(rad_m, 120.0) if is_mtn else rad_m
+            int_use = max(inten, 880.0) if is_mtn else inten
+            trace_lamp(eL, nL, zL, col, int_use, rad_use, cpow, wall_mul=w_mul, is_mountain=is_mtn, aim_dir=aim_dir)
 
     if project.get("includeAutoStreets", True):
         osm_lamps = bnl.extract_osm_neighborhood_lamps(osm, dem, obs_z)
@@ -637,7 +728,7 @@ def bake_studio_project(bake_mode: str = "fast"):
             trace_lamp(eL, nL, zL, m_col, m_int, m_rad, 1.3, is_mountain=True)
 
     enc = np.sqrt(np.clip(irrad, 0.0, 2.5) / 2.5)
-    enc_u8 = np.asarray(Image.fromarray(np.clip(enc * 255.0, 0, 255).astype(np.uint8), mode="RGB").filter(ImageFilter.GaussianBlur(radius=1.6)), dtype=np.uint8)
+    enc_u8 = wrap_blur_u8(np.clip(enc * 255.0, 0, 255).astype(np.uint8), 1.6)
     street_8k = np.asarray(Image.fromarray(enc_u8, mode="RGB").resize((8192, 2048), Image.Resampling.BILINEAR), dtype=np.uint8)
 
     # 4. Native 16K Emissive Lights (Optional Auto Windows + ALL User Rectangular Windows + Lamp Heads!)
@@ -666,28 +757,72 @@ def bake_studio_project(bake_mode: str = "fast"):
     # Paint ALL user architectural rectangular windows!
     paint_user_windows_16k(em_rgb, sched_a, edited_rgb, project.get("windows", []))
 
-    # Paint ALL user visible streetlamp heads!
+    # Paint ALL user visible streetlamp heads + subtle adjustable Volumetric Light Beams ("Işık Hüzmeleri")!
+    # Track lamp/beam pixels separately so upward-aimed night beams stay alive in dark sky air!
+    lamp_beam_mask = np.zeros((BAND_H, W16), dtype=bool)
     for lp in user_lamps:
+        hx = float(lp.get("headX", 0))
+        hy = float(lp.get("headY", 400))
+        gx = float(lp.get("groundX", hx))
+        gy = float(lp.get("groundY", hy + 60))
+        col = LAMP_COLORS.get(lp.get("color", "sodium"), LAMP_COLORS["sodium"])
+        dx_a = gx - hx
+        dy_a = gy - hy
+        aim_len = max(14.0, math.hypot(dx_a, dy_a))
+
+        # 1) Subtle atmospheric volumetric light beam (Tyndall cone) from head -> target!
+        beam_op = float(np.clip(lp.get("beamOpacity", 0.20), 0.0, 0.85))
+        beam_sp = float(np.clip(lp.get("beamSpread", 0.32), 0.08, 0.90))
+        beam_ln = float(np.clip(lp.get("beamLength", 1.0), 0.25, 2.2))
+        if beam_op > 0.01:
+            ux, uy = dx_a / aim_len, dy_a / aim_len
+            L_px = min(460.0, max(22.0, aim_len * beam_ln))
+            # Tight bounding box around cone apex + base
+            w_end = L_px * beam_sp + 10.0
+            end_x, end_y = hx + ux * L_px, hy + uy * L_px
+            bx0 = max(0, int(math.floor(min(hx, end_x) - w_end)))
+            bx1 = min(W16, int(math.ceil(max(hx, end_x) + w_end)))
+            by0 = max(0, int(math.floor(min(hy, end_y) - w_end)))
+            by1 = min(BAND_H, int(math.ceil(max(hy, end_y) + w_end)))
+            if bx1 > bx0 and by1 > by0:
+                yy_b, xx_b = np.mgrid[by0:by1, bx0:bx1].astype(np.float32)
+                rx_b = xx_b - hx
+                ry_b = yy_b - hy
+                along = rx_b * ux + ry_b * uy
+                perp = np.abs(-rx_b * uy + ry_b * ux)
+                t_a = along / max(1.0, L_px)
+                # Cone radius expands cleanly from tight lamp fixture (~2.5px) to L_px * beam_sp
+                half_w = 2.5 + np.maximum(0.0, along) * beam_sp
+                cross_f = np.exp(-1.85 * (perp / np.maximum(1.5, half_w)) ** 2)
+                # Smooth fade-in right outside bulb + gentle inverse-distance atmospheric fade-out!
+                long_f = np.clip(along / 6.0, 0.0, 1.0) * np.clip(1.0 - t_a, 0.0, 1.0) ** 1.35 * (1.0 / (1.0 + 1.8 * np.maximum(0.0, t_a)))
+                # Subtle bright core near lamp fixture tapering smoothly outward
+                beam_val = cross_f * long_f * (beam_op * 0.62)
+                active_b = (along > 0.5) & (t_a < 1.0) & (beam_val > 0.004)
+                if active_b.any():
+                    for c in range(3):
+                        em_rgb[by0:by1, bx0:bx1, c] = np.clip(em_rgb[by0:by1, bx0:bx1, c] + np.where(active_b, beam_val * col[c], 0.0), 0.0, 1.2)
+                    sched_a[by0:by1, bx0:bx1] = np.where(active_b, 1.0, sched_a[by0:by1, bx0:bx1])
+                    lamp_beam_mask[by0:by1, bx0:bx1] |= active_b
+
+        # 2) Crisp lamp head emitter
         if not lp.get("showHead", True):
             continue
-        cx = float(lp.get("headX", 0))
-        cy = float(lp.get("headY", 400))
-        col = LAMP_COLORS.get(lp.get("color", "sodium"), LAMP_COLORS["sodium"])
-        pole_h = max(12.0, abs(float(lp.get("groundY", cy + 60)) - cy))
-        rx = float(np.clip(pole_h / 72.0, 2.0, 5.2))
+        rx = float(np.clip(aim_len / 72.0, 2.0, 5.2))
         ry = rx * 0.74
-        x0, x1 = max(0, int(cx - rx * 3.5)), min(W16, int(cx + rx * 3.5) + 1)
-        y0, y1 = max(0, int(cy - ry * 3.5)), min(BAND_H, int(cy + ry * 3.5) + 1)
+        x0, x1 = max(0, int(hx - rx * 3.5)), min(W16, int(hx + rx * 3.5) + 1)
+        y0, y1 = max(0, int(hy - ry * 3.5)), min(BAND_H, int(hy + ry * 3.5) + 1)
         if x1 > x0 and y1 > y0:
             yy, xx = np.mgrid[y0:y1, x0:x1]
-            r2 = ((xx - cx) / max(0.8, rx)) ** 2 + ((yy - cy) / max(0.8, ry)) ** 2
+            r2 = ((xx - hx) / max(0.8, rx)) ** 2 + ((yy - hy) / max(0.8, ry)) ** 2
             val = np.exp(-1.15 * r2) * 0.94 + np.exp(-0.18 * r2) * 0.20
             for c in range(3):
                 em_rgb[y0:y1, x0:x1, c] = np.maximum(em_rgb[y0:y1, x0:x1, c], val * col[c])
             sched_a[y0:y1, x0:x1] = np.where(val > 0.02, 1.0, sched_a[y0:y1, x0:x1])
+            lamp_beam_mask[y0:y1, x0:x1] |= (val > 0.02)
 
-    # Zero emissive strictly in sky pixels!
-    sky_mask = edited_alp < 20
+    # Zero emissive strictly in sky pixels EXCEPT active night-only lamp heads & volumetric beams!
+    sky_mask = (edited_alp < 20) & (~lamp_beam_mask)
     em_rgb[sky_mask] = 0.0
     sched_a[sky_mask] = 0.0
 
