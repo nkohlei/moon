@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "studio": "vite --open /studio.html",
     "build": "vite build",
     "preview": "vite preview",
     "start": "node server.js"

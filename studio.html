@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Erzurum 16K Dijital İkiz Stüdyosu — Kırpma & Gece Işık Editörü</title>
+  <link rel="stylesheet" href="/src/studio.css" />
+</head>
+<body>
+  <div id="studio-app">
+    <!-- TOP HEADER BAR -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-title">ERZURUM 16K STÜDYO</span>
+        <span class="brand-sub">3B Ön Görsel & Gece Işık Editörü</span>
+      </div>
+
+      <div class="view-modes" id="view-modes">
+        <button class="vbtn active" data-view="day" title="Kısayol: 1">1 · Gündüz</button>
+        <button class="vbtn" data-view="magenta" title="Kısayol: 2 (Kırpma kontrolü)">2 · Kırpma (Pembe)</button>
+        <button class="vbtn" data-view="evening" title="Kısayol: 3">3 · Akşam 20:30</button>
+        <button class="vbtn" data-view="night" title="Kısayol: 4">4 · Gece 03:00</button>
+        <button class="vbtn" data-view="mat3d" title="Kısayol: 5">5 · 3B Katman</button>
+      </div>
+
+      <div class="top-actions">
+        <button id="btn-undo" class="act-btn" title="Geri Al (Ctrl+Z)">↶ Geri Al</button>
+        <button id="btn-redo" class="act-btn" title="Yinele (Ctrl+Y)">↷ Yinele</button>
+        <button id="btn-save" class="act-btn" title="Kaydet (Ctrl+S)">💾 Kaydet</button>
+        <button id="btn-bake-fast" class="act-btn primary" title="16K Kırpma, Klon, Pencere ve 3B Sokak Işıklarını ~10 saniyede projeye uygular">⚡ Projeye Uygula (16K)</button>
+        <button id="btn-bake-full" class="act-btn warn" title="Tüm 3B yapı gölgelerini de yeniden hesaplar (~2.5 dk)">🏔️ Tam 3B Bake</button>
+        <a href="/" target="_blank" class="act-btn link-btn">🔭 Teleskopta Gör ↗</a>
+      </div>
+    </header>
+
+    <!-- COMPASS QUICK-JUMP STRIP -->
+    <div class="compass-bar">
+      <span class="cb-label">Hızlı Sektör:</span>
+      <button class="jump-btn" data-az="8">Kuzey Apt (8°)</button>
+      <button class="jump-btn" data-az="42">Sarı & Mavi Ev (42°)</button>
+      <button class="jump-btn" data-az="95">Doğu Evleri (95°)</button>
+      <button class="jump-btn" data-az="165">Palandöken (165°)</button>
+      <button class="jump-btn" data-az="200">Polat / Sway (200°)</button>
+      <button class="jump-btn" data-az="226">Villalar (226°)</button>
+      <button class="jump-btn" data-az="268">Batı & Cami (268°)</button>
+      <button class="jump-btn" data-az="296">Ön Apartmanlar (296°)</button>
+      <button class="jump-btn" data-az="318">Durak Kulübesi (318°)</button>
+      <button class="jump-btn" data-az="344">KB Kırmızı Çatılar (344°)</button>
+      <div class="cb-spacer"></div>
+      <label class="cb-toggle"><input type="checkbox" id="chk-show-guides" checked /> Kılavuzları Göster</label>
+      <label class="cb-toggle"><input type="checkbox" id="chk-auto-windows" checked /> Oto Pencereler</label>
+      <label class="cb-toggle"><input type="checkbox" id="chk-auto-streets" checked /> Oto OSM Sokaklar</label>
+    </div>
+
+    <!-- MAIN WORKSPACE -->
+    <div class="workspace">
+      <!-- LEFT TOOL RAIL -->
+      <aside class="tool-rail" id="tool-rail">
+        <div class="tool-group-label">GENEL</div>
+        <button class="tbtn active" data-tool="select" title="Gezin / Öğe Seç ve Taşı (V)">
+          <span class="ti">✋</span><span class="tl">Gezin / Seç</span><kbd>V</kbd>
+        </button>
+
+        <div class="tool-group-label">16K ÖN GÖRSEL</div>
+        <button class="tbtn" data-tool="erase" title="Gökyüzü Yap / Fazlalık Sil (E)">
+          <span class="ti">✂️</span><span class="tl">Kırpma Sil</span><kbd>E</kbd>
+        </button>
+        <button class="tbtn" data-tool="restore" title="Orijinal 16K RAW1'den Yapıyı/Çatıyı Geri Getir (R)">
+          <span class="ti">🖌️</span><span class="tl">Geri Getir</span><kbd>R</kbd>
+        </button>
+        <button class="tbtn" data-tool="poly" title="Düz Çatı/Bina Kenarı Poligon Kırp veya Geri Getir (P)">
+          <span class="ti">📐</span><span class="tl">Poligon Kırp</span><kbd>P</kbd>
+        </button>
+        <button class="tbtn" data-tool="clone" title="Klon Fırçası — Alt+Tık ile kaynak al, rötuşla (C)">
+          <span class="ti">🩹</span><span class="tl">Klon Rötuş</span><kbd>C</kbd>
+        </button>
+
+        <div class="tool-group-label">GECE IŞIKLARI</div>
+        <button class="tbtn" data-tool="window" title="Kare/Dikdörtgen Tek Pencere Çiz (W)">
+          <span class="ti">🪟</span><span class="tl">Tek Pencere</span><kbd>W</kbd>
+        </button>
+        <button class="tbtn" data-tool="grid" title="Apartmana Toplu Pencere Izgarası Çiz (G)">
+          <span class="ti">🏢</span><span class="tl">Pencere Izgarası</span><kbd>G</kbd>
+        </button>
+        <button class="tbtn" data-tool="lamp" title="3B Sokak Lambası Ekle — Direğe tıkla veya yola sürükle (L)">
+          <span class="ti">💡</span><span class="tl">Sokak Lambası</span><kbd>L</kbd>
+        </button>
+
+        <div class="tool-group-label">3B KATMAN</div>
+        <button class="tbtn" data-tool="matpoly" title="3B Alan Poligonu (Bina Duvarı / Çatı / Yol / Karanlık Yol) (M)">
+          <span class="ti">🧱</span><span class="tl">3B Alan Çiz</span><kbd>M</kbd>
+        </button>
+      </aside>
+
+      <!-- CENTER 16K VIEWPORT -->
+      <main class="viewport-wrap" id="viewport-wrap">
+        <canvas id="studio-canvas"></canvas>
+
+        <!-- Loading overlay -->
+        <div id="loading-overlay" class="loading-overlay">
+          <div class="loading-card">
+            <div class="spinner"></div>
+            <div id="loading-title" class="loading-title">16K Stüdyo Katmanları Yükleniyor...</div>
+            <div id="loading-sub" class="loading-sub">4 × 4096×1200 Erzurum panoraması hazırlanıyor</div>
+          </div>
+        </div>
+
+        <!-- Floating Polygon / Grid Action Pill -->
+        <div id="floating-action" class="floating-action hidden">
+          <span id="floating-text">Poligon çiziliyor...</span>
+          <button id="btn-float-commit" class="fab-ok">✓ Uygula (Enter)</button>
+          <button id="btn-float-cancel" class="fab-cancel">✕ İptal (Esc)</button>
+        </div>
+
+        <!-- Toast Notification -->
+        <div id="toast" class="toast hidden"></div>
+      </main>
+
+      <!-- RIGHT INSPECTOR PANEL -->
+      <aside class="inspector" id="inspector">
+        <div class="insp-section" id="insp-tool-panel">
+          <h3 id="insp-tool-title">Gezin / Seç</h3>
+          <div id="insp-tool-body"></div>
+        </div>
+
+        <div class="insp-section" id="insp-selection-panel" style="display:none;">
+          <h3>Seçili Öğe</h3>
+          <div id="insp-selection-body"></div>
+        </div>
+
+        <div class="insp-section">
+          <h3>Katman Özeti</h3>
+          <div class="stat-grid">
+            <div class="stat-box"><span class="sk">Pencere</span><strong id="st-win">0</strong></div>
+            <div class="stat-box"><span class="sk">Sokak Lambası</span><strong id="st-lamp">0</strong></div>
+            <div class="stat-box"><span class="sk">Kırpma</span><strong id="st-alpha">0</strong></div>
+            <div class="stat-box"><span class="sk">Klon</span><strong id="st-clone">0</strong></div>
+          </div>
+          <div class="clear-row">
+            <button id="btn-clear-windows" class="mini-danger">Pencereleri Temizle</button>
+            <button id="btn-clear-lamps" class="mini-danger">Lambaları Temizle</button>
+            <button id="btn-clear-alpha" class="mini-danger">Kırpmaları Sıfırla</button>
+          </div>
+        </div>
+
+        <div class="insp-section">
+          <h3>Bake / İşlem Günlüğü</h3>
+          <div id="bake-status-pill" class="bake-pill idle">Hazır</div>
+          <pre id="bake-log" class="bake-log">Değişikliklerinizi yapın ve üstteki "Projeye Uygula (16K)" butonuna tıklayın.</pre>
+        </div>
+      </aside>
+    </div>
+
+    <!-- BOTTOM STATUS BAR -->
+    <footer class="status-bar">
+      <div class="sb-item">Azimut: <strong id="sb-az">0.00° K</strong></div>
+      <div class="sb-item">16K Piksel: <strong id="sb-xy">0, 0</strong></div>
+      <div class="sb-item">Yakınlaşma: <strong id="sb-zoom">100%</strong></div>
+      <div class="sb-spacer"></div>
+      <div class="sb-hint">Space + Sürükle veya Sağ Tık = Kaydır · Tekerlek = Yakınlaş · Ctrl+Z = Geri Al · Del = Seçiliyi Sil</div>
+    </footer>
+  </div>
+
+  <script type="module" src="/src/studio.js"></script>
+</body>
+</html>

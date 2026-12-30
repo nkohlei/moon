@@ -31,45 +31,21 @@ import * as THREE from 'three';
  *          A   = Per-room dynamic night-schedule persistence (evening ~78% lit -> pre-dawn ~26%!)
  */
 
-const TILE_VER = 'v7';
-const QUAD_PANO_URLS = [
-  `/erzurum_16k_q0.webp?${TILE_VER}`,
-  `/erzurum_16k_q1.webp?${TILE_VER}`,
-  `/erzurum_16k_q2.webp?${TILE_VER}`,
-  `/erzurum_16k_q3.webp?${TILE_VER}`,
-];
-const QUAD_LIGHT_URLS = [
-  `/erzurum_lights_q0.webp?${TILE_VER}`,
-  `/erzurum_lights_q1.webp?${TILE_VER}`,
-  `/erzurum_lights_q2.webp?${TILE_VER}`,
-  `/erzurum_lights_q3.webp?${TILE_VER}`,
-];
-const QUAD_NORM_DEPTH_URLS = [
-  `/erzurum_gbuf_norm_depth_q0.webp?${TILE_VER}`,
-  `/erzurum_gbuf_norm_depth_q1.webp?${TILE_VER}`,
-  `/erzurum_gbuf_norm_depth_q2.webp?${TILE_VER}`,
-  `/erzurum_gbuf_norm_depth_q3.webp?${TILE_VER}`,
-];
-const QUAD_SHADOW_A_URLS = [
-  `/erzurum_gbuf_shadowA_q0.webp?${TILE_VER}`,
-  `/erzurum_gbuf_shadowA_q1.webp?${TILE_VER}`,
-  `/erzurum_gbuf_shadowA_q2.webp?${TILE_VER}`,
-  `/erzurum_gbuf_shadowA_q3.webp?${TILE_VER}`,
-];
-const QUAD_SHADOW_B_URLS = [
-  `/erzurum_gbuf_shadowB_q0.webp?${TILE_VER}`,
-  `/erzurum_gbuf_shadowB_q1.webp?${TILE_VER}`,
-  `/erzurum_gbuf_shadowB_q2.webp?${TILE_VER}`,
-  `/erzurum_gbuf_shadowB_q3.webp?${TILE_VER}`,
-];
-const QUAD_STREET_URLS = [
-  `/erzurum_street_q0.webp?${TILE_VER}`,
-  `/erzurum_street_q1.webp?${TILE_VER}`,
-  `/erzurum_street_q2.webp?${TILE_VER}`,
-  `/erzurum_street_q3.webp?${TILE_VER}`,
-];
-const NADIR_URL = `/erzurum_16k_nadir.webp?${TILE_VER}`;
-const HORIZON_PROFILE_URL = `/erzurum_horizon_profile.json?${TILE_VER}`;
+const DEFAULT_TILE_VER = 'v7';
+function buildTileUrls(ver) {
+  return {
+    pano: [0, 1, 2, 3].map((q) => `/erzurum_16k_q${q}.webp?${ver}`),
+    light: [0, 1, 2, 3].map((q) => `/erzurum_lights_q${q}.webp?${ver}`),
+    normDepth: [0, 1, 2, 3].map((q) => `/erzurum_gbuf_norm_depth_q${q}.webp?${ver}`),
+    shadowA: [0, 1, 2, 3].map((q) => `/erzurum_gbuf_shadowA_q${q}.webp?${ver}`),
+    shadowB: [0, 1, 2, 3].map((q) => `/erzurum_gbuf_shadowB_q${q}.webp?${ver}`),
+    street: [0, 1, 2, 3].map((q) => `/erzurum_street_q${q}.webp?${ver}`),
+    nadir: `/erzurum_16k_nadir.webp?${ver}`,
+    horizonProfile: `/erzurum_horizon_profile.json?${ver}`,
+  };
+}
+let activeTileVer = DEFAULT_TILE_VER;
+let activeUrls = buildTileUrls(activeTileVer);
 
 // Exact 16K vertical slice angles matching scripts/fuse_16k_clean_plate.py (Y_TOP=3456, BAND_H=4096, H16=8192)
 const THETA_START_BAND  = (3456 / 8192) * Math.PI;     // +14.0625° in raw camera frame
@@ -86,10 +62,28 @@ let shared16k = null;
 let horizonProfile360 = null;
 let horizonProfileLoading = false;
 
+let verPromise = null;
+function resolveStudioVersion() {
+  if (!verPromise) {
+    verPromise = fetch(`/erzurum_studio_ver.json?t=${Date.now()}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((obj) => {
+        if (obj && typeof obj.v === 'string' && obj.v.length > 0) {
+          activeTileVer = obj.v;
+          activeUrls = buildTileUrls(activeTileVer);
+        }
+        return activeUrls;
+      })
+      .catch(() => activeUrls);
+  }
+  return verPromise;
+}
+
 function ensureHorizonProfileLoaded() {
   if (horizonProfile360 || horizonProfileLoading) return;
   horizonProfileLoading = true;
-  fetch(HORIZON_PROFILE_URL)
+  resolveStudioVersion()
+    .then((urls) => fetch(urls.horizonProfile))
     .then((r) => (r.ok ? r.json() : null))
     .then((arr) => {
       if (Array.isArray(arr) && arr.length >= 360) {
@@ -163,104 +157,106 @@ function getShared16KAssets(maxAnisotropy = 16) {
 
   const loader = new THREE.TextureLoader();
 
-  for (let q = 0; q < 4; q++) {
-    // 1. Native 16K Albedo + Sub-Pixel Alpha (sRGB)
-    loader.load(QUAD_PANO_URLS[q], (tex) => {
+  resolveStudioVersion().then((urls) => {
+    for (let q = 0; q < 4; q++) {
+      // 1. Native 16K Albedo + Sub-Pixel Alpha (sRGB)
+      loader.load(urls.pano[q], (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = state.aniso;
+        tex.needsUpdate = true;
+        state.panoTex[q] = tex;
+        state.panoReady[q] = true;
+        notify();
+      });
+
+      // 2. Native 16K Building Windows + Lamp Heads + Night Schedule (sRGB)
+      loader.load(urls.light[q], (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = Math.min(8, state.aniso);
+        tex.needsUpdate = true;
+        state.lightTex[q] = tex;
+        state.lightReady[q] = true;
+        notify();
+      });
+
+      // 3. Invisible 3D World Normal + Log Metric Depth + 3D AO (STRICTLY LINEAR!)
+      loader.load(urls.normDepth[q], (tex) => {
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.generateMipmaps = false;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.needsUpdate = true;
+        state.normDepthTex[q] = tex;
+        state.normDepthReady[q] = true;
+        notify();
+      });
+
+      // 4A & 4B. Invisible 8-Azimuth 3D Cast-Shadow Horizon Maps (STRICTLY LINEAR!)
+      loader.load(urls.shadowA[q], (tex) => {
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.generateMipmaps = false;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.needsUpdate = true;
+        state.shadowATex[q] = tex;
+        state.shadowAReady[q] = true;
+        notify();
+      });
+      loader.load(urls.shadowB[q], (tex) => {
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.generateMipmaps = false;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.needsUpdate = true;
+        state.shadowBTex[q] = tex;
+        state.shadowBReady[q] = true;
+        notify();
+      });
+
+      // 5. Offline 3D Ray-Traced Streetlamp Irradiance Map (STRICTLY LINEAR HDR sqrt-encoded!)
+      loader.load(urls.street[q], (tex) => {
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.needsUpdate = true;
+        state.streetTex[q] = tex;
+        state.streetReady[q] = true;
+        notify();
+      });
+    }
+
+    loader.load(urls.nadir, (tex) => {
       tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapS = THREE.RepeatWrapping;
       tex.wrapT = THREE.ClampToEdgeWrapping;
       tex.generateMipmaps = true;
       tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
       tex.anisotropy = state.aniso;
       tex.needsUpdate = true;
-      state.panoTex[q] = tex;
-      state.panoReady[q] = true;
+      state.nadirTex = tex;
+      state.nadirReady = true;
       notify();
     });
-
-    // 2. Native 16K 100% Building Windows + Lamp Heads + Night Schedule (sRGB)
-    loader.load(QUAD_LIGHT_URLS[q], (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.ClampToEdgeWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.generateMipmaps = true;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.anisotropy = Math.min(8, state.aniso);
-      tex.needsUpdate = true;
-      state.lightTex[q] = tex;
-      state.lightReady[q] = true;
-      notify();
-    });
-
-    // 3. Invisible 3D World Normal + Log Metric Depth + 3D AO (STRICTLY LINEAR!)
-    loader.load(QUAD_NORM_DEPTH_URLS[q], (tex) => {
-      tex.colorSpace = THREE.NoColorSpace;
-      tex.wrapS = THREE.ClampToEdgeWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.generateMipmaps = false;
-      tex.minFilter = THREE.LinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.needsUpdate = true;
-      state.normDepthTex[q] = tex;
-      state.normDepthReady[q] = true;
-      notify();
-    });
-
-    // 4A & 4B. Invisible 8-Azimuth 3D Cast-Shadow Horizon Maps (STRICTLY LINEAR!)
-    loader.load(QUAD_SHADOW_A_URLS[q], (tex) => {
-      tex.colorSpace = THREE.NoColorSpace;
-      tex.wrapS = THREE.ClampToEdgeWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.generateMipmaps = false;
-      tex.minFilter = THREE.LinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.needsUpdate = true;
-      state.shadowATex[q] = tex;
-      state.shadowAReady[q] = true;
-      notify();
-    });
-    loader.load(QUAD_SHADOW_B_URLS[q], (tex) => {
-      tex.colorSpace = THREE.NoColorSpace;
-      tex.wrapS = THREE.ClampToEdgeWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.generateMipmaps = false;
-      tex.minFilter = THREE.LinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.needsUpdate = true;
-      state.shadowBTex[q] = tex;
-      state.shadowBReady[q] = true;
-      notify();
-    });
-
-    // 5. Offline 3D Ray-Traced Streetlamp Irradiance Map (STRICTLY LINEAR HDR sqrt-encoded!)
-    loader.load(QUAD_STREET_URLS[q], (tex) => {
-      tex.colorSpace = THREE.NoColorSpace;
-      tex.wrapS = THREE.ClampToEdgeWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.generateMipmaps = true;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.needsUpdate = true;
-      state.streetTex[q] = tex;
-      state.streetReady[q] = true;
-      notify();
-    });
-  }
-
-  loader.load(NADIR_URL, (tex) => {
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.generateMipmaps = true;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    tex.anisotropy = state.aniso;
-    tex.needsUpdate = true;
-    state.nadirTex = tex;
-    state.nadirReady = true;
-    notify();
   });
 
   shared16k = state;
