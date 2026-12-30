@@ -253836,11 +253836,11 @@
       "name": "N1_real_pole",
       "headX": 731,
       "headY": 374,
-      "groundX": 759,
-      "groundY": 708,
+      "groundX": 734,
+      "groundY": 709,
       "lampHeightM": 8.5,
       "color": "sodium",
-      "intensity": 610,
+      "intensity": 400,
       "radiusM": 130,
       "conePow": 1.45,
       "wallSpill": 0.34,
@@ -253904,7 +253904,13 @@
       "radiusM": 120,
       "conePow": 1.5,
       "wallSpill": 0.7,
-      "showHead": true
+      "showHead": true,
+      "bounds": {
+        "left": 312,
+        "right": 312,
+        "top": 166,
+        "bottom": 172
+      }
     },
     {
       "id": "lamp_12",
@@ -253934,29 +253940,41 @@
       "radiusM": 100,
       "conePow": 1.45,
       "wallSpill": 0.68,
-      "showHead": true
+      "showHead": true,
+      "bounds": {
+        "left": 260,
+        "right": 260,
+        "top": 121,
+        "bottom": 143
+      }
     },
     {
       "id": "lamp_14",
       "name": "SE2_east_road",
       "headX": 5282,
       "headY": 598,
-      "groundX": 5236,
-      "groundY": 760,
+      "groundX": 5181,
+      "groundY": 740,
       "lampHeightM": 9,
       "color": "sodium",
       "intensity": 330,
       "radiusM": 88,
       "conePow": 1.45,
       "wallSpill": 0.34,
-      "showHead": true
+      "showHead": true,
+      "bounds": {
+        "left": 229,
+        "right": 150,
+        "top": 113,
+        "bottom": 126
+      }
     },
     {
       "id": "lamp_15",
       "name": "SE2b_se_houses",
       "headX": 5628,
       "headY": 629,
-      "groundX": 5686,
+      "groundX": 5734,
       "groundY": 753,
       "lampHeightM": 8.5,
       "color": "sodium",
@@ -253964,7 +253982,13 @@
       "radiusM": 60,
       "conePow": 1.55,
       "wallSpill": 0.34,
-      "showHead": true
+      "showHead": true,
+      "bounds": {
+        "left": 156,
+        "right": 156,
+        "top": 86,
+        "bottom": 86
+      }
     },
     {
       "id": "lamp_16",
@@ -254181,18 +254205,18 @@
       "name": "NW1_real_pole",
       "headX": 14007,
       "headY": 117,
-      "groundX": 13761,
-      "groundY": 802,
+      "groundX": 13590,
+      "groundY": 810,
       "lampHeightM": 8.5,
       "color": "sodium",
-      "intensity": 900,
-      "radiusM": 120,
+      "intensity": 400,
+      "radiusM": 200,
       "conePow": 2.2,
       "wallSpill": 0,
       "showHead": true,
       "bounds": {
-        "left": 638,
-        "right": 436,
+        "left": 657,
+        "right": 627,
         "top": 186,
         "bottom": 235
       }
@@ -254217,20 +254241,20 @@
       "name": "NW5_real_pole",
       "headX": 15975,
       "headY": 298,
-      "groundX": 15942,
-      "groundY": 835,
+      "groundX": 16000,
+      "groundY": 839,
       "lampHeightM": 9,
       "color": "sodium",
-      "intensity": 800,
-      "radiusM": 120,
+      "intensity": 400,
+      "radiusM": 200,
       "conePow": 1.75,
       "wallSpill": 0.26,
       "showHead": true,
       "bounds": {
-        "left": 403,
-        "right": 344,
+        "left": 697,
+        "right": 762,
         "top": 172,
-        "bottom": 199
+        "bottom": 253
       }
     },
     {

@@ -501,8 +501,8 @@ void main() {
     vec3 tr = solarSpectralTransmittance(effAltDeg, isSunset);
     vec3 trNorm = tr / max(0.04, tr.r); // chromaticity normalized to red channel
 
-    // Physical solar photosphere disc: razor-crisp edge AA + Eddington limb darkening + subtle spectral limb reddening!
-    float aaWidth = max(0.025, fwidth(rNorm) * 1.15);
+    // Branch-safe analytic edge AA (NEVER call fwidth() inside a conditional branch -> eliminates the 31.8° dotted white ring!)
+    float aaWidth = clamp(0.0018 / angRad, 0.018, 0.095);
     float discMask = 1.0 - smoothstep(1.0 - aaWidth, 1.0 + aaWidth, rNorm);
 
     // Clip solar photosphere cleanly against the Moon's exact angular disc (real Solar Eclipses!)
@@ -531,7 +531,7 @@ void main() {
       sunEmit += coreTint * limbDark * (discMask * discRad * moonEclipseMask);
     }
 
-    // Tight, realistic atmospheric Mie solar aureole & inner corona (smooth exponential falloff, zero hard ring!)
+    // Tight, realistic atmospheric Mie solar aureole & inner corona (smoothly vanishes well before cosSunRaw=0.85!)
     float rGlow = max(0.0, rNorm - 0.85);
     float innerCorona = exp(-rGlow * 2.1) * 0.62 + exp(-rGlow * 0.55) * 0.20;
     float broadAureole = exp(-rGlow * 0.14) * 0.065;
@@ -542,7 +542,7 @@ void main() {
     );
     float aureoleGain = mix(0.58, 1.15, smoothstep(0.0, 18.0, effAltDeg));
     sunEmit += aureoleTint * ((innerCorona + broadAureole) * aureoleGain * moonEclipseMask);
-    sunEmit *= sunAboveGeom;
+    sunEmit *= sunAboveGeom * smoothstep(0.855, 0.905, cosSunRaw);
   }
 
   vec3 col = (baseSky + lunarAureole + sunEmit) * horizMask * uOpacity;

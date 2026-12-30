@@ -748,19 +748,19 @@ void main() {
   float magDiff = uMagLimit - effMag;
   float vis = smoothstep(-0.45, 1.15, magDiff) * aVisible;
 
-  // 3. IDENTICAL CRISP NYQUIST-SAFE PINPOINT SIZING AS STARS — REAL BRIGHTNESS (LUMINANCE), NOT BLOATED DOT SIZE!
-  float relBright = clamp(magDiff / max(6.8, uMagLimit + 1.0), 0.0, 1.25);
-  float absBrilliance = clamp((3.5 - effMag) / 5.5, 0.0, 1.75);
+  // 3. CRISP ASTRONOMICAL PINPOINT SIZING — REAL BRIGHTNESS (LUMINANCE), NEVER MOON-SIZED BLOBS!
+  float relBright = clamp(magDiff / max(6.8, uMagLimit + 1.0), 0.0, 1.15);
+  float absBrilliance = clamp((3.2 - effMag) / 6.0, 0.0, 1.40);
   float beacon = max(0.0, 0.5 - effMag);
 
-  float desiredPx = mix(1.05, 2.35, pow(clamp(relBright, 0.0, 1.0), 1.55))
-    + pow(absBrilliance, 1.45) * 0.52
-    + clamp(beacon * 0.16, 0.0, 0.65);
+  float desiredPx = mix(0.95, 1.55, pow(clamp(relBright, 0.0, 1.0), 1.6))
+    + pow(absBrilliance, 1.35) * 0.30
+    + clamp(beacon * 0.07, 0.0, 0.32);
   float scaledDesired = desiredPx * uPointScale * uPixelRatio;
-  float desiredSigma = scaledDesired * 0.34;
-  float safeSigma = max(0.72, desiredSigma);
-  float energyNorm = clamp((desiredSigma * desiredSigma) / (safeSigma * safeSigma), 0.34, 1.0);
-  float spritePx = clamp(max(safeSigma * 5.8, scaledDesired * 1.65), 4.2, 42.0);
+  float desiredSigma = scaledDesired * 0.30;
+  float safeSigma = clamp(desiredSigma, 0.58, 1.35 * uPixelRatio);
+  float energyNorm = clamp((desiredSigma * desiredSigma) / (safeSigma * safeSigma), 0.38, 1.0);
+  float spritePx = clamp(safeSigma * 4.8, 3.6, 13.5 * uPixelRatio);
 
   gl_PointSize = vis > 0.004 ? spritePx : 0.0;
   vPointPx = spritePx;
@@ -768,10 +768,11 @@ void main() {
 
   vec3 warmShift = mix(vec3(1.0), vec3(1.12, 0.86, 0.60), horizRed);
   vec3 planetRgb = aColor * warmShift;
-  float flux = (0.12 + pow(max(relBright, 0.0), 1.85) * 0.95 + pow(absBrilliance, 2.0) * 1.25 + beacon * 0.52) * uExposureGain * energyNorm;
+  // Bright planets stand out via crisp peak core luminance, NOT oversized halo radius!
+  float flux = (0.14 + pow(max(relBright, 0.0), 1.8) * 0.82 + pow(absBrilliance, 1.9) * 0.95 + beacon * 0.34) * uExposureGain * energyNorm;
 
-  vColor = mix(planetRgb, vec3(1.0), clamp(absBrilliance * 0.36, 0.0, 0.62)) * flux;
-  vAlpha = vis * clamp(0.12 + pow(clamp(relBright, 0.0, 1.0), 1.05) * 0.82 + absBrilliance * 0.35, 0.0, 1.0);
+  vColor = mix(planetRgb, vec3(1.0), clamp(absBrilliance * 0.32, 0.0, 0.55)) * flux;
+  vAlpha = vis * clamp(0.14 + pow(clamp(relBright, 0.0, 1.0), 1.05) * 0.78 + absBrilliance * 0.28, 0.0, 1.0);
   vBeacon = clamp(beacon / 4.8, 0.0, 1.0);
 
   gl_Position = projectionMatrix * viewMatrix * wp;
@@ -798,18 +799,18 @@ void main() {
   float rNorm = length(d) * 2.0;
   if (rNorm > 1.0) discard;
 
-  // Razor-sharp Nyquist-safe incandescent planetary pinpoint (ZERO sub-pixel blinking & ZERO giant blob!)
+  // Razor-sharp incandescent planetary pinpoint: intense 1.5-2.5px core + ultra-delicate non-bloating whisper halo!
   float distPx = length(d) * vPointPx;
-  float edgeWin = smoothstep(1.0, 0.70, rNorm);
-  float core = exp(-0.5 * (distPx * distPx) / max(0.36, vCorePx * vCorePx)) * edgeWin;
-  float outerAura = pow(max(0.0, 1.0 - rNorm), 3.6) * (0.08 + 0.20 * vBeacon);
-  float psf = clamp(core * 1.15 + outerAura, 0.0, 1.45);
+  float edgeWin = smoothstep(1.0, 0.68, rNorm);
+  float core = exp(-0.55 * (distPx * distPx) / max(0.32, vCorePx * vCorePx)) * edgeWin;
+  float outerAura = pow(max(0.0, 1.0 - rNorm), 5.5) * (0.024 + 0.048 * vBeacon);
 
-  vec3 col = mix(vColor, vec3(1.0), clamp(core * (0.38 + 0.35 * vBeacon), 0.0, 0.88));
-  float alpha = clamp(psf * vAlpha * uOpacity, 0.0, 1.0);
+  vec3 coreRgb = mix(vColor, vec3(1.0), clamp(core * (0.45 + 0.35 * vBeacon), 0.0, 0.90)) * (core * 1.45);
+  vec3 auraRgb = min(vColor, vec3(1.15)) * outerAura;
+  float alpha = clamp((core * 1.15 + outerAura) * vAlpha * uOpacity, 0.0, 1.0);
   if (alpha < 0.004) discard;
 
-  gl_FragColor = vec4(col * (0.90 + core * 0.60), alpha);
+  gl_FragColor = vec4(coreRgb + auraRgb, alpha);
 }
 `;
 
