@@ -606,13 +606,16 @@ def bake_studio_project(bake_mode: str = "fast"):
         b = np.asarray(Image.fromarray(p, mode="L").filter(ImageFilter.GaussianBlur(radius=radius)), dtype=np.uint8)
         return b[:, pad:-pad]
 
-    mat_resp = np.array([0.040, 1.000, 0.220, 0.020, 0.065, 0.280], dtype=np.float32)
+    # Raise MatID=4 (neighborhood grass/dirt/fences) from 0.065 -> 0.46 so East/West/North streetlamps
+    # cast natural round pools across curbs & grass instead of getting sliced into a flat horizontal yellow ribbon!
+    # MatID=0 (our own observer parking apron) stays dark at 0.04 unless a lamp explicitly targets MatID=0.
+    mat_resp = np.array([0.040, 1.000, 0.240, 0.045, 0.460, 0.280], dtype=np.float32)
     raw_mat_w = np.where(mat_id == 2, wall_spill, mat_resp[np.clip(mat_id, 0, 5)]) * (alpha4 > 30).astype(np.float32)
-    pix_mat_w = wrap_blur_u8(np.clip(raw_mat_w * 255.0, 0, 255).astype(np.uint8), 5.0).astype(np.float32) / 255.0
-    # Soft 3.8px wall-edge feather -> seamless curb-to-wall wrap with ZERO horizontal or vertical brightness cliffs!
-    wall_spill_soft = wrap_blur_u8(np.clip(wall_spill * 255.0, 0, 255).astype(np.uint8), 3.8).astype(np.float32) / 255.0
+    pix_mat_w = wrap_blur_u8(np.clip(raw_mat_w * 255.0, 0, 255).astype(np.uint8), 8.5).astype(np.float32) / 255.0
+    # Soft 4.2px wall-edge feather -> seamless curb-to-wall wrap with ZERO horizontal or vertical brightness cliffs!
+    wall_spill_soft = wrap_blur_u8(np.clip(wall_spill * 255.0, 0, 255).astype(np.uint8), 4.2).astype(np.float32) / 255.0
     pix_mat_w = np.where(mat_id == 2, wall_spill_soft * (alpha4 > 30), pix_mat_w)
-    pix_mat_w = np.where(mat_id == 3, np.minimum(pix_mat_w, 0.025), pix_mat_w)
+    pix_mat_w = np.where(mat_id == 3, np.minimum(pix_mat_w, 0.055), pix_mat_w)
 
     irrad = np.zeros((H4, W4, 3), dtype=np.float32)
 
@@ -670,15 +673,17 @@ def bake_studio_project(bake_mode: str = "fast"):
             m_loc = mat_id[ys, xs]
             mw = np.where(m_loc == 1, np.maximum(mw, 0.92), np.where(m_loc == 5, np.maximum(mw, 0.52), mw))
         if target_mat == 4 and not is_mountain:
-            # When the user explicitly places a streetlamp targeting dirt/gravel roadside (e.g. East 116°..137°),
-            # illuminate that dirt road realistically instead of crushing 93% of light with bare-field 0.065!
             m_loc = mat_id[ys, xs]
-            mw = np.where(m_loc == 4, np.maximum(mw, 0.62), mw)
+            mw = np.where(m_loc == 4, np.maximum(mw, 0.68), mw)
+        if target_mat == 0 and not is_mountain:
+            # User explicitly placed a lamp on the foreground apron (e.g. lamp_38, lamp_42) -> subtle realistic asphalt glow!
+            m_loc = mat_id[ys, xs]
+            mw = np.where(m_loc == 0, np.maximum(mw, 0.15), mw)
         if bounds:
             # When the user explicitly boxed a lamp's target zone (e.g. 4000K White LED courtyard/highway lamps),
             # ensure ground/sidewalk/foliage/slope pixels inside the box respond linearly & brightly to `intensity`!
             m_loc = mat_id[ys, xs]
-            mw = np.where(m_loc == 3, np.maximum(mw, 0.36), np.where(m_loc == 4, np.maximum(mw, 0.42), np.where(m_loc == 5, np.maximum(mw, 0.62), mw)))
+            mw = np.where(m_loc == 3, np.maximum(mw, 0.36), np.where(m_loc == 4, np.maximum(mw, 0.52), np.where(m_loc == 5, np.maximum(mw, 0.62), mw)))
         if allow_upward:
             mw = np.maximum(mw, np.where((mat_id[ys, xs] == 2) | (mat_id[ys, xs] == 3) | (mat_id[ys, xs] == 5), 0.72 * max(0.25, wall_mul), 0.22))
         att = (intensity / (dist * dist + r0 * r0)) * window * ndl * ies * mw
@@ -691,8 +696,9 @@ def bake_studio_project(bake_mode: str = "fast"):
             hood_vis = np.exp(-((above_px / 18.0) ** 2))
             att = np.where(is_w, att * hood_vis, att)
 
-        # Enforce user-defined visual Max-Reach Boundary Box (bounds: left/right/top/bottom in 16K px!)
-        # Adaptive feather <= 32% of narrowest half-extent so tight 15px bounds stay 100% full-bright at center!
+        # Enforce user-defined visual Max-Reach Boundary with a SILKY ASYMMETRIC ELLIPTICAL FALLOFF!
+        # Guarantees 100% full brightness at center, strictly 0.000 outside any of the 4 walls,
+        # and ZERO sharp square boxes or hard 90° frames on the ground (fixes 298° KB & 354° K boxes!).
         if bounds:
             px16 = xs.astype(np.float32) * 4.0
             py16 = ys.astype(np.float32) * 4.0
@@ -702,12 +708,15 @@ def bake_studio_project(bake_mode: str = "fast"):
             b_r = max(8.0, float(bounds.get("right", 300.0)))
             b_t = max(8.0, float(bounds.get("top", 200.0)))
             b_b = max(8.0, float(bounds.get("bottom", 200.0)))
-            fe = max(2.0, min(6.0, 0.32 * min(b_l, b_r, b_t, b_b)))
-            m_l = np.clip((dx16 + b_l) / fe, 0.0, 1.0)
-            m_r = np.clip((b_r - dx16) / fe, 0.0, 1.0)
-            m_t = np.clip((dy16 + b_t) / fe, 0.0, 1.0)
-            m_b = np.clip((b_b - dy16) / fe, 0.0, 1.0)
-            att = att * (m_l * m_r * m_t * m_b)
+            nx = np.where(dx16 >= 0.0, dx16 / b_r, dx16 / b_l)
+            ny = np.where(dy16 >= 0.0, dy16 / b_b, dy16 / b_t)
+            r_ell = np.power(np.abs(nx) ** 2.0 + np.abs(ny) ** 2.0 + 1e-8, 0.5)
+            # True physical Gaussian-tapered boundary falloff: 100% at center, melting seamlessly into darkness
+            # toward the edge (ZERO hard spotlight rim & ZERO square corners!), strictly 0.000 outside!
+            t_edge = np.clip((1.0 - r_ell) / 0.35, 0.0, 1.0)
+            edge_cut = t_edge * t_edge * (3.0 - 2.0 * t_edge)
+            bnd_mask = np.exp(-2.4 * (r_ell * r_ell)) * edge_cut
+            att = att * bnd_mask
 
         vis = np.ones_like(att)
         if (not is_mountain) and (not allow_upward) and abs(eL) < HALF - 10 and abs(nL) < HALF - 10:
@@ -817,6 +826,56 @@ def bake_studio_project(bake_mode: str = "fast"):
                 bounds=bounds, bound_cx=gx, bound_cy=gy, head_y16=hy, target_mat=mat_t,
             )
 
+            # 1:1 Studio-Matched Local Facade Wall Reflection & Curb Pool Pass (fixes East 58°..137° houses!)
+            # When the 3D G-buffer places an East house facade 50-80m deeper than the streetlamp pole right in front of it,
+            # pure 3D distance falloff leaves the house pitch black even at wallSpill=70%. This angular-calibrated pass
+            # wraps warm streetlamp bounce naturally onto adjacent building walls (MatID==2) proportional to wallSpill & intensity,
+            # strictly below the lamp head and strictly respecting user elliptical bounds!
+            pole_h_px = max(18.0, abs(gy - hy))
+            if (not is_mtn) and (w_mul > 0.08) and (pole_h_px >= 42.0) and (d_cur < 360.0):
+                span_x16 = float(np.clip(pole_h_px * 1.45 * (rad_m / 60.0), 60.0, 340.0))
+                x4_c = int(round(gx * 0.25)) % W4
+                rx4 = int(math.ceil(span_x16 * 0.25))
+                y4_top = max(0, int(math.floor((hy - pole_h_px * 0.22) * 0.25)))
+                y4_bot = min(H4, int(math.ceil((gy + pole_h_px * 0.20) * 0.25)))
+                if y4_bot > y4_top and rx4 >= 4:
+                    xs_w = (np.arange(x4_c - rx4, x4_c + rx4 + 1) % W4).astype(np.int32)
+                    ys_w = np.arange(y4_top, y4_bot, dtype=np.int32)
+                    YY4, XX4 = np.meshgrid(ys_w, xs_w, indexing="ij")
+                    m_sub = mat_id[YY4, XX4]
+                    a_sub = alpha4[YY4, XX4] > 30
+                    # Only illuminate building walls (MatID==2) directly adjacent in depth (< +140m behind pole -> never far hills!)
+                    d_sub = np.hypot(hitE[YY4, XX4], hitN[YY4, XX4])
+                    is_adj_wall = (m_sub == 2) & a_sub & (d_sub < d_cur + 160.0) & (d_sub > max(12.0, d_cur - 35.0))
+                    if is_adj_wall.any():
+                        px16_w = XX4.astype(np.float32) * 4.0
+                        py16_w = YY4.astype(np.float32) * 4.0
+                        dx16_w = ((px16_w - gx + W16 * 0.5) % W16) - W16 * 0.5
+                        # Smooth horizontal Gaussian spread across building facade
+                        horiz_f = np.exp(-2.1 * (dx16_w / max(24.0, span_x16)) ** 2)
+                        # Vertical profile: strongest from ground curb (gy) up to lamp head (hy), tapering softly above hy!
+                        above_h = np.maximum(0.0, hy - py16_w)
+                        below_g = np.maximum(0.0, py16_w - gy)
+                        # Gentle height attenuation from curb toward lamp head + smooth hood fade above head
+                        h_ratio = np.clip((gy - py16_w) / max(24.0, pole_h_px), 0.0, 1.4)
+                        vert_f = (0.35 + 0.65 * np.exp(-h_ratio * 1.15)) * np.exp(-((above_h / max(16.0, pole_h_px * 0.22)) ** 2)) * np.exp(-((below_g / 24.0) ** 2))
+                        w_energy = 0.26 * (inten / 320.0) * (w_mul ** 1.15) * horiz_f * vert_f
+                        if bounds:
+                            dy16_w = py16_w - gy
+                            b_l = max(8.0, float(bounds.get("left", 300.0)))
+                            b_r = max(8.0, float(bounds.get("right", 300.0)))
+                            b_t = max(8.0, float(bounds.get("top", 200.0)))
+                            b_b = max(8.0, float(bounds.get("bottom", 200.0)))
+                            nx_w = np.where(dx16_w >= 0.0, dx16_w / b_r, dx16_w / b_l)
+                            ny_w = np.where(dy16_w >= 0.0, dy16_w / b_b, dy16_w / b_t)
+                            r_ew = np.sqrt(nx_w * nx_w + ny_w * ny_w + 1e-8)
+                            t_ew = np.clip((1.0 - r_ew) / 0.35, 0.0, 1.0)
+                            w_energy = w_energy * (np.exp(-2.4 * (r_ew * r_ew)) * t_ew * t_ew * (3.0 - 2.0 * t_ew))
+                        w_energy = np.where(is_adj_wall, w_energy, 0.0)
+                        irrad[YY4, XX4, 0] += w_energy * col[0]
+                        irrad[YY4, XX4, 1] += w_energy * col[1]
+                        irrad[YY4, XX4, 2] += w_energy * col[2]
+
     if project.get("includeAutoStreets", True):
         osm_lamps = bnl.extract_osm_neighborhood_lamps(osm, dem, obs_z)
         print(f"[STUDIO BAKE] + {len(osm_lamps)} automatic OSM neighborhood lamps...", flush=True)
@@ -904,16 +963,13 @@ def bake_studio_project(bake_mode: str = "fast"):
                     b_r = max(8.0, float(lp_bounds.get("right", 300.0)))
                     b_t = max(8.0, float(lp_bounds.get("top", 200.0)))
                     b_b = max(8.0, float(lp_bounds.get("bottom", 200.0)))
-                    fe_b = max(2.0, min(6.0, 0.32 * min(b_l, b_r, b_t, b_b)))
                     dx_g = xx_b - gx
                     dy_g = yy_b - gy
-                    bm = (
-                        np.clip((dx_g + b_l) / fe_b, 0.0, 1.0)
-                        * np.clip((b_r - dx_g) / fe_b, 0.0, 1.0)
-                        * np.clip((dy_g + b_t) / fe_b, 0.0, 1.0)
-                        * np.clip((b_b - dy_g) / fe_b, 0.0, 1.0)
-                    )
-                    beam_val = beam_val * bm
+                    nx_b = np.where(dx_g >= 0.0, dx_g / b_r, dx_g / b_l)
+                    ny_b = np.where(dy_g >= 0.0, dy_g / b_b, dy_g / b_t)
+                    r_eb = np.power(np.abs(nx_b) ** 2.2 + np.abs(ny_b) ** 2.2 + 1e-8, 1.0 / 2.2)
+                    t_eb = np.clip((1.0 - r_eb) / 0.58, 0.0, 1.0)
+                    beam_val = beam_val * (t_eb * t_eb * (3.0 - 2.0 * t_eb))
                 active_b = (along > 0.5) & (t_a < 1.0) & (beam_val > 0.004)
                 if active_b.any():
                     for c in range(3):

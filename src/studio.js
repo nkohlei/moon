@@ -616,11 +616,16 @@ function drawLampSet(lamps, isAutoLayer = false) {
       const spillAlpha = Math.min(0.96, 0.36 * Math.pow(intNorm, 0.85) * (isAutoLayer ? 0.65 : 1.0));
       ctx.save();
       if (bnds) {
-        // Visually clip live light pool & wall spill STRICTLY inside the user's max-reach boundary box!
+        // Visually clip live light pool & wall spill with a smooth ellipse inside the user's max-reach boundary
+        // (matching the silky elliptical 16K bake falloff with ZERO hard square corners!)
         const bl = worldToScreen(lp.groundX - bnds.left, lp.groundY - bnds.top);
         const br = worldToScreen(lp.groundX + bnds.right, lp.groundY + bnds.bottom);
+        const cxE = (bl.x + br.x) * 0.5;
+        const cyE = (bl.y + br.y) * 0.5;
+        const rxE = Math.max(4, (br.x - bl.x) * 0.5);
+        const ryE = Math.max(4, (br.y - bl.y) * 0.5);
         ctx.beginPath();
-        ctx.rect(bl.x, bl.y, Math.max(4, br.x - bl.x), Math.max(4, br.y - bl.y));
+        ctx.ellipse(cxE, cyE, rxE, ryE, 0, 0, Math.PI * 2);
         ctx.clip();
       }
       ctx.save();
