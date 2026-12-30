@@ -457,9 +457,10 @@ void main() {
   // exact proportional size & crisp visibility even at 1x wide view!
   vec3 sampledEmissive = vec3(0.0);
   if (uIsNadir < 0.5 && uHasLights > 0.5 && lightsOn > 0.004) {
-    // Smooth real solar night clock: Evening (~95% lit) -> 23:00 (~75% lit) -> Midnight (~55% lit) -> 03:00 (~22% lit)
+    // Smooth real solar night clock using Sun azimuth X (-X=Evening West -> 0=Midnight -> +X=Pre-Dawn East):
+    // Evening (~95% lit) -> 23:00 (~75% lit) -> Midnight (~55% lit) -> 03:00-Sunrise (~22% lit, NEVER flashing back on before dawn!)
     // Streetlamp heads & volumetric beams encode pers = 1.0 so they stay 100% ON all night!
-    float lateNight = smoothstep(-0.62, 0.48, uSunDirHoriz.x) * (1.0 - smoothstep(-14.0, -3.5, uSunAltDeg));
+    float lateNight = smoothstep(-0.62, 0.48, uSunDirHoriz.x);
     float winThresh = 0.05 + 0.72 * lateNight;
 
     vec2 o0 = clamp(uvTex - du - dv, vec2(0.000122), vec2(0.999878));

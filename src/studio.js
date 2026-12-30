@@ -594,6 +594,12 @@ function drawWindowList(list, lateNight, isAutoLayer = false) {
   }
 }
 
+function getDefaultLampBounds(lp) {
+  const rx = Math.round(Math.max(45, (lp.radiusM || 52) * 2.6));
+  const ry = Math.round(Math.max(35, rx * 0.55));
+  return { left: rx, right: rx, top: ry, bottom: ry };
+}
+
 function drawLampSet(lamps, isAutoLayer = false) {
   const isNight = viewMode === 'evening' || viewMode === 'night';
   for (const lp of lamps) {
@@ -601,11 +607,21 @@ function drawLampSet(lamps, isAutoLayer = false) {
     const [r, g, b] = cDef.rgb;
     const hp = worldToScreen(lp.headX, lp.headY);
     const gp = worldToScreen(lp.groundX, lp.groundY);
-    if (Math.max(hp.x, gp.x) < -240 || Math.min(hp.x, gp.x) > viewW + 240) continue;
+    if (Math.max(hp.x, gp.x) < -420 || Math.min(hp.x, gp.x) > viewW + 420) continue;
 
+    const bnds = lp.bounds || null;
     if (isNight) {
       const radPx = Math.max(18, (lp.radiusM || 50) * (isAutoLayer ? 1.15 : 1.65) * cam.zoom);
-      const spillAlpha = Math.min(0.75, ((lp.intensity || 300) / 520) * (isAutoLayer ? 0.34 : 0.52));
+      const spillAlpha = Math.min(0.88, ((lp.intensity || 300) / 520) * (isAutoLayer ? 0.34 : 0.52));
+      ctx.save();
+      if (bnds) {
+        // Visually clip live light pool & wall spill STRICTLY inside the user's max-reach boundary box!
+        const bl = worldToScreen(lp.groundX - bnds.left, lp.groundY - bnds.top);
+        const br = worldToScreen(lp.groundX + bnds.right, lp.groundY + bnds.bottom);
+        ctx.beginPath();
+        ctx.rect(bl.x, bl.y, Math.max(4, br.x - bl.x), Math.max(4, br.y - bl.y));
+        ctx.clip();
+      }
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.translate(gp.x, gp.y);
@@ -628,19 +644,6 @@ function drawLampSet(lamps, isAutoLayer = false) {
         wg.addColorStop(1.0, 'rgba(0,0,0,0)');
         ctx.fillStyle = wg;
         ctx.beginPath(); ctx.arc(gp.x, gp.y - wr * 0.35, wr, 0, Math.PI * 2); ctx.fill();
-        ctx.restore();
-      }
-
-      if (lp.showHead !== false) {
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        const hr = Math.max(2.0, Math.min(14, (isAutoLayer ? 3.5 : 5.5) * cam.zoom));
-        const hg = ctx.createRadialGradient(hp.x, hp.y, 0, hp.x, hp.y, hr * 2.6);
-        hg.addColorStop(0.0, '#fff');
-        hg.addColorStop(0.32, `rgba(${r}, ${g}, ${b}, 0.90)`);
-        hg.addColorStop(1.0, 'rgba(0,0,0,0)');
-        ctx.fillStyle = hg;
-        ctx.beginPath(); ctx.arc(hp.x, hp.y, hr * 2.6, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
 
@@ -672,6 +675,21 @@ function drawLampSet(lamps, isAutoLayer = false) {
         ctx.fill();
         ctx.restore();
       }
+      ctx.restore();
+
+      if (lp.showHead !== false) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const intMul = Math.min(1.8, Math.max(0.45, (lp.intensity || 340) / 340));
+        const hr = Math.max(2.0, Math.min(16, (isAutoLayer ? 3.5 : 5.5) * Math.sqrt(intMul) * cam.zoom));
+        const hg = ctx.createRadialGradient(hp.x, hp.y, 0, hp.x, hp.y, hr * 2.6);
+        hg.addColorStop(0.0, '#fff');
+        hg.addColorStop(0.32, `rgba(${r}, ${g}, ${b}, 0.92)`);
+        hg.addColorStop(1.0, 'rgba(0,0,0,0)');
+        ctx.fillStyle = hg;
+        ctx.beginPath(); ctx.arc(hp.x, hp.y, hr * 2.6, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
     }
 
     if (showGuides) {
@@ -695,8 +713,40 @@ function drawLampSet(lamps, isAutoLayer = false) {
         ctx.lineTo(gp.x, gp.y + 3.6); ctx.lineTo(gp.x - 3.6, gp.y);
         ctx.closePath(); ctx.fill();
       } else {
+        // Draw visual Max-Reach Boundary Box + 4 draggable wall handles on selected lamp (or subtle outline if lamp has custom bounds!)
+        if (isSel || bnds) {
+          const vb = bnds || getDefaultLampBounds(lp);
+          const tl = worldToScreen(lp.groundX - vb.left, lp.groundY - vb.top);
+          const br = worldToScreen(lp.groundX + vb.right, lp.groundY + vb.bottom);
+          const bw = Math.max(8, br.x - tl.x);
+          const bh = Math.max(8, br.y - tl.y);
+          ctx.save();
+          ctx.strokeStyle = bnds ? (isSel ? '#38bdf8' : 'rgba(56, 189, 248, 0.42)') : 'rgba(251, 191, 36, 0.50)';
+          ctx.fillStyle = isSel ? 'rgba(56, 189, 248, 0.06)' : 'rgba(0,0,0,0)';
+          ctx.lineWidth = isSel ? 1.6 : 1.0;
+          ctx.setLineDash(bnds ? [6, 3] : [3, 4]);
+          ctx.fillRect(tl.x, tl.y, bw, bh);
+          ctx.strokeRect(tl.x, tl.y, bw, bh);
+          ctx.setLineDash([]);
+          if (isSel) {
+            // 4 draggable Max-Reach Wall Handles (Left, Right, Top, Bottom)
+            const handles = [
+              [tl.x, (tl.y + br.y) * 0.5],         // Left
+              [br.x, (tl.y + br.y) * 0.5],         // Right
+              [(tl.x + br.x) * 0.5, tl.y],         // Top
+              [(tl.x + br.x) * 0.5, br.y],         // Bottom
+            ];
+            for (const [hxS, hyS] of handles) {
+              ctx.fillStyle = bnds ? '#38bdf8' : '#fbbf24';
+              ctx.fillRect(hxS - 4.5, hyS - 4.5, 9, 9);
+              ctx.strokeStyle = '#0b0d12';
+              ctx.lineWidth = 1.2;
+              ctx.strokeRect(hxS - 4.5, hyS - 4.5, 9, 9);
+            }
+          }
+          ctx.restore();
+        }
         if (isSel && (lp.beamOpacity ?? 0.20) > 0.01) {
-          // Crisp aim-cone guide on selected lamp so upward/sideways beam spread is crystal clear even in Day mode!
           const dxS = gp.x - hp.x;
           const dyS = gp.y - hp.y;
           const lenS = Math.max(14 * cam.zoom, Math.hypot(dxS, dyS) * (lp.beamLength ?? 1.0));
@@ -1144,6 +1194,27 @@ function hitTest(wx, wy, sx, sy) {
     }
   }
 
+  // 1B. Check selected lamp's 4 Max-Reach Boundary Wall Handles (Left, Right, Top, Bottom)!
+  if (selected && selected.kind === 'lamp') {
+    const lp = project.streetlamps.find((it) => it.id === selected.id);
+    if (lp) {
+      const vb = lp.bounds || getDefaultLampBounds(lp);
+      const tl = worldToScreen(lp.groundX - vb.left, lp.groundY - vb.top);
+      const br = worldToScreen(lp.groundX + vb.right, lp.groundY + vb.bottom);
+      const edges = [
+        ['bound-left',   tl.x, (tl.y + br.y) * 0.5],
+        ['bound-right',  br.x, (tl.y + br.y) * 0.5],
+        ['bound-top',    (tl.x + br.x) * 0.5, tl.y],
+        ['bound-bottom', (tl.x + br.x) * 0.5, br.y],
+      ];
+      for (const [part, hxS, hyS] of edges) {
+        if (Math.hypot(sx - hxS, sy - hyS) <= 10) {
+          return { kind: 'lamp', id: lp.id, part };
+        }
+      }
+    }
+  }
+
   // 2. Streetlamps
   for (let i = project.streetlamps.length - 1; i >= 0; i--) {
     const lp = project.streetlamps[i];
@@ -1182,7 +1253,14 @@ function duplicateSelected() {
   } else if (selected.kind === 'lamp') {
     const lp = project.streetlamps.find((it) => it.id === selected.id);
     if (!lp) return;
-    const copy = { ...lp, id: nextId('lamp'), name: `${lp.name || 'Lamba'} (Kopya)`, headX: lp.headX + 40, groundX: lp.groundX + 40 };
+    const copy = {
+      ...lp,
+      bounds: lp.bounds ? { ...lp.bounds } : undefined,
+      id: nextId('lamp'),
+      name: `${lp.name || 'Lamba'} (Kopya)`,
+      headX: lp.headX + 40,
+      groundX: lp.groundX + 40,
+    };
     project.streetlamps.push(copy);
     selected = { kind: 'lamp', id: copy.id };
   }
@@ -1270,6 +1348,7 @@ canvas.addEventListener('mousedown', (e) => {
       const origCopy = {
         ...obj,
         corners: Array.isArray(obj.corners) ? obj.corners.map((c) => [...c]) : [[0, 0], [0, 0], [0, 0], [0, 0]],
+        bounds: obj.bounds ? { ...obj.bounds } : (hit.kind === 'lamp' ? getDefaultLampBounds(obj) : undefined),
       };
       dragMoveObj = { kind: hit.kind, id: hit.id, part: hit.part, cornerIdx: hit.cornerIdx, startWX: wp.x, startWY: wp.y, orig: origCopy, pushed: e.altKey };
       renderSelectionPanel();
@@ -1431,9 +1510,16 @@ window.addEventListener('mousemove', (e) => {
         if (dragMoveObj.part === 'head') {
           lp.headX = Math.round(dragMoveObj.orig.headX + dx);
           lp.headY = Math.round(dragMoveObj.orig.headY + dy);
-        } else {
+        } else if (dragMoveObj.part === 'ground') {
           lp.groundX = Math.round(dragMoveObj.orig.groundX + dx);
           lp.groundY = Math.round(dragMoveObj.orig.groundY + dy);
+        } else if (dragMoveObj.part && dragMoveObj.part.startsWith('bound-')) {
+          if (!lp.bounds) lp.bounds = { ...dragMoveObj.orig.bounds };
+          const ob = dragMoveObj.orig.bounds;
+          if (dragMoveObj.part === 'bound-left')   lp.bounds.left   = Math.round(Math.max(15, Math.min(1200, ob.left - dx)));
+          if (dragMoveObj.part === 'bound-right')  lp.bounds.right  = Math.round(Math.max(15, Math.min(1200, ob.right + dx)));
+          if (dragMoveObj.part === 'bound-top')    lp.bounds.top    = Math.round(Math.max(15, Math.min(800, ob.top - dy)));
+          if (dragMoveObj.part === 'bound-bottom') lp.bounds.bottom = Math.round(Math.max(15, Math.min(800, ob.bottom + dy)));
         }
       }
     }
@@ -1811,11 +1897,11 @@ function renderToolInspector() {
       </div>
       <div class="ctrl-row">
         <div class="ctrl-label"><span>Şiddet</span><span id="v-li">${params.lampIntensity}</span></div>
-        <input type="range" id="in-li" min="80" max="750" step="10" value="${params.lampIntensity}">
+        <input type="range" id="in-li" min="80" max="1600" step="20" value="${params.lampIntensity}">
       </div>
       <div class="ctrl-row">
         <div class="ctrl-label"><span>3B Etki Yarıçapı</span><span id="v-lr">${params.lampRadiusM} m</span></div>
-        <input type="range" id="in-lr" min="20" max="120" step="2" value="${params.lampRadiusM}">
+        <input type="range" id="in-lr" min="15" max="200" step="2" value="${params.lampRadiusM}">
       </div>
       <div class="ctrl-row">
         <div class="ctrl-label"><span>Yakın Bina Cephe Yansıması</span><span id="v-lw">${Math.round(params.lampWallSpill * 100)}%</span></div>
@@ -1947,11 +2033,11 @@ function renderSelectionPanel() {
       </div>
       <div class="ctrl-row">
         <div class="ctrl-label"><span>Şiddet</span><span id="sv-li">${Math.round(lp.intensity)}</span></div>
-        <input type="range" id="sin-li" min="60" max="750" step="10" value="${lp.intensity}">
+        <input type="range" id="sin-li" min="60" max="1600" step="20" value="${lp.intensity}">
       </div>
       <div class="ctrl-row">
         <div class="ctrl-label"><span>Etki Yarıçapı</span><span id="sv-lr">${Math.round(lp.radiusM)} m</span></div>
-        <input type="range" id="sin-lr" min="18" max="130" step="2" value="${lp.radiusM}">
+        <input type="range" id="sin-lr" min="14" max="200" step="2" value="${lp.radiusM}">
       </div>
       <div class="ctrl-row">
         <div class="ctrl-label"><span>Bina Cephe Yansıması</span><span id="sv-lw">${Math.round((lp.wallSpill ?? 0.34) * 100)}%</span></div>
@@ -1969,6 +2055,25 @@ function renderSelectionPanel() {
         <div class="ctrl-label"><span>Hüzme Uzunluğu</span><span id="sv-lbl">${Math.round((lp.beamLength ?? 1.0) * 100)}%</span></div>
         <input type="range" id="sin-lbl" min="0.35" max="1.80" step="0.05" value="${lp.beamLength ?? 1.0}">
       </div>
+      <div class="ctrl-row" style="border-top:1px solid rgba(148,163,184,0.18);padding-top:8px;margin-top:6px;">
+        <div class="ctrl-label"><span>🧱 Maks Alan Sınırı (Kenarlardan Sürükle)</span><span>${lp.bounds ? 'Aktif' : 'Serbest'}</span></div>
+        <div class="seg-row" style="margin-bottom:6px;">
+          <button class="seg-btn ${lp.bounds ? 'active' : ''}" id="btn-bnd-on">Sınır Aç</button>
+          <button class="seg-btn ${!lp.bounds ? 'active' : ''}" id="btn-bnd-off">Sınırı Kaldır</button>
+        </div>
+        ${lp.bounds ? `
+          <div class="ctrl-label"><span>Sol / Sağ</span><span id="sv-blr">${lp.bounds.left} / ${lp.bounds.right} px</span></div>
+          <div style="display:flex;gap:6px;">
+            <input type="range" id="sin-bl" min="15" max="900" step="5" value="${lp.bounds.left}" style="flex:1;">
+            <input type="range" id="sin-br" min="15" max="900" step="5" value="${lp.bounds.right}" style="flex:1;">
+          </div>
+          <div class="ctrl-label" style="margin-top:4px;"><span>Üst / Alt</span><span id="sv-btb">${lp.bounds.top} / ${lp.bounds.bottom} px</span></div>
+          <div style="display:flex;gap:6px;">
+            <input type="range" id="sin-bt" min="15" max="600" step="5" value="${lp.bounds.top}" style="flex:1;">
+            <input type="range" id="sin-bb" min="15" max="600" step="5" value="${lp.bounds.bottom}" style="flex:1;">
+          </div>
+        ` : ''}
+      </div>
       <div class="ctrl-row">
         <label class="cb-toggle" style="margin:0;"><input type="checkbox" id="sin-lh" ${lp.showHead !== false ? 'checked' : ''}> Başlık Işığı Görünsün</label>
       </div>
@@ -1984,6 +2089,14 @@ function renderSelectionPanel() {
     document.getElementById('sin-lbo').oninput = (e) => { lp.beamOpacity = Number(e.target.value); setDirty(true); document.getElementById('sv-lbo').textContent = `${Math.round(lp.beamOpacity * 100)}%`; };
     document.getElementById('sin-lbs').oninput = (e) => { lp.beamSpread = Number(e.target.value); setDirty(true); document.getElementById('sv-lbs').textContent = `${Math.round(lp.beamSpread * 100)}%`; };
     document.getElementById('sin-lbl').oninput = (e) => { lp.beamLength = Number(e.target.value); setDirty(true); document.getElementById('sv-lbl').textContent = `${Math.round(lp.beamLength * 100)}%`; };
+    document.getElementById('btn-bnd-on').onclick = () => { if (!lp.bounds) { pushUndo(); lp.bounds = getDefaultLampBounds(lp); renderSelectionPanel(); } };
+    document.getElementById('btn-bnd-off').onclick = () => { if (lp.bounds) { pushUndo(); delete lp.bounds; renderSelectionPanel(); } };
+    if (lp.bounds) {
+      document.getElementById('sin-bl').oninput = (e) => { lp.bounds.left = Number(e.target.value); setDirty(true); document.getElementById('sv-blr').textContent = `${lp.bounds.left} / ${lp.bounds.right} px`; };
+      document.getElementById('sin-br').oninput = (e) => { lp.bounds.right = Number(e.target.value); setDirty(true); document.getElementById('sv-blr').textContent = `${lp.bounds.left} / ${lp.bounds.right} px`; };
+      document.getElementById('sin-bt').oninput = (e) => { lp.bounds.top = Number(e.target.value); setDirty(true); document.getElementById('sv-btb').textContent = `${lp.bounds.top} / ${lp.bounds.bottom} px`; };
+      document.getElementById('sin-bb').oninput = (e) => { lp.bounds.bottom = Number(e.target.value); setDirty(true); document.getElementById('sv-btb').textContent = `${lp.bounds.top} / ${lp.bounds.bottom} px`; };
+    }
     document.getElementById('sin-lh').onchange = (e) => { lp.showHead = e.target.checked; setDirty(true); };
     document.getElementById('btn-dup-sel').onclick = duplicateSelected;
     document.getElementById('btn-del-sel').onclick = deleteSelected;
