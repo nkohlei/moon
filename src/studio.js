@@ -61,8 +61,9 @@ const editCtxs  = [null, null, null, null];
 let matPreviewImg = null;
 let assetsLoaded = false;
 
-// Live visible auto-detected windows from backend (can be previewed & imported into editable windows!)
+// Live visible auto-detected windows & auto streetlamps from backend (can be previewed & imported!)
 let autoWindows = [];
+let autoLamps = [];
 
 let project = {
   version: 1,
@@ -93,12 +94,16 @@ const params = {
   winPersistence: 0.85,
   winMullion: true,
   winAngle: 0,
+  winSkewX: 0,
+  winSkewY: 0,
   gridRows: 5,
   gridCols: 4,
   gridFillRatio: 0.52,
   gridLitPct: 68,
   gridMixColors: true,
   gridAngle: 0,
+  gridSkewX: 0,
+  gridSkewY: 0,
   lampColor: 'sodium',
   lampIntensity: 340,
   lampRadiusM: 52,
@@ -211,11 +216,69 @@ function doRedo() {
   showToast('Yinelendi');
 }
 
+function getWindowQuad(w) {
+  const cx = w.x + w.w * 0.5;
+  const cy = w.y + w.h * 0.5;
+  const hw = w.w * 0.5;
+  const hh = w.h * 0.5;
+  const rad = ((w.angle || 0) * Math.PI) / 180;
+  const ca = Math.cos(rad);
+  const sa = Math.sin(rad);
+  const tx = Math.tan((Math.max(-45, Math.min(45, w.skewX || 0)) * Math.PI) / 180);
+  const ty = Math.tan((Math.max(-45, Math.min(45, w.skewY || 0)) * Math.PI) / 180);
+
+  const local = [
+    [-hw - hh * tx, -hh - hw * ty], // 0: TL
+    [ hw - hh * tx, -hh + hw * ty], // 1: TR
+    [ hw + hh * tx,  hh + hw * ty], // 2: BR
+    [-hw + hh * tx,  hh - hw * ty], // 3: BL
+  ];
+  const offs = Array.isArray(w.corners) && w.corners.length === 4 ? w.corners : null;
+  return local.map(([lx, ly], i) => {
+    let wx = cx + lx * ca - ly * sa;
+    let wy = cy + lx * sa + ly * ca;
+    if (offs && offs[i]) {
+      wx += Number(offs[i][0]) || 0;
+      wy += Number(offs[i][1]) || 0;
+    }
+    return { x: wx, y: wy };
+  });
+}
+
+function pointInQuad(px, py, q, pad = 0) {
+  // Signed area check for winding + edge-distance margin
+  let area2 = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i];
+    const b = q[(i + 1) % 4];
+    area2 += a.x * b.y - b.x * a.y;
+  }
+  const sgn = area2 >= 0 ? 1 : -1;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i];
+    const b = q[(i + 1) % 4];
+    const ex = b.x - a.x;
+    const ey = b.y - a.y;
+    const len = Math.max(1e-5, Math.hypot(ex, ey));
+    const nx = (-ey / len) * sgn;
+    const ny = (ex / len) * sgn;
+    if ((px - a.x) * nx + (py - a.y) * ny < -pad) return false;
+  }
+  return true;
+}
+
 function updateStats() {
   document.getElementById('st-win').textContent = project.windows.length;
   const awEl = document.getElementById('st-autowin');
   if (awEl) awEl.textContent = project.includeAutoWindows ? autoWindows.length : 0;
   document.getElementById('st-lamp').textContent = project.streetlamps.length;
+  const alEl = document.getElementById('st-autolamp');
+  if (alEl) {
+    const visibleAutoLamps = autoLamps.filter((l) =>
+      (l.source === 'palandoken' ? project.includePalandokenAutoLamps !== false : project.includeAutoStreets)
+    ).length;
+    alEl.textContent = visibleAutoLamps;
+  }
   document.getElementById('st-alpha').textContent = `${project.alphaStrokes.length}/${project.cloneStrokes.length}`;
 }
 
@@ -417,11 +480,15 @@ async function initStudio() {
     project = { ...project, ...loadedProj };
     syncTogglesFromProject();
 
-    // Load live auto-detected rectangular windows so the user sees ALL currently lit windows!
+    // Load live auto-detected rectangular windows & auto streetlamps!
     try {
       const awResp = await fetch(`/api/studio/auto-windows?t=${Date.now()}`);
       if (awResp.ok) autoWindows = await awResp.json();
     } catch { autoWindows = []; }
+    try {
+      const alResp = await fetch(`/api/studio/auto-lamps?t=${Date.now()}`);
+      if (alResp.ok) autoLamps = await alResp.json();
+    } catch { autoLamps = []; }
 
     const ts = Date.now();
     titleEl.textContent = 'Native 16K Panoramalar Yükleniyor...';
@@ -455,7 +522,7 @@ async function initStudio() {
     rebuildAllEditQuads();
     updateStats();
     overlay.classList.add('hidden');
-    showToast(`Erzurum 16K Stüdyo hazır! (${autoWindows.length} oto + ${project.windows.length} özel pencere)`, 3200);
+    showToast(`Erzurum 16K Stüdyo hazır! (${project.windows.length} pencere, ${project.streetlamps.length}+${autoLamps.length} lamba)`, 3200);
   } catch (err) {
     titleEl.textContent = 'Stüdyo Başlatılamadı';
     subEl.textContent = err.message;
@@ -463,7 +530,7 @@ async function initStudio() {
 }
 
 // =============================================================================
-// ROTATABLE WINDOW RENDERER & MINIMAP
+// PERSPECTIVE / ROTATABLE WINDOW RENDERER & STREETLAMPS (USER + AUTO!)
 // =============================================================================
 function drawWindowList(list, lateNight, isAutoLayer = false) {
   for (const w of list) {
@@ -471,50 +538,60 @@ function drawWindowList(list, lateNight, isAutoLayer = false) {
     const cDef = WINDOW_COLOR_CSS[w.color] || WINDOW_COLOR_CSS.warm_led;
     const [r, g, b] = cDef.rgb;
     const inten = Math.min(1.0, (w.intensity ?? 0.8) * 1.15);
-    const cx = w.x + w.w * 0.5;
-    const cy = w.y + w.h * 0.5;
-    const pc = worldToScreen(cx, cy);
-    const pw = Math.max(1.6, w.w * cam.zoom);
-    const ph = Math.max(1.6, w.h * cam.zoom);
-    const rad = ((w.angle || 0) * Math.PI) / 180;
-    const diag = Math.hypot(pw, ph) * 0.6;
-    if (pc.x + diag < -10 || pc.x - diag > viewW + 10 || pc.y + diag < -10 || pc.y - diag > viewH + 10) continue;
+
+    const q = getWindowQuad(w);
+    const sp = q.map((pt) => worldToScreen(pt.x, pt.y));
+    const minX = Math.min(sp[0].x, sp[1].x, sp[2].x, sp[3].x);
+    const maxX = Math.max(sp[0].x, sp[1].x, sp[2].x, sp[3].x);
+    const minY = Math.min(sp[0].y, sp[1].y, sp[2].y, sp[3].y);
+    const maxY = Math.max(sp[0].y, sp[1].y, sp[2].y, sp[3].y);
+    if (maxX < -10 || minX > viewW + 10 || maxY < -10 || minY > viewH + 10) continue;
+
+    const pw = Math.hypot(sp[1].x - sp[0].x, sp[1].y - sp[0].y);
+    const ph = Math.hypot(sp[3].x - sp[0].x, sp[3].y - sp[0].y);
 
     ctx.save();
-    ctx.translate(pc.x, pc.y);
-    if (rad !== 0) ctx.rotate(rad);
+    ctx.beginPath();
+    ctx.moveTo(sp[0].x, sp[0].y);
+    ctx.lineTo(sp[1].x, sp[1].y);
+    ctx.lineTo(sp[2].x, sp[2].y);
+    ctx.lineTo(sp[3].x, sp[3].y);
+    ctx.closePath();
 
     if (viewMode === 'evening' || viewMode === 'night') {
       ctx.shadowColor = `rgba(${r}, ${g}, ${b}, ${0.65 * inten})`;
       ctx.shadowBlur = Math.max(4, Math.min(18, pw * 0.6));
       ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${Math.min(1, 0.94 * inten)})`;
-      ctx.fillRect(-pw * 0.5, -ph * 0.5, pw, ph);
+      ctx.fill();
       ctx.shadowBlur = 0;
       if (w.mullion && pw >= 9 && ph >= 10) {
-        ctx.fillStyle = 'rgba(20, 16, 12, 0.65)';
-        ctx.fillRect(-0.6, -ph * 0.5, 1.2, ph);
+        const tmX = 0.5 * (sp[0].x + sp[1].x), tmY = 0.5 * (sp[0].y + sp[1].y);
+        const bmX = 0.5 * (sp[3].x + sp[2].x), bmY = 0.5 * (sp[3].y + sp[2].y);
+        ctx.strokeStyle = 'rgba(20, 16, 12, 0.68)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(tmX, tmY); ctx.lineTo(bmX, bmY); ctx.stroke();
       }
       if (isAutoLayer && showGuides) {
         ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
         ctx.lineWidth = 0.8;
         ctx.setLineDash([2, 2]);
-        ctx.strokeRect(-pw * 0.5, -ph * 0.5, pw, ph);
+        ctx.stroke();
       }
     } else if (showGuides) {
       ctx.fillStyle = isAutoLayer ? `rgba(${r}, ${g}, ${b}, 0.28)` : `rgba(${r}, ${g}, ${b}, 0.46)`;
-      ctx.fillRect(-pw * 0.5, -ph * 0.5, pw, ph);
+      ctx.fill();
       ctx.strokeStyle = isAutoLayer ? 'rgba(125, 211, 252, 0.82)' : cDef.hex;
       ctx.lineWidth = isAutoLayer ? 1.0 : 1.3;
       if (isAutoLayer) ctx.setLineDash([3, 2]);
-      ctx.strokeRect(-pw * 0.5, -ph * 0.5, pw, ph);
+      ctx.stroke();
     }
     ctx.restore();
   }
 }
 
-function drawStreetlamps() {
+function drawLampSet(lamps, isAutoLayer = false) {
   const isNight = viewMode === 'evening' || viewMode === 'night';
-  for (const lp of project.streetlamps) {
+  for (const lp of lamps) {
     const cDef = LAMP_COLOR_CSS[lp.color] || LAMP_COLOR_CSS.sodium;
     const [r, g, b] = cDef.rgb;
     const hp = worldToScreen(lp.headX, lp.headY);
@@ -522,8 +599,8 @@ function drawStreetlamps() {
     if (Math.max(hp.x, gp.x) < -240 || Math.min(hp.x, gp.x) > viewW + 240) continue;
 
     if (isNight) {
-      const radPx = Math.max(24, (lp.radiusM || 50) * 1.65 * cam.zoom);
-      const spillAlpha = Math.min(0.75, ((lp.intensity || 300) / 520) * 0.52);
+      const radPx = Math.max(18, (lp.radiusM || 50) * (isAutoLayer ? 1.15 : 1.65) * cam.zoom);
+      const spillAlpha = Math.min(0.75, ((lp.intensity || 300) / 520) * (isAutoLayer ? 0.34 : 0.52));
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       ctx.translate(gp.x, gp.y);
@@ -536,7 +613,7 @@ function drawStreetlamps() {
       ctx.beginPath(); ctx.arc(0, 0, radPx, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
 
-      if ((lp.wallSpill ?? 0.34) > 0.04) {
+      if (!isAutoLayer && (lp.wallSpill ?? 0.34) > 0.04) {
         const wr = radPx * 0.65;
         const wa = spillAlpha * Math.min(1, (lp.wallSpill ?? 0.34) * 1.3) * 0.45;
         ctx.save();
@@ -552,39 +629,67 @@ function drawStreetlamps() {
       if (lp.showHead !== false) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
-        const hr = Math.max(2.5, Math.min(14, 5.5 * cam.zoom));
-        const hg = ctx.createRadialGradient(hp.x, hp.y, 0, hp.x, hp.y, hr * 2.8);
+        const hr = Math.max(2.0, Math.min(14, (isAutoLayer ? 3.5 : 5.5) * cam.zoom));
+        const hg = ctx.createRadialGradient(hp.x, hp.y, 0, hp.x, hp.y, hr * 2.6);
         hg.addColorStop(0.0, '#fff');
-        hg.addColorStop(0.32, `rgba(${r}, ${g}, ${b}, 0.92)`);
+        hg.addColorStop(0.32, `rgba(${r}, ${g}, ${b}, 0.90)`);
         hg.addColorStop(1.0, 'rgba(0,0,0,0)');
         ctx.fillStyle = hg;
-        ctx.beginPath(); ctx.arc(hp.x, hp.y, hr * 2.8, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(hp.x, hp.y, hr * 2.6, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
     }
 
     if (showGuides) {
-      const isSel = selected && selected.kind === 'lamp' && selected.id === lp.id;
+      const isSel = !isAutoLayer && selected && selected.kind === 'lamp' && selected.id === lp.id;
       ctx.save();
-      ctx.strokeStyle = isSel ? '#38bdf8' : 'rgba(251, 191, 36, 0.72)';
-      ctx.lineWidth = isSel ? 2.0 : 1.1;
-      ctx.setLineDash([4, 3]);
-      ctx.beginPath(); ctx.moveTo(hp.x, hp.y); ctx.lineTo(gp.x, gp.y); ctx.stroke();
-      ctx.setLineDash([]);
+      if (isAutoLayer) {
+        ctx.strokeStyle = 'rgba(45, 212, 191, 0.52)';
+        ctx.lineWidth = 0.9;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath(); ctx.moveTo(hp.x, hp.y); ctx.lineTo(gp.x, gp.y); ctx.stroke();
+        ctx.setLineDash([]);
 
-      ctx.fillStyle = lp.showHead !== false ? cDef.hex : '#64748b';
-      ctx.beginPath(); ctx.arc(hp.x, hp.y, isSel ? 6 : 4.2, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = isSel ? '#fff' : '#0b0d12';
-      ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.fillStyle = lp.source === 'palandoken' ? '#f59e0b' : '#2dd4bf';
+        ctx.beginPath(); ctx.arc(hp.x, hp.y, 3.0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(11, 13, 18, 0.85)'; ctx.lineWidth = 1.0; ctx.stroke();
 
-      ctx.fillStyle = isSel ? '#38bdf8' : '#fbbf24';
-      ctx.beginPath();
-      ctx.moveTo(gp.x, gp.y - 4.5); ctx.lineTo(gp.x + 4.5, gp.y);
-      ctx.lineTo(gp.x, gp.y + 4.5); ctx.lineTo(gp.x - 4.5, gp.y);
-      ctx.closePath(); ctx.fill();
+        ctx.fillStyle = 'rgba(45, 212, 191, 0.82)';
+        ctx.beginPath();
+        ctx.moveTo(gp.x, gp.y - 3.2); ctx.lineTo(gp.x + 3.2, gp.y);
+        ctx.lineTo(gp.x, gp.y + 3.2); ctx.lineTo(gp.x - 3.2, gp.y);
+        ctx.closePath(); ctx.fill();
+      } else {
+        ctx.strokeStyle = isSel ? '#38bdf8' : 'rgba(251, 191, 36, 0.72)';
+        ctx.lineWidth = isSel ? 2.0 : 1.1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath(); ctx.moveTo(hp.x, hp.y); ctx.lineTo(gp.x, gp.y); ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = lp.showHead !== false ? cDef.hex : '#64748b';
+        ctx.beginPath(); ctx.arc(hp.x, hp.y, isSel ? 6 : 4.2, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = isSel ? '#fff' : '#0b0d12';
+        ctx.lineWidth = 1.5; ctx.stroke();
+
+        ctx.fillStyle = isSel ? '#38bdf8' : '#fbbf24';
+        ctx.beginPath();
+        ctx.moveTo(gp.x, gp.y - 4.5); ctx.lineTo(gp.x + 4.5, gp.y);
+        ctx.lineTo(gp.x, gp.y + 4.5); ctx.lineTo(gp.x - 4.5, gp.y);
+        ctx.closePath(); ctx.fill();
+      }
       ctx.restore();
     }
   }
+}
+
+function drawStreetlamps() {
+  if (autoLamps.length) {
+    const activeAuto = autoLamps.filter((l) =>
+      (l.source === 'palandoken' ? project.includePalandokenAutoLamps !== false : project.includeAutoStreets)
+    );
+    if (activeAuto.length) drawLampSet(activeAuto, true);
+  }
+  drawLampSet(project.streetlamps, false);
 }
 
 function drawMinimap() {
@@ -594,10 +699,16 @@ function drawMinimap() {
   miniCtx.clearRect(0, 0, mw, mh);
   miniCtx.drawImage(miniThumbCanvas, 0, 0, mw, mh);
 
-  // Subtle amber dots for windows & streetlamps
+  // Subtle amber dots for windows & streetlamps (plus teal dots for visible auto lamps)
   miniCtx.fillStyle = 'rgba(255, 210, 110, 0.85)';
   for (const w of project.windows) {
     miniCtx.fillRect((w.x / W16) * mw, (w.y / STUDIO_H) * mh, 1.5, 1.5);
+  }
+  if (project.includeAutoStreets && autoLamps.length) {
+    miniCtx.fillStyle = 'rgba(45, 212, 191, 0.7)';
+    for (const l of autoLamps) {
+      miniCtx.fillRect((l.groundX / W16) * mw, (l.groundY / STUDIO_H) * mh, 1.5, 1.5);
+    }
   }
   miniCtx.fillStyle = 'rgba(255, 140, 40, 0.9)';
   for (const l of project.streetlamps) {
@@ -698,41 +809,57 @@ function renderFrame() {
     ctx.restore();
   }
 
-  // Selected Window Highlight + Resize Handle + Rotation Handle!
+  // Selected Window Highlight + 4 Free-Perspective Corner Handles + Rotation Handle!
   if (selected && selected.kind === 'window') {
     const w = project.windows.find((it) => it.id === selected.id);
     if (w) {
-      const cx = w.x + w.w * 0.5;
-      const cy = w.y + w.h * 0.5;
-      const pc = worldToScreen(cx, cy);
-      const pw = w.w * cam.zoom;
-      const ph = w.h * cam.zoom;
-      const rad = ((w.angle || 0) * Math.PI) / 180;
+      const q = getWindowQuad(w);
+      const sp = q.map((pt) => worldToScreen(pt.x, pt.y));
 
       ctx.save();
-      ctx.translate(pc.x, pc.y);
-      if (rad !== 0) ctx.rotate(rad);
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2;
-      ctx.strokeRect(-pw * 0.5 - 1, -ph * 0.5 - 1, pw + 2, ph + 2);
+      ctx.beginPath();
+      ctx.moveTo(sp[0].x, sp[0].y);
+      ctx.lineTo(sp[1].x, sp[1].y);
+      ctx.lineTo(sp[2].x, sp[2].y);
+      ctx.lineTo(sp[3].x, sp[3].y);
+      ctx.closePath();
+      ctx.stroke();
 
-      // Resize handle (bottom-right)
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(pw * 0.5 - 4.5, ph * 0.5 - 4.5, 9, 9);
+      // 4 Free-Perspective Corner Handles (drag ANY corner to warp into a trapezoid/quad!)
+      for (let ci = 0; ci < 4; ci++) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(sp[ci].x - 4.5, sp[ci].y - 4.5, 9, 9);
+        ctx.strokeStyle = '#0b0d12';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(sp[ci].x - 4.5, sp[ci].y - 4.5, 9, 9);
+      }
 
-      // Rotation handle stem + circle (top-center, 22px above top edge!)
-      const rotY = -ph * 0.5 - 22;
-      ctx.beginPath(); ctx.moveTo(0, -ph * 0.5); ctx.lineTo(0, rotY); ctx.stroke();
+      // Rotation handle stem + circle (22px perpendicular above top edge midpoint!)
+      const tmX = 0.5 * (sp[0].x + sp[1].x);
+      const tmY = 0.5 * (sp[0].y + sp[1].y);
+      const tx = sp[1].x - sp[0].x;
+      const ty = sp[1].y - sp[0].y;
+      const tlen = Math.max(1e-4, Math.hypot(tx, ty));
+      // Outward upward normal for top edge TL->TR in screen space (y-down) is (+ty, -tx) / tlen
+      const rotX = tmX + (ty / tlen) * 22;
+      const rotY = tmY + (-tx / tlen) * 22;
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(tmX, tmY); ctx.lineTo(rotX, rotY); ctx.stroke();
       ctx.fillStyle = '#fbbf24';
-      ctx.beginPath(); ctx.arc(0, rotY, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(rotX, rotY, 5.5, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = '#0b0d12'; ctx.lineWidth = 1.4; ctx.stroke();
 
-      if (Math.abs(w.angle || 0) > 0.05) {
+      if (Math.abs(w.angle || 0) > 0.05 || Math.abs(w.skewY || 0) > 0.05 || Math.abs(w.skewX || 0) > 0.05) {
+        const badge = `${(w.angle || 0).toFixed(0)}°${(w.skewY || 0) ? ` · Y${w.skewY}°` : ''}${(w.skewX || 0) ? ` · X${w.skewX}°` : ''}`;
         ctx.fillStyle = 'rgba(11, 13, 18, 0.85)';
-        ctx.fillRect(10, rotY - 9, 40, 16);
+        ctx.fillRect(rotX + 10, rotY - 9, badge.length * 6.2 + 8, 16);
         ctx.fillStyle = '#fbbf24';
         ctx.font = '700 10px Segoe UI, sans-serif';
-        ctx.fillText(`${(w.angle || 0).toFixed(1)}°`, 13, rotY + 3);
+        ctx.fillText(badge, rotX + 13, rotY + 3);
       }
       ctx.restore();
     }
@@ -826,7 +953,7 @@ function renderFrame() {
 }
 
 // =============================================================================
-// GRID GENERATOR (WITH TILT ANGLE SUPPORT!)
+// GRID GENERATOR (WITH TILT ANGLE + PERSPECTIVE SKEW X/Y SUPPORT!)
 // =============================================================================
 function regeneratePendingGrid() {
   if (!pendingGrid) return;
@@ -840,6 +967,8 @@ function regeneratePendingGrid() {
   const winW = Math.max(2, cellW * ratio);
   const winH = Math.max(2, cellH * ratio);
   const gRad = (params.gridAngle * Math.PI) / 180;
+  const gTx = Math.tan((params.gridSkewX * Math.PI) / 180);
+  const gTy = Math.tan((params.gridSkewY * Math.PI) / 180);
   const cxAll = x + w * 0.5;
   const cyAll = y + h * 0.5;
 
@@ -851,9 +980,11 @@ function regeneratePendingGrid() {
       const colKey = params.gridMixColors
         ? mixPalette[Math.floor(Math.random() * mixPalette.length)]
         : params.winColor;
-      // Rotate grid cell center around the grid's bounding center so entire facade tilts smoothly!
-      const lx = (c + 0.5) * cellW - w * 0.5;
-      const ly = (r + 0.5) * cellH - h * 0.5;
+      // Apply perspective shear + rotation to every cell center so entire apartment facade aligns cleanly!
+      const lx0 = (c + 0.5) * cellW - w * 0.5;
+      const ly0 = (r + 0.5) * cellH - h * 0.5;
+      const lx = lx0 + ly0 * gTx;
+      const ly = ly0 + lx0 * gTy;
       const rx = cxAll + lx * Math.cos(gRad) - ly * Math.sin(gRad);
       const ry = cyAll + lx * Math.sin(gRad) + ly * Math.cos(gRad);
       items.push({
@@ -863,6 +994,8 @@ function regeneratePendingGrid() {
         w: Math.round(winW),
         h: Math.round(winH),
         angle: Number(params.gridAngle.toFixed(1)),
+        skewX: Number(params.gridSkewX.toFixed(1)),
+        skewY: Number(params.gridSkewY.toFixed(1)),
         color: colKey,
         intensity: Number((params.winIntensity * (0.78 + Math.random() * 0.36)).toFixed(2)),
         persistence: Number((0.35 + Math.random() * 0.65).toFixed(2)),
@@ -871,7 +1004,7 @@ function regeneratePendingGrid() {
     }
   }
   pendingGrid.items = items;
-  showFloatingAction(`Izgara Önizleme: ${items.length} pencere (${rows}×${cols}, ${params.gridAngle}°)`);
+  showFloatingAction(`Izgara Önizleme: ${items.length} pencere (${rows}×${cols}, ${params.gridAngle}°, Y:${params.gridSkewY}°)`);
 }
 
 function commitPendingGrid() {
@@ -927,33 +1060,33 @@ function hideFloatingAction() {
 }
 
 // =============================================================================
-// HIT TESTING (WITH ROTATED WINDOW HANDLE & ROTATED BOX!)
+// HIT TESTING (WITH 4 FREE-PERSPECTIVE CORNER HANDLES + ROTATION HANDLE + QUAD TEST!)
 // =============================================================================
 function hitTest(wx, wy, sx, sy) {
   const tol = 10 / cam.zoom;
 
-  // 1. Check selected window's Rotation Handle & Resize Handle in exact screen space!
+  // 1. Check selected window's Rotation Handle & 4 Corner Handles in exact screen space!
   if (selected && selected.kind === 'window') {
     const w = project.windows.find((it) => it.id === selected.id);
     if (w) {
-      const cx = w.x + w.w * 0.5;
-      const cy = w.y + w.h * 0.5;
-      const pc = worldToScreen(cx, cy);
-      const pw = w.w * cam.zoom;
-      const ph = w.h * cam.zoom;
-      const rad = ((w.angle || 0) * Math.PI) / 180;
-      const dx = sx - pc.x;
-      const dy = sy - pc.y;
-      const lx = dx * Math.cos(-rad) - dy * Math.sin(-rad);
-      const ly = dx * Math.sin(-rad) + dy * Math.cos(-rad);
+      const q = getWindowQuad(w);
+      const sp = q.map((pt) => worldToScreen(pt.x, pt.y));
 
-      // Rotation handle at (0, -ph*0.5 - 22)
-      if (Math.hypot(lx - 0, ly - (-ph * 0.5 - 22)) <= 11) {
+      const tmX = 0.5 * (sp[0].x + sp[1].x);
+      const tmY = 0.5 * (sp[0].y + sp[1].y);
+      const tx = sp[1].x - sp[0].x;
+      const ty = sp[1].y - sp[0].y;
+      const tlen = Math.max(1e-4, Math.hypot(tx, ty));
+      const rotX = tmX + (ty / tlen) * 22;
+      const rotY = tmY + (-tx / tlen) * 22;
+
+      if (Math.hypot(sx - rotX, sy - rotY) <= 11) {
         return { kind: 'window', id: w.id, part: 'rotate' };
       }
-      // Resize handle at (+pw*0.5, +ph*0.5)
-      if (Math.hypot(lx - pw * 0.5, ly - ph * 0.5) <= 11) {
-        return { kind: 'window', id: w.id, part: 'resize' };
+      for (let ci = 0; ci < 4; ci++) {
+        if (Math.hypot(sx - sp[ci].x, sy - sp[ci].y) <= 10) {
+          return { kind: 'window', id: w.id, part: `corner-${ci}`, cornerIdx: ci };
+        }
       }
     }
   }
@@ -965,17 +1098,11 @@ function hitTest(wx, wy, sx, sy) {
     if (Math.hypot(wx - lp.groundX, wy - lp.groundY) <= tol) return { kind: 'lamp', id: lp.id, part: 'ground' };
   }
 
-  // 3. Windows (exact inverse-rotated box test!)
+  // 3. Windows (exact arbitrary convex quad hit test!)
   for (let i = project.windows.length - 1; i >= 0; i--) {
     const w = project.windows[i];
-    const cx = w.x + w.w * 0.5;
-    const cy = w.y + w.h * 0.5;
-    const rad = -((w.angle || 0) * Math.PI) / 180;
-    const dx = wx - cx;
-    const dy = wy - cy;
-    const lx = dx * Math.cos(rad) - dy * Math.sin(rad);
-    const ly = dx * Math.sin(rad) + dy * Math.cos(rad);
-    if (Math.abs(lx) <= w.w * 0.5 + tol * 0.35 && Math.abs(ly) <= w.h * 0.5 + tol * 0.35) {
+    const q = getWindowQuad(w);
+    if (pointInQuad(wx, wy, q, tol * 0.35)) {
       return { kind: 'window', id: w.id, part: 'body' };
     }
   }
@@ -991,7 +1118,12 @@ function duplicateSelected() {
   if (selected.kind === 'window') {
     const w = project.windows.find((it) => it.id === selected.id);
     if (!w) return;
-    const copy = { ...w, id: nextId('win'), x: w.x + Math.max(8, Math.round(w.w + 6)) };
+    const copy = {
+      ...w,
+      corners: Array.isArray(w.corners) ? w.corners.map((c) => [...c]) : undefined,
+      id: nextId('win'),
+      x: w.x + Math.max(8, Math.round(w.w + 6)),
+    };
     project.windows.push(copy);
     selected = { kind: 'window', id: copy.id };
   } else if (selected.kind === 'lamp') {
@@ -1072,13 +1204,21 @@ canvas.addEventListener('mousedown', (e) => {
       // Alt + Drag duplicates the clicked object right under your cursor!
       if (e.altKey && hit.part === 'body' && hit.kind === 'window') {
         pushUndo();
-        const copy = { ...obj, id: nextId('win') };
+        const copy = {
+          ...obj,
+          corners: Array.isArray(obj.corners) ? obj.corners.map((c) => [...c]) : undefined,
+          id: nextId('win'),
+        };
         project.windows.push(copy);
         obj = copy;
         selected = { kind: 'window', id: copy.id };
         hit.id = copy.id;
       }
-      dragMoveObj = { kind: hit.kind, id: hit.id, part: hit.part, startWX: wp.x, startWY: wp.y, orig: { ...obj }, pushed: e.altKey };
+      const origCopy = {
+        ...obj,
+        corners: Array.isArray(obj.corners) ? obj.corners.map((c) => [...c]) : [[0, 0], [0, 0], [0, 0], [0, 0]],
+      };
+      dragMoveObj = { kind: hit.kind, id: hit.id, part: hit.part, cornerIdx: hit.cornerIdx, startWX: wp.x, startWY: wp.y, orig: origCopy, pushed: e.altKey };
       renderSelectionPanel();
     } else {
       selected = null;
@@ -1212,12 +1352,21 @@ window.addEventListener('mousemove', (e) => {
           const aLabel = document.getElementById('sv-wa');
           if (aSlider) aSlider.value = w.angle;
           if (aLabel) aLabel.textContent = `${w.angle}°`;
-        } else if (dragMoveObj.part === 'resize') {
-          const rad = -((w.angle || 0) * Math.PI) / 180;
-          const ldx = dx * Math.cos(rad) - dy * Math.sin(rad);
-          const ldy = dx * Math.sin(rad) + dy * Math.cos(rad);
-          w.w = Math.max(2, Math.round(dragMoveObj.orig.w + ldx));
-          w.h = Math.max(2, Math.round(dragMoveObj.orig.h + ldy));
+        } else if (dragMoveObj.part && dragMoveObj.part.startsWith('corner-')) {
+          const ci = dragMoveObj.cornerIdx;
+          if (!e.shiftKey && ci === 2 && !w.corners && !w.skewX && !w.skewY && !w.angle) {
+            // Fast rectangular resize when dragging bottom-right corner on a plain rectangle (hold Shift to warp perspective freely!)
+            w.w = Math.max(2, Math.round(dragMoveObj.orig.w + dx));
+            w.h = Math.max(2, Math.round(dragMoveObj.orig.h + dy));
+          } else {
+            // Free 4-corner perspective warp (trapezoid / yamuk pencere)!
+            const baseC = dragMoveObj.orig.corners.map((c) => [...c]);
+            baseC[ci] = [
+              Number((baseC[ci][0] + dx).toFixed(1)),
+              Number((baseC[ci][1] + dy).toFixed(1)),
+            ];
+            w.corners = baseC;
+          }
         } else {
           w.x = Math.round(dragMoveObj.orig.x + dx);
           w.y = Math.round(dragMoveObj.orig.y + dy);
@@ -1296,6 +1445,8 @@ window.addEventListener('mouseup', () => {
           id: nextId('win'),
           x, y, w, h,
           angle: Number(params.winAngle.toFixed(1)),
+          skewX: Number(params.winSkewX.toFixed(1)),
+          skewY: Number(params.winSkewY.toFixed(1)),
           color: params.winColor,
           intensity: params.winIntensity,
           persistence: params.winPersistence,
@@ -1445,7 +1596,7 @@ function renderToolInspector() {
 
   if (activeTool === 'select') {
     bodyEl.innerHTML = `
-      <div class="hint-box">Pencereye tıklayıp <b>taşıyabilir</b>, sağ-alt köşeden <b>boyutlandırabilir</b>, üstteki sarı daireden <b>döndürebilir</b>, <b>Alt+Sürükle</b> veya <b>Ctrl+D</b> ile çoğaltabilirsiniz!</div>
+      <div class="hint-box">Pencereye tıklayıp <b>taşıyabilir</b>, <b>4 mavi köşeden herhangi birini</b> çekip perspektif/yamuk şekil verebilir, üst sarı daireden <b>döndürebilir</b>, <b>Ctrl+D</b> ile çoğaltabilirsiniz!</div>
       ${nightBrightCtrl}
       ${viewMode === 'mat3d' ? `
         <div class="ctrl-row">
@@ -1517,6 +1668,14 @@ function renderToolInspector() {
           <input type="range" id="in-ga" min="-35" max="35" step="0.5" value="${params.gridAngle}">
         </div>
         <div class="ctrl-row">
+          <div class="ctrl-label"><span>Dikey Perspektif (Skew Y)</span><span id="v-gsy">${params.gridSkewY}°</span></div>
+          <input type="range" id="in-gsy" min="-35" max="35" step="0.5" value="${params.gridSkewY}">
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>Yatay Perspektif (Skew X)</span><span id="v-gsx">${params.gridSkewX}°</span></div>
+          <input type="range" id="in-gsx" min="-35" max="35" step="0.5" value="${params.gridSkewX}">
+        </div>
+        <div class="ctrl-row">
           <div class="ctrl-label"><span>Pencere Doluluk Oranı</span><span id="v-gf">${Math.round(params.gridFillRatio * 100)}%</span></div>
           <input type="range" id="in-gf" min="0.25" max="0.82" step="0.03" value="${params.gridFillRatio}">
         </div>
@@ -1531,6 +1690,14 @@ function renderToolInspector() {
         <div class="ctrl-row">
           <div class="ctrl-label"><span>Varsayılan Döndürme Açısı</span><span id="v-wa">${params.winAngle}°</span></div>
           <input type="range" id="in-wa" min="-45" max="45" step="0.5" value="${params.winAngle}">
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>Dikey Perspektif (Skew Y)</span><span id="v-wsy">${params.winSkewY}°</span></div>
+          <input type="range" id="in-wsy" min="-35" max="35" step="0.5" value="${params.winSkewY}">
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-label"><span>Yatay Perspektif (Skew X)</span><span id="v-wsx">${params.winSkewX}°</span></div>
+          <input type="range" id="in-wsx" min="-35" max="35" step="0.5" value="${params.winSkewX}">
         </div>
       `}
       <div class="ctrl-row">
@@ -1562,11 +1729,15 @@ function renderToolInspector() {
       document.getElementById('in-gr').oninput = (e) => { params.gridRows = Number(e.target.value); document.getElementById('v-gr').textContent = params.gridRows; regeneratePendingGrid(); };
       document.getElementById('in-gc').oninput = (e) => { params.gridCols = Number(e.target.value); document.getElementById('v-gc').textContent = params.gridCols; regeneratePendingGrid(); };
       document.getElementById('in-ga').oninput = (e) => { params.gridAngle = Number(e.target.value); document.getElementById('v-ga').textContent = `${params.gridAngle}°`; regeneratePendingGrid(); };
+      document.getElementById('in-gsy').oninput = (e) => { params.gridSkewY = Number(e.target.value); document.getElementById('v-gsy').textContent = `${params.gridSkewY}°`; regeneratePendingGrid(); };
+      document.getElementById('in-gsx').oninput = (e) => { params.gridSkewX = Number(e.target.value); document.getElementById('v-gsx').textContent = `${params.gridSkewX}°`; regeneratePendingGrid(); };
       document.getElementById('in-gf').oninput = (e) => { params.gridFillRatio = Number(e.target.value); document.getElementById('v-gf').textContent = `${Math.round(params.gridFillRatio * 100)}%`; regeneratePendingGrid(); };
       document.getElementById('in-gl').oninput = (e) => { params.gridLitPct = Number(e.target.value); document.getElementById('v-gl').textContent = `${params.gridLitPct}%`; regeneratePendingGrid(); };
       document.getElementById('in-gmix').onchange = (e) => { params.gridMixColors = e.target.checked; regeneratePendingGrid(); };
     } else {
       document.getElementById('in-wa').oninput = (e) => { params.winAngle = Number(e.target.value); document.getElementById('v-wa').textContent = `${params.winAngle}°`; };
+      document.getElementById('in-wsy').oninput = (e) => { params.winSkewY = Number(e.target.value); document.getElementById('v-wsy').textContent = `${params.winSkewY}°`; };
+      document.getElementById('in-wsx').oninput = (e) => { params.winSkewX = Number(e.target.value); document.getElementById('v-wsx').textContent = `${params.winSkewX}°`; };
     }
   } else if (activeTool === 'lamp') {
     bodyEl.innerHTML = `
@@ -1629,16 +1800,27 @@ function renderSelectionPanel() {
     if (!w) { sec.style.display = 'none'; return; }
     sec.style.display = 'block';
     const ang = w.angle || 0;
+    const skX = w.skewX || 0;
+    const skY = w.skewY || 0;
     body.innerHTML = `
       <div class="ctrl-row"><div class="ctrl-label"><span>Boyut</span><span>${w.w} × ${w.h} px</span></div></div>
+      <div class="hint-box" style="margin-bottom:8px;">4 mavi köşeyi ayrı ayrı sürükleyip <b>yamuk/perspektif</b> yapabilirsiniz (sağ-alt köşede yamultmak için <b>Shift + Sürükle</b>).</div>
       <div class="ctrl-row">
         <div class="ctrl-label"><span>Döndürme Açısı (, / .)</span><span id="sv-wa">${ang}°</span></div>
         <input type="range" id="sin-wa" min="-45" max="45" step="0.5" value="${ang}">
       </div>
       <div class="ctrl-row">
+        <div class="ctrl-label"><span>Dikey Perspektif (Skew Y)</span><span id="sv-wsy">${skY}°</span></div>
+        <input type="range" id="sin-wsy" min="-35" max="35" step="0.5" value="${skY}">
+      </div>
+      <div class="ctrl-row">
+        <div class="ctrl-label"><span>Yatay Perspektif (Skew X)</span><span id="sv-wsx">${skX}°</span></div>
+        <input type="range" id="sin-wsx" min="-35" max="35" step="0.5" value="${skX}">
+      </div>
+      <div class="ctrl-row">
         <div class="seg-row">
           <button class="seg-btn" id="btn-rot-m5">-5°</button>
-          <button class="seg-btn" id="btn-rot-0">0° Sıfırla</button>
+          <button class="seg-btn" id="btn-rot-0">◻️ Düzelt</button>
           <button class="seg-btn" id="btn-rot-p5">+5°</button>
         </div>
       </div>
@@ -1664,8 +1846,10 @@ function renderSelectionPanel() {
       </div>
     `;
     document.getElementById('sin-wa').oninput = (e) => { w.angle = Number(e.target.value); setDirty(true); document.getElementById('sv-wa').textContent = `${w.angle}°`; };
+    document.getElementById('sin-wsy').oninput = (e) => { w.skewY = Number(e.target.value); setDirty(true); document.getElementById('sv-wsy').textContent = `${w.skewY}°`; };
+    document.getElementById('sin-wsx').oninput = (e) => { w.skewX = Number(e.target.value); setDirty(true); document.getElementById('sv-wsx').textContent = `${w.skewX}°`; };
     document.getElementById('btn-rot-m5').onclick = () => rotateSelectedBy(-5);
-    document.getElementById('btn-rot-0').onclick = () => { pushUndo(); w.angle = 0; renderSelectionPanel(); };
+    document.getElementById('btn-rot-0').onclick = () => { pushUndo(); w.angle = 0; w.skewX = 0; w.skewY = 0; delete w.corners; renderSelectionPanel(); showToast('Pencere düz dikdörtgene sıfırlandı'); };
     document.getElementById('btn-rot-p5').onclick = () => rotateSelectedBy(5);
     body.querySelectorAll('[data-swc]').forEach((b) => { b.onclick = () => { pushUndo(); w.color = b.dataset.swc; renderSelectionPanel(); }; });
     document.getElementById('sin-wi').oninput = (e) => { w.intensity = Number(e.target.value); setDirty(true); document.getElementById('sv-wi').textContent = `${Math.round(w.intensity * 100)}%`; };
@@ -1771,7 +1955,10 @@ async function triggerBake(mode) {
         pill.textContent = '✓ Projeye Uygulandı!';
         try {
           const awResp = await fetch(`/api/studio/auto-windows?t=${Date.now()}`);
-          if (awResp.ok) { autoWindows = await awResp.json(); updateStats(); }
+          if (awResp.ok) autoWindows = await awResp.json();
+          const alResp = await fetch(`/api/studio/auto-lamps?t=${Date.now()}`);
+          if (alResp.ok) autoLamps = await alResp.json();
+          updateStats();
         } catch {}
         showToast('16K Bake tamamlandı! "Teleskopta Gör" ile sonucu görebilirsiniz.', 4500);
       } else if (st.status === 'error') {
@@ -1809,18 +1996,34 @@ document.querySelectorAll('.jump-btn').forEach((b) => {
 
 document.getElementById('chk-show-guides').onchange = (e) => { showGuides = e.target.checked; };
 document.getElementById('chk-auto-windows').onchange = (e) => { pushUndo(); project.includeAutoWindows = e.target.checked; updateStats(); };
-document.getElementById('chk-auto-streets').onchange = (e) => { pushUndo(); project.includeAutoStreets = e.target.checked; };
+document.getElementById('chk-auto-streets').onchange = (e) => { pushUndo(); project.includeAutoStreets = e.target.checked; updateStats(); };
 
 document.getElementById('btn-import-autowin').onclick = () => {
   if (!autoWindows.length) return showToast('İçe aktarılacak otomatik pencere bulunamadı');
-  if (!confirm(`${autoWindows.length} otomatik pencere düzenlenebilir/döndürülebilir/silinebilir pencerelere dönüştürülsün mü? (Otomatik katman kapatılır)`)) return;
+  if (!confirm(`${autoWindows.length} otomatik pencere düzenlenebilir/perspektif/silinebilir pencerelere dönüştürülsün mü? (Otomatik katman kapatılır)`)) return;
   pushUndo();
-  const imported = autoWindows.map((w) => ({ ...w, id: nextId('win'), angle: w.angle || 0 }));
+  const imported = autoWindows.map((w) => ({ ...w, id: nextId('win'), angle: w.angle || 0, skewX: 0, skewY: 0 }));
   project.windows.push(...imported);
   project.includeAutoWindows = false;
   syncTogglesFromProject();
   updateStats();
   showToast(`${imported.length} pencere düzenlenebilir olarak aktarıldı!`);
+};
+
+document.getElementById('btn-import-autolamp').onclick = () => {
+  const activeAuto = autoLamps.filter((l) =>
+    (l.source === 'palandoken' ? project.includePalandokenAutoLamps !== false : project.includeAutoStreets)
+  );
+  if (!activeAuto.length) return showToast('İçe aktarılacak otomatik sokak lambası bulunamadı');
+  if (!confirm(`${activeAuto.length} otomatik OSM/Palandöken sokak lambası düzenlenebilir/silinebilir lambalara dönüştürülsün mü? (Otomatik OSM/Palandöken katmanı kapatılır)`)) return;
+  pushUndo();
+  const imported = activeAuto.map((l) => ({ ...l, id: nextId('lamp') }));
+  project.streetlamps.push(...imported);
+  project.includeAutoStreets = false;
+  project.includePalandokenAutoLamps = false;
+  syncTogglesFromProject();
+  updateStats();
+  showToast(`${imported.length} otomatik sokak lambası düzenlenebilir olarak aktarıldı!`);
 };
 
 document.getElementById('btn-undo').onclick = doUndo;

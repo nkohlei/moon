@@ -271,14 +271,14 @@ def build_pixel_locked_3d_dsm(dem, osm, calib, alpha_16k, obs_z, road_slope_e, r
         if len(pts) >= 2:
             road_dr.line(pts, fill=255, width=w_px)
 
-    # 2. Merge real OSM buildings STRICTLY BEYOND r > 155m (midground & background city blocks + hotels!)
-    #    Close foreground buildings (r <= 155m) are 100% photo-projected to 0.0 px error below so
-    #    OSM GPS drift NEVER creates floating misaligned shadows near the observer!
+    # 2. Merge real OSM buildings STRICTLY BEYOND r > 290m (far city blocks & mountain resorts!)
+    #    Close & mid-range buildings (r <= 290m, including NW apartments at d ~ 210m!) are NEVER
+    #    allowed to inject GPS-offset OSM footprints onto visible grass/fences (kills phantom 45° shadow bands!).
     b_im = Image.new("F", (N_SZ, N_SZ), 0.0)
     b_dr = ImageDraw.Draw(b_im)
     osm_used = 0
     for b in osm["buildings"]:
-        if b["dist"] < 155.0 or abs(b["cx"]) > HALF + 50 or abs(b["cy"]) > HALF + 50:
+        if b["dist"] < 290.0 or abs(b["cx"]) > HALF + 50 or abs(b["cy"]) > HALF + 50:
             continue
         gz_b = float(sample_dem_with_local_road_plane(
             dem["grid_e"], dem["grid_n"], dem["grid_z"], obs_z, road_slope_e, road_slope_n,
@@ -909,6 +909,26 @@ def main(custom_rgb=None, custom_alpha=None):
     nE, nU, nS, mat_id = refine_normals_coherent_facades(
         rgb_g, alpha_g, clean_alpha_16k, hit_dist, nE, nU, nS, mat_id, calib
     )
+
+    # 4B. IRONCLAD GROUND CARVE-OUT ON 1.5m DSM:
+    #     Wherever ANY verified open ground/road/field pixel (MatID in {0, 1, 4}) actually lands on
+    #     the DSM grid, carve the DSM cleanly back down to bare `terr_z` (with 1-cell = 1.5m safety halo)!
+    #     Makes it mathematically IMPOSSIBLE for any visible grass/fence/road pixel anywhere in 360°
+    #     to ever sit inside an offset 3D building prism and produce a phantom 45° dark shadow stripe!
+    N_SZ = dsm_z.shape[0]
+    g_vis = (alpha_g[::2, ::2] > 30) & ((mat_id[::2, ::2] == 0) | (mat_id[::2, ::2] == 1) | (mat_id[::2, ::2] == 4))
+    gE_v = hitE[::2, ::2][g_vis]
+    gN_v = hitN[::2, ::2][g_vis]
+    in_b = (np.abs(gE_v) < HALF - 3.0) & (np.abs(gN_v) < HALF - 3.0)
+    if in_b.any():
+        gx_c = np.clip(((gE_v[in_b] + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 0, N_SZ - 1)
+        gy_c = np.clip(((gN_v[in_b] + HALF) / (2.0 * HALF) * (N_SZ - 1)).astype(np.int32), 0, N_SZ - 1)
+        carve_m = np.zeros((N_SZ, N_SZ), dtype=np.uint8)
+        carve_m[gy_c, gx_c] = 255
+        carve_m = np.asarray(Image.fromarray(carve_m).filter(ImageFilter.MaxFilter(3)), dtype=np.uint8) > 127
+        carved_cnt = int((carve_m & (dsm_z > terr_z + 0.5)).sum())
+        dsm_z = np.where(carve_m, terr_z, dsm_z)
+        print(f"[DSM GROUND CARVE-OUT] Cleared {carved_cnt} conflicting DSM cells under visible open ground/grass!", flush=True)
 
     # 5. Bake 8-Azimuth Continuous 3D Cast Shadows (shadowA + shadowB) + 3D AO!
     shadowA, shadowB, ao_8k = bake_8az_3d_shadows_and_ao(

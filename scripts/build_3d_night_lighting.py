@@ -206,6 +206,99 @@ def extract_osm_neighborhood_lamps(osm: dict, dem: dict, obs_z: float) -> list:
     return lamps
 
 
+def export_auto_lamps_16k(osm: dict, dem: dict, calib: dict, gbuf: dict) -> list:
+    """
+    Projects ALL automatic OSM neighborhood streetlamps + Palandöken mountain lamps into exact
+    16K Studio coordinates (headX, headY, groundX, groundY) so Studio V3 can display them LIVE
+    and let the user convert them into editable lamps with 1 click!
+    """
+    obs_z = float(gbuf["obs_z"][0])
+    eye_z = obs_z + 2.45
+    hit_dist = gbuf["hit_dist"]  # (1024, 4096)
+    H4, W4 = hit_dist.shape
+    R_EARTH_EFF = 6371000.0 * (7.0 / 6.0)
+
+    yaw_shift = float(calib["yaw_shift_deg"])
+    tilt_mag = math.radians(float(calib["camera_tilt_deg"]))
+    u_ax = math.radians(float(calib["camera_tilt_az_deg"]))
+    sin_u, cos_u = math.sin(u_ax), math.cos(u_ax)
+    sin_t, cos_t = math.sin(tilt_mag), math.cos(tilt_mag)
+
+    def proj_enu_to_16k(e, n, z_abs):
+        r_h = math.hypot(e, n)
+        dz = (z_abs - eye_z) - (r_h * r_h) / (2.0 * R_EARTH_EFF)
+        d3 = max(1e-4, math.sqrt(e * e + n * n + dz * dz))
+        E, N, U = e / d3, n / d3, dz / d3
+        p_par = E * sin_u + N * cos_u
+        p_per = E * cos_u - N * sin_u
+        p_par2 = p_par * cos_t + U * sin_t
+        U2 = -p_par * sin_t + U * cos_t
+        E2 = p_par2 * sin_u + p_per * cos_u
+        N2 = p_par2 * cos_u - p_per * sin_u
+        az2 = (math.degrees(math.atan2(E2, N2)) + yaw_shift) % 360.0
+        el2 = math.degrees(math.asin(max(-1.0, min(1.0, U2))))
+        x16 = (az2 / 360.0) * W16
+        y16_rel = ((90.0 - el2) / 180.0) * H16 - Y_TOP
+        return x16, y16_rel, d3
+
+    exported = []
+    osm_lamps = extract_osm_neighborhood_lamps(osm, dem, obs_z)
+    for idx, (eL, nL, zL, col, inten, rad_m, cpow) in enumerate(osm_lamps):
+        hx, hy, d3 = proj_enu_to_16k(eL, nL, zL)
+        gx, gy, _ = proj_enu_to_16k(eL, nL, zL - 8.5)
+        if gy < 12 or gy >= 1190 or hy < 0 or hy >= 1190:
+            continue
+        x4 = int(np.clip(gx * 0.25, 0, W4 - 1))
+        y4 = int(np.clip(gy * 0.25, 0, H4 - 1))
+        # Skip lamps deeply hidden behind foreground buildings
+        if d3 > float(hit_dist[y4, x4]) + 32.0:
+            continue
+        c_key = "led" if float(col[2]) > 0.7 else "sodium"
+        exported.append({
+            "id": f"auto_osm_{idx + 1}",
+            "name": f"Oto OSM Sokak #{idx + 1}",
+            "source": "osm",
+            "headX": int(round(hx)) % W16,
+            "headY": int(round(hy)),
+            "groundX": int(round(gx)) % W16,
+            "groundY": int(round(gy)),
+            "lampHeightM": 8.5,
+            "color": c_key,
+            "intensity": float(inten),
+            "radiusM": float(rad_m),
+            "conePow": float(cpow),
+            "wallSpill": 0.34,
+            "showHead": False,
+        })
+
+    for idx, (m_az, m_y, m_col, m_int, m_rad) in enumerate(PALANDOKEN_MOUNTAIN_LAMPS):
+        cx = az_to_x16(m_az)
+        cy = int(m_y - Y_TOP)
+        c_key = "led" if float(m_col[2]) > 0.7 else "sodium"
+        exported.append({
+            "id": f"auto_pal_{idx + 1}",
+            "name": f"Oto Palandöken #{idx + 1}",
+            "source": "palandoken",
+            "headX": cx,
+            "headY": cy,
+            "groundX": cx,
+            "groundY": min(1190, cy + 10),
+            "lampHeightM": 12.0,
+            "color": c_key,
+            "intensity": float(m_int),
+            "radiusM": float(m_rad),
+            "conePow": 1.3,
+            "wallSpill": 0.34,
+            "showHead": True,
+        })
+
+    studio_cache_dir = CACHE_DIR / "studio"
+    studio_cache_dir.mkdir(parents=True, exist_ok=True)
+    (studio_cache_dir / "auto_lamps.json").write_text(json.dumps(exported), encoding="utf-8")
+    print(f"[AUTO LAMPS 16K] Exported {len(exported)} visible auto streetlamps to auto_lamps.json", flush=True)
+    return exported
+
+
 def raytrace_3d_streetlamps(gbuf: dict, osm: dict, dem: dict) -> np.ndarray:
     """
     FIX #5 — Full 3D Ray-Traced Neighborhood Streetlamp Solver across ALL verified poles +

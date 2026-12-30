@@ -89,6 +89,19 @@ function erzurumStudioPlugin() {
           return;
         }
 
+        // 1C. GET /api/studio/auto-lamps -> list of projected auto OSM + Palandöken streetlamps (visible & importable!)
+        if (req.method === 'GET' && urlPath === '/api/studio/auto-lamps') {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-store');
+          const alPath = path.join(STUDIO_CACHE, 'auto_lamps.json');
+          if (!fs.existsSync(alPath)) {
+            res.end('[]');
+            return;
+          }
+          res.end(fs.readFileSync(alPath, 'utf-8'));
+          return;
+        }
+
         // 2. GET /api/studio/state -> load studio/project.json
         if (req.method === 'GET' && urlPath === '/api/studio/state') {
           res.setHeader('Content-Type', 'application/json; charset=utf-8');

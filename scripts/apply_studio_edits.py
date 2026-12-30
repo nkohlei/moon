@@ -160,7 +160,15 @@ def prepare_studio_assets():
     m_rgba[alp4 < 25, 3] = 0
     Image.fromarray(m_rgba, mode="RGBA").save(STUDIO_CACHE / "mat_preview.png")
 
-    # 4. Initialize studio/project.json if missing
+    # 4. Export visible auto streetlamps (OSM + Palandöken) for Studio V3 live preview & import!
+    sys.path.insert(0, str(REPO / "scripts"))
+    import build_3d_night_lighting as bnl
+    osm = json.loads((CACHE_DIR / "erzurum_osm.json").read_text())
+    dem = dict(np.load(CACHE_DIR / "erzurum_dem.npz"))
+    calib = json.loads((CACHE_DIR / "camera_calibration.json").read_text())
+    bnl.export_auto_lamps_16k(osm, dem, calib, gbuf)
+
+    # 5. Initialize studio/project.json if missing
     proj_path = STUDIO_DIR / "project.json"
     if not proj_path.exists():
         proj_path.write_text(json.dumps(get_default_project(), indent=2, ensure_ascii=False), encoding="utf-8")
@@ -295,27 +303,72 @@ def apply_alpha_and_clone_edits_16k(base_rgb: np.ndarray, base_alp: np.ndarray, 
     return rgb, alp
 
 
+def compute_window_quad(w_item: dict):
+    """Computes exact 4 world-space 16K corners [TL, TR, BR, BL] including rotation, perspective skew & custom corners."""
+    x0_f = float(w_item.get("x", 0))
+    y0_f = float(w_item.get("y", 0))
+    bw_f = max(2.0, float(w_item.get("w", 8)))
+    bh_f = max(2.0, float(w_item.get("h", 10)))
+    angle_deg = float(w_item.get("angle", 0.0))
+    skew_x_deg = float(np.clip(w_item.get("skewX", 0.0), -45.0, 45.0))
+    skew_y_deg = float(np.clip(w_item.get("skewY", 0.0), -45.0, 45.0))
+    corners_off = w_item.get("corners")
+
+    cx = x0_f + bw_f * 0.5
+    cy = y0_f + bh_f * 0.5
+    hw = bw_f * 0.5
+    hh = bh_f * 0.5
+    rad = math.radians(angle_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+    tx = math.tan(math.radians(skew_x_deg))
+    ty = math.tan(math.radians(skew_y_deg))
+
+    local_pts = [
+        (-hw - hh * tx, -hh - hw * ty),
+        ( hw - hh * tx, -hh + hw * ty),
+        ( hw + hh * tx,  hh + hw * ty),
+        (-hw + hh * tx,  hh - hw * ty),
+    ]
+    quad = []
+    for i, (lx, ly) in enumerate(local_pts):
+        wx = cx + lx * ca - ly * sa
+        wy = cy + lx * sa + ly * ca
+        if corners_off and i < len(corners_off) and len(corners_off[i]) >= 2:
+            wx += float(corners_off[i][0])
+            wy += float(corners_off[i][1])
+        quad.append((wx, wy))
+    return quad
+
+
 def paint_user_windows_16k(em_rgb: np.ndarray, sched_a: np.ndarray, clean_rgb: np.ndarray, windows: list):
     """
-    Paints all user-created razor-crisp architectural windows (including arbitrarily rotated
-    perspective-tilted windows via exact anti-aliased inverse 2D rotation!) at native 16K.
+    Paints all user-created razor-crisp architectural windows (axis-aligned, rotated, skewed,
+    AND arbitrary 4-corner perspective trapezoids!) at native 16K with sub-pixel anti-aliasing.
     """
     if not windows:
         return
-    print(f"[STUDIO BAKE] Painting {len(windows)} user architectural windows (with rotation support) at native 16K...", flush=True)
+    print(f"[STUDIO BAKE] Painting {len(windows)} user architectural windows (incl. perspective quads) at native 16K...", flush=True)
     for w_item in windows:
         x0_f = float(w_item.get("x", 0))
         y0_f = float(w_item.get("y", 0))
         bw_f = max(2.0, float(w_item.get("w", 8)))
         bh_f = max(2.0, float(w_item.get("h", 10)))
         angle_deg = float(w_item.get("angle", 0.0))
+        skew_x_deg = float(w_item.get("skewX", 0.0))
+        skew_y_deg = float(w_item.get("skewY", 0.0))
+        corners_off = w_item.get("corners")
+        has_custom_corners = bool(
+            corners_off
+            and len(corners_off) == 4
+            and any(abs(float(c[0])) > 0.05 or abs(float(c[1])) > 0.05 for c in corners_off)
+        )
 
         col = WINDOW_COLORS.get(w_item.get("color", "warm_led"), WINDOW_COLORS["warm_led"])
         inten = float(np.clip(w_item.get("intensity", 0.78), 0.1, 1.4))
         pers = float(np.clip(w_item.get("persistence", 0.85), 0.1, 1.0))
         use_mullion = bool(w_item.get("mullion", True))
 
-        if abs(angle_deg) <= 0.15:
+        if abs(angle_deg) <= 0.15 and abs(skew_x_deg) <= 0.15 and abs(skew_y_deg) <= 0.15 and not has_custom_corners:
             xa = max(0, int(round(x0_f)))
             ya = max(0, int(round(y0_f)))
             xb = min(W16, int(round(x0_f + bw_f)))
@@ -351,38 +404,63 @@ def paint_user_windows_16k(em_rgb: np.ndarray, sched_a: np.ndarray, clean_rgb: n
                 em_rgb[ya:yb, xa:xb, ch] = np.maximum(em_rgb[ya:yb, xa:xb, ch], val * col[ch])
             sched_a[ya:yb, xa:xb] = np.where(pane > 0.15, np.maximum(sched_a[ya:yb, xa:xb], pers), sched_a[ya:yb, xa:xb])
         else:
-            # Exact anti-aliased rotated architectural window via inverse 2D affine rotation!
-            cx = x0_f + bw_f * 0.5
-            cy = y0_f + bh_f * 0.5
-            rad = math.radians(angle_deg)
-            ca, sa = math.cos(rad), math.sin(rad)
-            hw, hh = bw_f * 0.5, bh_f * 0.5
-            bound_x = abs(hw * ca) + abs(hh * sa) + 2.0
-            bound_y = abs(hw * sa) + abs(hh * ca) + 2.0
-            xa = max(0, int(math.floor(cx - bound_x)))
-            xb = min(W16, int(math.ceil(cx + bound_x)))
-            ya = max(0, int(math.floor(cy - bound_y)))
-            yb = min(BAND_H, int(math.ceil(cy + bound_y)))
+            # Exact sub-pixel anti-aliased arbitrary 4-corner perspective quad rasterizer!
+            q = compute_window_quad(w_item)
+            xs_q = [p[0] for p in q]
+            ys_q = [p[1] for p in q]
+            xa = max(0, int(math.floor(min(xs_q))) - 2)
+            xb = min(W16, int(math.ceil(max(xs_q))) + 2)
+            ya = max(0, int(math.floor(min(ys_q))) - 2)
+            yb = min(BAND_H, int(math.ceil(max(ys_q))) + 2)
             if xb <= xa or yb <= ya:
                 continue
+
+            # Signed shoelace area (screen coords y-down -> positive means clockwise P0->P1->P2->P3)
+            area2 = sum(q[i][0] * q[(i + 1) % 4][1] - q[(i + 1) % 4][0] * q[i][1] for i in range(4))
+            if abs(area2) < 2.0:
+                continue
+            sign_in = 1.0 if area2 > 0 else -1.0
+
             gy_g, gx_g = np.mgrid[ya:yb, xa:xb].astype(np.float32)
-            dx = gx_g + 0.5 - cx
-            dy = gy_g + 0.5 - cy
-            # Local rotated coords (lx, ly)
-            lx = dx * ca + dy * sa
-            ly = -dx * sa + dy * ca
-            # Signed distance inside rectangle with silky 0.9px anti-aliased edge!
-            edge_x = np.clip(hw - np.abs(lx) + 0.45, 0.0, 1.0)
-            edge_y = np.clip(hh - np.abs(ly) + 0.45, 0.0, 1.0)
-            pane = edge_x * edge_y
+            px = gx_g + 0.5
+            py = gy_g + 0.5
+
+            # Exact signed inward distance (in pixels) from all 4 edges: 0=Top, 1=Right, 2=Bottom, 3=Left
+            dists = []
+            for i in range(4):
+                ax, ay = q[i]
+                bx, by = q[(i + 1) % 4]
+                ex, ey = bx - ax, by - ay
+                elen = max(1e-5, math.hypot(ex, ey))
+                # Inward unit normal for CW quad in y-down screen space is (-ey, +ex) / elen
+                nx = (-ey / elen) * sign_in
+                ny = (ex / elen) * sign_in
+                dists.append((px - ax) * nx + (py - ay) * ny)
+
+            d_top, d_right, d_bot, d_left = dists
+            pane = np.minimum(
+                np.minimum(np.clip(d_top + 0.45, 0.0, 1.0), np.clip(d_right + 0.45, 0.0, 1.0)),
+                np.minimum(np.clip(d_bot + 0.45, 0.0, 1.0), np.clip(d_left + 0.45, 0.0, 1.0)),
+            )
             if pane.max() < 0.02:
                 continue
-            u_n = np.clip(lx / max(1.0, hw), -1.0, 1.0)
-            v_n = np.clip(ly / max(1.0, hh), -1.0, 1.0)
+
+            # Smooth perspective-aligned interior UV in [-1..+1]
+            u_n = np.clip((d_left / np.maximum(1e-3, d_left + d_right)) * 2.0 - 1.0, -1.0, 1.0)
+            v_n = np.clip((d_top / np.maximum(1e-3, d_top + d_bot)) * 2.0 - 1.0, -1.0, 1.0)
             grad = np.clip(1.06 - 0.14 * (u_n * u_n) - 0.16 * (v_n + 0.18) ** 2, 0.72, 1.08)
-            if use_mullion and bw_f >= 11.0 and bh_f >= 8.0:
-                mull = np.clip((np.abs(lx) - 0.55) / 0.85, 0.24, 1.0)
-                pane = pane * mull
+
+            # Perspective-aligned central vertical PVC mullion joining top-edge midpoint to bottom-edge midpoint!
+            w_avg = 0.5 * (math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]) + math.hypot(q[2][0] - q[3][0], q[2][1] - q[3][1]))
+            h_avg = 0.5 * (math.hypot(q[3][0] - q[0][0], q[3][1] - q[0][1]) + math.hypot(q[2][0] - q[1][0], q[2][1] - q[1][1]))
+            if use_mullion and w_avg >= 11.0 and h_avg >= 8.0:
+                mx0, my0 = 0.5 * (q[0][0] + q[1][0]), 0.5 * (q[0][1] + q[1][1])
+                mx1, my1 = 0.5 * (q[3][0] + q[2][0]), 0.5 * (q[3][1] + q[2][1])
+                mdx, mdy = mx1 - mx0, my1 - my0
+                mlen = max(1e-5, math.hypot(mdx, mdy))
+                d_mull = np.abs((px - mx0) * (-mdy / mlen) + (py - my0) * (mdx / mlen))
+                pane = pane * np.clip((d_mull - 0.50) / 0.85, 0.24, 1.0)
+
             val = pane * grad * inten
             for ch in range(3):
                 em_rgb[ya:yb, xa:xb, ch] = np.maximum(em_rgb[ya:yb, xa:xb, ch], val * col[ch])
@@ -460,6 +538,10 @@ def bake_studio_project(bake_mode: str = "fast"):
                 ImageDraw.Draw(im_m).polygon(pts4, fill=255)
                 mat_id[np.asarray(im_m) > 127] = int(np.clip(mp.get("matId", 2), 0, 5))
         gbuf["mat_id"] = mat_id
+
+    # Refresh exported auto_lamps.json cleanly on every bake!
+    calib_cur = json.loads((CACHE_DIR / "camera_calibration.json").read_text())
+    bnl.export_auto_lamps_16k(osm, dem, calib_cur, gbuf)
 
     # 3. 3D Ray-Traced Streetlamps (User Studio streetlamps + optional auto OSM + Palandoken!)
     hitE = gbuf["hitE"]; hitN = gbuf["hitN"]; hitZ = gbuf["hitZ"]
